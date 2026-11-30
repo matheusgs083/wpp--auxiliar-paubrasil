@@ -119,7 +119,7 @@ class ProtestosService:
         limit = min(max(int(limit or 300), 1), 1000)
 
         with self._connect(row_factory=dict_row) as conn:
-            self._sync_paid_alerts(conn)
+            self._sync_current_open_titles(conn)
             rows = self._list_open_titles(
                 conn,
                 allowed_filiais=allowed_filiais,
@@ -586,8 +586,40 @@ class ProtestosService:
             "updated_at": str(current.get("updated_at") or ""),
         }
 
-    def _sync_paid_alerts(self, conn: psycopg.Connection[Any]) -> None:
+    def _sync_current_open_titles(self, conn: psycopg.Connection[Any]) -> None:
+        """Reabre títulos que ainda constam na 120601 ativa.
+
+        O valor corrigido, o vencimento e a data de emissão podem mudar entre
+        importações. Portanto, a ausência da chave técnica completa não
+        equivale à ausência do título na 120601 e não pode gerar a retirada
+        de SPC por si só.
+        """
         with conn.cursor() as cur:
+            cur.execute(
+                sql.SQL(
+                    """
+                    UPDATE {schema}.protestos_titulos p
+                       SET status = CASE
+                                        WHEN p.comprovante_protesto_path <> ''
+                                          OR p.comprovante_protesto_name <> ''
+                                          THEN 'protestado'
+                                        ELSE 'em_acompanhamento'
+                                    END,
+                           updated_at = NOW()
+                     WHERE p.status = 'pago_retirar_spc'
+                       AND EXISTS (
+                            SELECT 1
+                            FROM {schema}.inadimplencia_latest i
+                            WHERE i.unb = p.filial
+                              AND i.cliente = p.nb
+                              AND ltrim({titulo_numero}, '0') = ltrim(p.titulo_numero, '0')
+                       )
+                    """
+                ).format(
+                    schema=sql.Identifier(self.schema),
+                    titulo_numero=_titulo_sql("i.payload"),
+                )
+            )
             cur.execute(
                 sql.SQL(
                     """
@@ -602,10 +634,15 @@ class ProtestosService:
                        AND NOT EXISTS (
                             SELECT 1
                             FROM {schema}.inadimplencia_latest i
-                            WHERE {title_key} = p.titulo_key
+                            WHERE i.unb = p.filial
+                              AND i.cliente = p.nb
+                              AND ltrim({titulo_numero}, '0') = ltrim(p.titulo_numero, '0')
                        )
                     """
-                ).format(schema=sql.Identifier(self.schema), title_key=_title_key_sql("i"))
+                ).format(
+                    schema=sql.Identifier(self.schema),
+                    titulo_numero=_titulo_sql("i.payload"),
+                )
             )
         conn.commit()
 
