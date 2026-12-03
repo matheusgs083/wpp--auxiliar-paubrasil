@@ -4,7 +4,9 @@ from datetime import date
 from pathlib import Path
 from typing import Any
 
+from bot_api.services.colaboradores_import_service import ColaboradoresCajuImportService, ColaboradoresPromaxImportService
 from bot_api.services.liga_entrega_import_service import LigaEntregaReportImportService
+from bot_api.services.promax_colaboradores_parser import AJUDANTE, MOTORISTA
 from bot_api.services.liga_entrega_report_store import LigaEntregaReportStore
 
 
@@ -267,6 +269,48 @@ def build_admin_import_datasets(
         },
     }
 
+    colaboradores_service = getattr(services, "colaboradores_service", None)
+    if colaboradores_service is not None:
+        # Listas do Promax: a operacao vem do nome (Motoristas_PATOS.csv), conferida na dRevendas.
+        for dataset_name, label, tipo, pasta in (
+            ("colaboradores_motoristas", "Colaboradores - Motoristas (01.20.01.47)", MOTORISTA, "Motoristas"),
+            ("colaboradores_ajudantes", "Colaboradores - Ajudantes (01.20.01.48)", AJUDANTE, "Ajudantes"),
+        ):
+            datasets[dataset_name] = {
+                "label": label,
+                "default_path": project_root / "data" / "colaboradores" / pasta,
+                "allow_default_source": False,
+                "service": ColaboradoresPromaxImportService(
+                    service=colaboradores_service,
+                    dataset_name=dataset_name,
+                    label=label,
+                    tipo=tipo,
+                ),
+                "upload_mode": "multiple",
+                "accept_extensions": ".csv",
+                "max_file_count": 20,
+                "validate_method": "validate_source",
+                "summarize_method": "summarize_source",
+                "import_method": "import_source",
+            }
+        # Planilha da Caju: entra uma vez para trazer matricula do ponto e quem recebe alimentacao.
+        datasets["colaboradores_caju"] = {
+            "label": "Colaboradores - Planilha da Caju (matrícula do ponto)",
+            "default_path": project_root / "data" / "colaboradores" / "Caju",
+            "allow_default_source": False,
+            "service": ColaboradoresCajuImportService(
+                service=colaboradores_service,
+                dataset_name="colaboradores_caju",
+                label="Colaboradores - Planilha da Caju (matrícula do ponto)",
+            ),
+            "upload_mode": "multiple",
+            "accept_extensions": ".xlsx",
+            "max_file_count": 10,
+            "validate_method": "validate_source",
+            "summarize_method": "summarize_source",
+            "import_method": "import_source",
+        }
+
     if liga_entrega_report_store is not None:
         liga_specs = {
             "liga_030805": {
@@ -368,7 +412,8 @@ def build_admin_import_datasets(
                 "folder": entrega_reports_root / "PONTOMAIS" / "espelho_matricula",
                 "upload_mode": "multiple",
                 "accept_extensions": ".csv",
-                "patterns": (r"^Espelho_[A-Z]{3}_(PATOS|SUME)_?\.csv$",),
+                # Uma operação por arquivo (Espelho_NOV_PATOS.csv); a Alimentação acha a operação pela dRevendas.
+                "patterns": (r"^Espelho_[A-Z]{3}_[A-Z0-9_]+\.csv$",),
             },
             "liga_checklist_frota": {
                 "allow_default_source": True,

@@ -1,0 +1,52 @@
+from __future__ import annotations
+
+import unittest
+
+from bot_api.services import liga_entrega_roster
+from bot_api.services.liga_entrega_dashboard_service import CANONICAL_MOTORISTAS, canonical_status, codigos_da_liga, equipe_da_liga
+
+LINHAS = [
+    {"codigo_promax": "7302", "nome": "ADRIANO  DINIZ PAULO", "funcao": "MOTORISTA", "filial": "3", "ativo": True},
+    {"codigo_promax": "9093", "nome": "CASSIO CAUE", "funcao": "AJUDANTE", "filial": "4", "ativo": True},
+    {"codigo_promax": "7480", "nome": "EMANUEL", "funcao": "MOTORISTA", "filial": "3", "ativo": True},
+    {"codigo_promax": "7480", "nome": "CARLOS ALBERTO", "funcao": "AJUDANTE", "filial": "3", "ativo": True},
+    {"codigo_promax": "7999", "nome": "DESLIGADO", "funcao": "AJUDANTE", "filial": "3", "ativo": False},
+    {"codigo_promax": None, "nome": "SO NA CAJU", "funcao": "AJUDANTE", "filial": "3", "ativo": True},
+]
+
+
+class LigaRosterTests(unittest.TestCase):
+    def tearDown(self) -> None:
+        liga_entrega_roster.definir_fonte(None)
+
+    def test_sem_cadastro_usa_a_lista_de_reserva(self) -> None:
+        liga_entrega_roster.definir_fonte(None)
+        self.assertEqual(equipe_da_liga()[0], CANONICAL_MOTORISTAS)
+
+    def test_cadastro_define_a_equipe(self) -> None:
+        liga_entrega_roster.definir_fonte(lambda: LINHAS)
+        motoristas, ajudantes = equipe_da_liga()
+        self.assertEqual(motoristas, {"7302": ("ADRIANO DINIZ PAULO", "PATOS"), "7480": ("EMANUEL", "PATOS")})
+        self.assertEqual(ajudantes, {"9093": ("CASSIO CAUE", "SUME"), "7480": ("CARLOS ALBERTO", "PATOS")})
+        self.assertEqual(codigos_da_liga(), {"7302", "7480", "9093"})
+        self.assertEqual(canonical_status("7302"), "ativo")
+        self.assertEqual(canonical_status("7999"), "desligado")
+        self.assertEqual(canonical_status("6096"), "desligado")  # estava só na lista antiga
+
+    def test_banco_fora_ou_vazio_volta_para_a_reserva(self) -> None:
+        def quebra():
+            raise RuntimeError("banco fora")
+
+        liga_entrega_roster.definir_fonte(quebra)
+        self.assertEqual(equipe_da_liga()[0], CANONICAL_MOTORISTAS)
+        liga_entrega_roster.definir_fonte(lambda: [])
+        self.assertEqual(equipe_da_liga()[0], CANONICAL_MOTORISTAS)
+
+    def test_assinatura_muda_com_a_equipe(self) -> None:
+        a = liga_entrega_roster.assinatura(*liga_entrega_roster.montar_equipe(LINHAS))
+        b = liga_entrega_roster.assinatura(*liga_entrega_roster.montar_equipe(LINHAS[:2]))
+        self.assertNotEqual(a, b)
+
+
+if __name__ == "__main__":
+    unittest.main()

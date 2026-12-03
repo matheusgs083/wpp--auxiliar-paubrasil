@@ -462,6 +462,22 @@ class PromaxClient:
             reference_date=reference_date,
         )
 
+    def import_colaboradores_csvs(
+        self,
+        *,
+        job_id: str,
+        lease_token: str,
+        files: Mapping[str, bytes],
+        reference_date: str | None = None,
+    ) -> dict[str, Any]:
+        return self._import_csv_batch(
+            path="/api/internal/promax/colaboradores/import",
+            job_id=job_id,
+            lease_token=lease_token,
+            files=files,
+            reference_date=reference_date,
+        )
+
     def import_critica_csvs(
         self,
         *,

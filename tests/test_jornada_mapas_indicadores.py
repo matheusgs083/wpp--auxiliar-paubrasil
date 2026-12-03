@@ -27,9 +27,14 @@ def _linha_030805(**campos):
     return base | campos
 
 
-def _dashboard(*linhas, justificativas=None):
+def _linha_031120(**campos):
+    base = {"UNB": "3", "Mapa": "029240", "DtOper": "07112026", "HrOper": "07:41", "Fase": "Saída Cdd/Fab"}
+    return base | campos
+
+
+def _dashboard(*linhas, justificativas=None, portaria=None):
     service = JornadaMapasIndicadoresService(
-        raw_sql_import_service=FakeRawSql({"030805_LIGA": list(linhas)}),
+        raw_sql_import_service=FakeRawSql({"030805_LIGA": list(linhas), "031120_BOT": list(portaria or [])}),
         justificativas_service=justificativas,
     )
     return service.build_dashboard(competencia="2026-11")
@@ -54,6 +59,35 @@ def test_jornada_que_passa_da_meia_noite():
     row = _dashboard(_linha_030805(HrSai="08:00", HrEntr="23:50", TmpoInterno="00:30"))["rows"][0]
     assert row["hora_final"] == "00:20"
     assert row["jornada_min"] == 15 * 60 + 20
+
+
+def test_pernoite_e_confirmado_pela_data_de_entrada_da_portaria():
+    row = _dashboard(
+        _linha_030805(HrSai="08:00", HrEntr="22:00", TmpoInterno="00:00", TempoPrev="14:30"),
+        portaria=[
+            _linha_031120(),
+            _linha_031120(Fase="Entrada Cdd/Fab", DtOper="08112026", HrOper="02:10"),
+        ],
+    )["rows"][0]
+    assert row["pernoite"] is True
+    assert row["pernoite_fonte"] == "031120"
+    assert row["saida_data_031120"] == "2026-11-07"
+    assert row["entrada_data_031120"] == "2026-11-08"
+    assert row["jornada_min"] == 13 * 60
+    assert row["jornada_excedente_min"] == -(90)
+
+
+def test_rota_longa_sem_entrada_no_dia_seguinte_nao_vira_pernoite():
+    row = _dashboard(
+        _linha_030805(TempoPrev="28:33"),
+        portaria=[
+            _linha_031120(),
+            _linha_031120(Fase="Entrada Cdd/Fab", DtOper="07112026", HrOper="23:47"),
+        ],
+    )["rows"][0]
+    assert row["pernoite"] is False
+    assert row["pernoite_fonte"] == ""
+    assert row["prevista_min"] == 28 * 60 + 33
 
 
 def test_sem_horario_nao_inventa_jornada():

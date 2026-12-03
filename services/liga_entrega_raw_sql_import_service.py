@@ -19,7 +19,7 @@ from psycopg import sql
 COLUNAS_HISTORICO = {
     "030237": (
         "Empresa", "Filial", "Operacao .", "Motorista", "ajudante-1", "ajudante-2", "Dt. Operacao", "Emissao",
-        "Nota", "Serie", "Status", "Cliente", "Produto", "Unidade", "Qtde", "Total", "Mapa",
+        "Nota", "Serie", "Status", "Cliente", "Nome", "Produto", "Unidade", "Qtde", "Total", "Mapa", "Nr Tit. Bco",
         # Devoluções (status D) da ficha do cliente: motivo e nota de origem.
         "Mot. Cancelamento", "NF Referencia", "Data NF Referencia",
     ),
@@ -192,6 +192,28 @@ class LigaEntregaRawSqlImportService:
                     "ON {}.liga_entrega_raw_rows (routine, period, competencia, imported_at DESC, source_key DESC, row_number)"
                 ).format(sql.Identifier(self.schema))
             )
+            # Leituras do painel usam somente o último reenvio de cada arquivo.
+            # Este índice atende o DISTINCT ON por arquivo sem percorrer as
+            # versões antigas da mesma competência.
+            cur.execute(
+                sql.SQL(
+                    "CREATE INDEX IF NOT EXISTS liga_entrega_raw_rows_latest_file_idx "
+                    "ON {}.liga_entrega_raw_rows "
+                    "(routine, period, competencia, filename, imported_at DESC, source_key DESC)"
+                ).format(sql.Identifier(self.schema))
+            )
+            # O detalhe de um mapa não pode varrer a 03.02.37 mensal inteira.
+            # A normalização no índice acompanha os códigos que vêm com zeros
+            # à esquerda nos exports do Promax.
+            cur.execute(
+                sql.SQL(
+                    "CREATE INDEX IF NOT EXISTS liga_entrega_raw_rows_030237_route_v2_idx "
+                    "ON {}.liga_entrega_raw_rows (competencia, "
+                    "(NULLIF(ltrim(trim(COALESCE(payload->>'Filial', '')), '0'), '')), "
+                    "(NULLIF(ltrim(regexp_replace(COALESCE(payload->>'Mapa', ''), '[^0-9]', '', 'g'), '0'), ''))) "
+                    "WHERE routine = '030237' AND period = 'atual'"
+                ).format(sql.Identifier(self.schema))
+            )
         conn.commit()
         self._schema_ready = True
 
@@ -234,16 +256,24 @@ class LigaEntregaRawSqlImportService:
                 if competencia:
                     clauses.append("competencia = %s")
                     params.append(str(competencia))
+                where = sql.SQL(" AND ").join(sql.SQL(item) for item in clauses)
                 query = sql.SQL(
                     """
-                    SELECT source_key, filename, imported_at, competencia, payload
-                    FROM {}.liga_entrega_raw_rows
+                    WITH latest_files AS (
+                        SELECT DISTINCT ON (filename) filename, source_key
+                        FROM {}.liga_entrega_raw_rows
+                        WHERE {}
+                        ORDER BY filename, imported_at DESC, source_key DESC
+                    )
+                    SELECT r.source_key, r.filename, r.imported_at, r.competencia, r.payload
+                    FROM {}.liga_entrega_raw_rows r
+                    JOIN latest_files f ON f.source_key = r.source_key
                     WHERE {}
-                    ORDER BY imported_at DESC, source_key DESC, row_number
+                    ORDER BY r.imported_at DESC, r.source_key DESC, r.row_number
                     """
-                ).format(sql.Identifier(self.schema), sql.SQL(" AND ").join(sql.SQL(item) for item in clauses))
+                ).format(sql.Identifier(self.schema), where, sql.Identifier(self.schema), where)
                 with conn.cursor() as cur:
-                    cur.execute(query, params)
+                    cur.execute(query, params + params)
                     return [
                         {
                             "source_key": row[0],
@@ -278,15 +308,23 @@ class LigaEntregaRawSqlImportService:
                     if competencia:
                         clauses.append("competencia = %s")
                         params.append(str(competencia))
+                    where = sql.SQL(" AND ").join(sql.SQL(item) for item in clauses)
                     query = sql.SQL(
                         """
-                        SELECT filename, row_number, payload, reference_date, imported_at, competencia
-                        FROM {}.liga_entrega_raw_rows
+                        WITH latest_files AS (
+                            SELECT DISTINCT ON (filename) filename, source_key
+                            FROM {}.liga_entrega_raw_rows
+                            WHERE {}
+                            ORDER BY filename, imported_at DESC, source_key DESC
+                        )
+                        SELECT r.filename, r.row_number, r.payload, r.reference_date, r.imported_at, r.competencia
+                        FROM {}.liga_entrega_raw_rows r
+                        JOIN latest_files f ON f.source_key = r.source_key
                         WHERE {}
-                        ORDER BY imported_at DESC, filename, row_number
+                        ORDER BY r.imported_at DESC, r.filename, r.row_number
                         """
-                    ).format(sql.Identifier(self.schema), sql.SQL(" AND ").join(sql.SQL(item) for item in clauses))
-                    cur.execute(query, params)
+                    ).format(sql.Identifier(self.schema), where, sql.Identifier(self.schema), where)
+                    cur.execute(query, params + params)
                     rows = []
                     seen: set[tuple[str, int, str]] = set()
                     selected = str(competencia or "").strip()
@@ -313,6 +351,72 @@ class LigaEntregaRawSqlImportService:
             return []
         return rows
 
+    def fetch_030237_route_rows(self, *, competencia: str, filial: str, mapa: str) -> list[dict[str, Any]]:
+        """Traz somente a última 03.02.37 para o mapa selecionado.
+
+        A rota é aberta pelo operador uma a uma; filtrar no PostgreSQL evita
+        desserializar todas as notas da competência a cada clique.
+        """
+        if not self.database_url:
+            return []
+        branch = re.sub(r"\D", "", str(filial or "")).lstrip("0") or str(filial or "").strip()
+        map_code = re.sub(r"\D", "", str(mapa or "")).lstrip("0") or str(mapa or "").strip()
+        if not re.fullmatch(r"\d{4}-(0[1-9]|1[0-2])", str(competencia or "")) or not branch or not map_code:
+            return []
+        try:
+            with self._connect() as conn:
+                self._ensure_schema(conn)
+                with conn.cursor() as cur:
+                    cur.execute(
+                        sql.SQL(
+                            """
+                            WITH latest_files AS (
+                                SELECT DISTINCT ON (filename) filename, source_key
+                                FROM {}.liga_entrega_raw_rows
+                                WHERE routine = '030237' AND period = 'atual' AND competencia = %s
+                                ORDER BY filename, imported_at DESC, source_key DESC
+                            )
+                            SELECT r.payload
+                            FROM {}.liga_entrega_raw_rows r
+                            JOIN latest_files f ON f.source_key = r.source_key
+                            WHERE r.routine = '030237' AND r.period = 'atual' AND r.competencia = %s
+                              AND NULLIF(ltrim(trim(COALESCE(r.payload->>'Filial', '')), '0'), '') = %s
+                              AND NULLIF(ltrim(regexp_replace(COALESCE(r.payload->>'Mapa', ''), '[^0-9]', '', 'g'), '0'), '') = %s
+                            ORDER BY r.row_number
+                            """
+                        ).format(sql.Identifier(self.schema), sql.Identifier(self.schema)),
+                        (str(competencia), str(competencia), branch, map_code),
+                    )
+                    return [dict(row[0]) for row in cur.fetchall() if isinstance(row[0], dict)]
+        except Exception:
+            return []
+
+    def lookup_doperacoes(self, codes: Iterable[str]) -> dict[str, str]:
+        """Resolve os códigos da 03.02.37 para o nome da doperacoes."""
+        values = sorted({str(code or "").strip() for code in codes if str(code or "").strip()})
+        if not self.database_url or not values:
+            return {}
+        normalized = {re.sub(r"\D", "", value).lstrip("0") or "0" for value in values}
+        try:
+            with self._connect() as conn, conn.cursor() as cur:
+                self._ensure_schema(conn)
+                cur.execute("SELECT to_regclass(%s)", (f"{self.schema}.doperacoes_latest",))
+                if not (cur.fetchone() or (None,))[0]:
+                    return {}
+                cur.execute(
+                    sql.SQL(
+                        "SELECT codigo, min(nome_operacao) FROM {}.{} "
+                        "WHERE NULLIF(ltrim(trim(codigo), '0'), '') = ANY(%s) GROUP BY codigo"
+                    ).format(sql.Identifier(self.schema), sql.Identifier("doperacoes_latest")),
+                    (sorted(normalized),),
+                )
+                names: dict[str, str] = {}
+                for code, name in cur.fetchall():
+                    key = re.sub(r"\D", "", str(code or "")).lstrip("0") or "0"
+                    names[key] = str(name or "").strip()
+                return names
+        except Exception:
+            return {}
     def backfill_competencias(self) -> int:
         """Preenche a competência das linhas históricas já importadas.
 

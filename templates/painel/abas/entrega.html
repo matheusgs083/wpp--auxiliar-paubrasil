@@ -1,21 +1,48 @@
       <div class="tab-pane fade" id="entregaPane" role="tabpanel" aria-labelledby="entregaTab" tabindex="0">
-        <div class="btn-group btn-group-sm mb-3" role="tablist" aria-label="Módulos de Entrega">
-          <button class="btn btn-primary entrega-module-tab" id="entregaLigaModuleTab" data-entrega-module="liga" type="button">Liga Entrega</button>
-          <button class="btn btn-outline-primary entrega-module-tab" id="entregaIndicadoresModuleTab" data-entrega-module="indicadores" type="button">Indicadores BI</button>
-          <button class="btn btn-outline-primary entrega-module-tab" id="entregaFechamentoModuleTab" data-entrega-module="fechamento" type="button">Fechamento</button>
-          <button class="btn btn-outline-primary entrega-module-tab" id="entregaDevolucoesModuleTab" data-entrega-module="devolucoes" type="button">Devoluções</button>
-          <button class="btn btn-outline-primary entrega-module-tab" id="entregaDevolucoesCadastrosModuleTab" data-entrega-module="devolucoes-cadastros" type="button">Setores e gerentes</button>
-          <button class="btn btn-outline-primary entrega-module-tab" id="entregaFrotaModuleTab" data-entrega-module="frota" type="button">Caminhões</button>
-          <button class="btn btn-outline-primary entrega-module-tab" id="entregaMetasModuleTab" data-entrega-module="metas" type="button">Metas</button>
+        <div class="entrega-module-nav mb-3" role="tablist" aria-label="Módulos de Entrega">
+          <div class="entrega-module-nav-group" role="group" aria-label="Operação">
+            <span class="entrega-module-nav-label">Operação</span>
+            <button class="btn btn-primary entrega-module-tab" id="entregaLigaModuleTab" data-entrega-module="liga" type="button" role="tab" aria-selected="true" aria-controls="entregaLigaModule">Liga Entrega</button>
+            <button class="btn btn-outline-primary entrega-module-tab" id="entregaIndicadoresModuleTab" data-entrega-module="indicadores" type="button" role="tab" aria-selected="false" aria-controls="entregaIndicadoresModule">Indicadores</button>
+            <button class="btn btn-outline-primary entrega-module-tab" id="entregaFechamentoModuleTab" data-entrega-module="fechamento" type="button" role="tab" aria-selected="false" aria-controls="entregaFechamentoModule">Fechamento</button>
+            <button class="btn btn-outline-primary entrega-module-tab" id="entregaDevolucoesModuleTab" data-entrega-module="devolucoes" type="button" role="tab" aria-selected="false" aria-controls="entregaDevolucoesModule">Devoluções</button>
+          </div>
+          <div class="entrega-module-nav-group" role="group" aria-label="Configuração">
+            <span class="entrega-module-nav-label">Configuração</span>
+            <button class="btn btn-outline-primary entrega-module-tab" id="entregaFrotaModuleTab" data-entrega-module="frota" type="button" role="tab" aria-selected="false" aria-controls="entregaFrotaModule">Caminhões</button>
+            <button class="btn btn-outline-primary entrega-module-tab" id="entregaMetasModuleTab" data-entrega-module="metas" type="button" role="tab" aria-selected="false" aria-controls="entregaMetasModule">Metas</button>
+            <button class="btn btn-outline-primary entrega-module-tab" id="entregaRemuneracaoModuleTab" data-entrega-module="remuneracao" type="button" role="tab" aria-selected="false" aria-controls="entregaRemuneracaoModule">Remuneração</button>
+          </div>
+          <div class="entrega-module-nav-group entrega-module-nav-admin" role="group" aria-label="Administração">
+            <span class="entrega-module-nav-label">Administração</span>
+            <button class="btn btn-outline-primary entrega-module-tab" id="entregaDevolucoesCadastrosModuleTab" data-entrega-module="devolucoes-cadastros" type="button" role="tab" aria-selected="false" aria-controls="entregaDevolucoesCadastrosModule">Setores e gerentes</button>
+            <button class="btn btn-outline-primary entrega-module-tab" id="entregaColaboradoresModuleTab" data-entrega-module="colaboradores" type="button" role="tab" aria-selected="false" aria-controls="entregaColaboradoresModule" hidden>Colaboradores</button>
+            <button class="btn btn-outline-primary entrega-module-tab" id="entregaAlimentacaoModuleTab" data-entrega-module="alimentacao" type="button" role="tab" aria-selected="false" aria-controls="entregaAlimentacaoModule" hidden>Alimentação</button>
+          </div>
         </div>
-        <div id="entregaLigaModule">
+        <div id="entregaLigaModule" class="is-collapsed" role="tabpanel" aria-labelledby="entregaLigaModuleTab">
+        <section class="panel-card p-3 mb-3" id="entregaLigaDashboardSection">
+          <div class="d-flex flex-wrap gap-2 align-items-start justify-content-between mb-3">
+            <div>
+              <h2 class="h6 fw-bold mb-1"><i class="bi bi-bar-chart-line me-2 text-primary"></i>Dashboard da Liga</h2>
+              <div class="form-text" id="entregaLigaDashboardStatus">Aguardando relatórios carregados para montar o dashboard.</div>
+            </div>
+            <div class="d-flex gap-2 align-items-center"><select class="form-select form-select-sm d-none" id="entregaLigaPeriodo" aria-label="Período da Liga"><option value="atual" selected>Mensal</option></select><select class="form-select form-select-sm" id="entregaLigaMes" aria-label="Mês da Liga" style="width:auto"></select><span class="pill" id="entregaLigaDashboardBadge">Pendente</span></div>
+          </div>
+          <div class="recolha-dashboard-grid mb-3" id="entregaLigaDashboardCards"></div>
+          <div class="source-box" id="entregaLigaDashboardDetails">
+            <div class="small text-secondary">Fonte</div>
+            <div class="source-path">O dashboard usa os lotes salvos no backend da Liga e mantém os expurgos separados dos relatórios.</div>
+          </div>
+        </section>
+
         <section class="panel-card p-3 mb-3" id="entregaLigaOverviewSection">
           <div class="d-flex flex-wrap gap-2 align-items-start justify-content-between mb-3" id="entregaLigaHeader">
             <div>
               <h2 class="h6 fw-bold mb-1"><i class="bi bi-trophy me-2 text-primary"></i>Entrega · A Liga</h2>
               <div class="form-text">Central da Liga da Entrega dentro do painel do bot. Use somente as rotinas homologadas e mantenha os expurgos que ajustam o ranking sem mexer nas demais medições.</div>
             </div>
-            <div class="d-flex align-items-center gap-2"><span class="pill">Liga Entrega</span><button class="btn btn-outline-primary btn-sm entrega-liga-collapse-btn" id="entregaLigaCollapseBtn" type="button" aria-expanded="true"><i class="bi bi-chevron-up me-1"></i>Minimizar</button></div>
+            <div class="d-flex align-items-center gap-2"><span class="pill">Liga Entrega</span><button class="btn btn-outline-primary btn-sm entrega-liga-collapse-btn" id="entregaLigaCollapseBtn" type="button" aria-expanded="false"><i class="bi bi-chevron-down me-1"></i>Restaurar</button></div>
           </div>
           <div class="row g-3 entrega-liga-overview-body">
             <div class="col-xl-7">
@@ -64,24 +91,9 @@
             </div>
           </div>
         </section>
-
-        <section class="panel-card p-3 mb-3" id="entregaLigaDashboardSection">
-          <div class="d-flex flex-wrap gap-2 align-items-start justify-content-between mb-3">
-            <div>
-              <h2 class="h6 fw-bold mb-1"><i class="bi bi-bar-chart-line me-2 text-primary"></i>Dashboard da Liga</h2>
-              <div class="form-text" id="entregaLigaDashboardStatus">Aguardando relatórios carregados para montar o dashboard.</div>
-            </div>
-            <div class="d-flex gap-2 align-items-center"><select class="form-select form-select-sm d-none" id="entregaLigaPeriodo" aria-label="Período da Liga"><option value="atual" selected>Mensal</option></select><select class="form-select form-select-sm" id="entregaLigaMes" aria-label="Mês da Liga" style="width:auto"></select><span class="pill" id="entregaLigaDashboardBadge">Pendente</span></div>
-          </div>
-          <div class="recolha-dashboard-grid mb-3" id="entregaLigaDashboardCards"></div>
-          <div class="source-box" id="entregaLigaDashboardDetails">
-            <div class="small text-secondary">Fonte</div>
-            <div class="source-path">O dashboard usa os lotes salvos no backend da Liga e mantém os expurgos separados dos relatórios.</div>
-          </div>
-        </section>
         </div>
 
-        <div id="entregaIndicadoresModule" class="d-none">
+        <div id="entregaIndicadoresModule" class="d-none" role="tabpanel" aria-labelledby="entregaIndicadoresModuleTab">
           <section class="panel-card p-3 mb-3">
             <div class="d-flex flex-wrap gap-2 align-items-start justify-content-between mb-3">
               <div><h2 class="h6 fw-bold mb-1"><i class="bi bi-speedometer2 me-2 text-primary"></i>Indicadores operacionais</h2><div class="form-text" id="entregaIndicadoresStatus">Caixas por viagem e ocupação, consolidadas a partir do BI 17.06.</div></div>
@@ -96,8 +108,8 @@
             <div class="recolha-dashboard-grid mb-3" id="entregaIndicadoresCards"></div>
             <div class="table-scroll"><table class="table table-sm table-hover align-middle mb-0"><thead><tr><th>Operação</th><th>Puxada</th><th class="text-end">Caixas / viagem</th><th class="text-end">Ocupação</th></tr></thead><tbody id="entregaIndicadoresBody"><tr><td colspan="4" class="text-center text-secondary py-4">Aguardando importação do BI 17.06.</td></tr></tbody></table></div>
           </section>
-          <section class="panel-card p-3 mb-3">
-            <div class="d-flex flex-wrap gap-2 align-items-start justify-content-between mb-3"><div><h2 class="h6 fw-bold mb-1"><i class="bi bi-signpost-split me-2 text-primary"></i>Jornada por mapa</h2><div class="form-text" id="entregaJornadaMapasStatus">Planejamento da 03.11.49.02 cruzado com execução da 03.08.05. Devolução em caixas retornadas.</div></div><button class="btn btn-outline-primary btn-sm" id="entregaJornadaMapasRefreshBtn" type="button"><i class="bi bi-arrow-repeat me-1"></i>Atualizar</button></div>
+          <section class="panel-card p-3 mb-3" id="entregaJornadaMapasSection" data-indicadores-lazy="jornada">
+            <div class="d-flex flex-wrap gap-2 align-items-start justify-content-between mb-3"><div><h2 class="h6 fw-bold mb-1"><i class="bi bi-signpost-split me-2 text-primary"></i>Jornada por mapa</h2><div class="form-text" id="entregaJornadaMapasStatus">Planejamento da 03.11.49.02 cruzado com execução da 03.08.05. Carrega ao chegar nesta seção.</div></div><button class="btn btn-outline-primary btn-sm" id="entregaJornadaMapasRefreshBtn" type="button"><i class="bi bi-arrow-repeat me-1"></i>Atualizar</button></div>
             <div class="d-flex flex-wrap align-items-end gap-2 mb-3" aria-label="Filtros da jornada por mapa">
               <div><label class="form-label small mb-1" for="entregaJornadaMapasFilial">Operação</label><select class="form-select form-select-sm" id="entregaJornadaMapasFilial"><option value="">Todas</option><option value="PATOS">Patos</option><option value="SUME">Sumé</option></select></div>
               <div><label class="form-label small mb-1" for="entregaJornadaMapasJustificativa">Justificativa</label><select class="form-select form-select-sm" id="entregaJornadaMapasJustificativa"><option value="">Todas</option><option value="pendente">Pendentes</option><option value="justificada">Justificadas</option></select></div>
@@ -109,9 +121,9 @@
               <button class="btn btn-outline-secondary btn-sm" id="entregaJornadaMapasLimparFiltrosBtn" type="button">Limpar filtros</button>
             </div>
             <div class="recolha-dashboard-grid mb-3" id="entregaJornadaMapasCards"></div>
-            <div class="ops-legend mb-2"><span>Jornada:</span><span class="ops-val ok">até 12h</span><span class="ops-val warn">12h a 15h</span><span class="ops-val bad">acima de 15h</span><span>Dif.: <b>+</b> passou do previsto, <b>−</b> ficou abaixo.</span><label class="ops-just-largura">Largura da justificativa <input type="range" min="140" max="600" step="20" value="260" data-tabela="entregaJornadaMapasTabela" aria-label="Largura da coluna de justificativa da jornada"><output>260 px</output></label></div>
-            <div class="source-path mb-2">03.08.05: Início = HrSai · Final = HrEntr + TmpoInterno · Jornada = Final − Início − 1h de almoço · Dif. = Jornada − Prevista · Devolução = CxCarreg − CxEntreg (caixas, não notas).</div>
-            <div class="table-scroll" style="max-height:min(70vh,720px)"><table class="table table-sm table-hover align-middle mb-0 ops-table ops-planilha" id="entregaJornadaMapasTabela"><thead><tr class="ops-grupo"><th colspan="7">Mapa</th><th colspan="3">Horários</th><th colspan="4">Jornada</th><th>Devolução</th><th rowspan="2" class="ops-just-cab">Justificativa</th></tr><tr><th>Op</th><th>Dia</th><th>Mapa</th><th>Placa</th><th>Rota</th><th class="text-end">Peso</th><th class="text-end">Entregas</th><th class="text-center">Início</th><th class="text-center">Entrada</th><th class="text-center">Final</th><th class="text-center">Jornada</th><th class="text-center">Prevista</th><th class="text-center">Dif.</th><th class="text-center">T. interno</th><th class="text-end">CX</th></tr></thead><tbody id="entregaJornadaMapasBody"><tr><td colspan="16" class="text-center text-secondary py-4">Aguardando os relatórios da competência.</td></tr></tbody></table></div>
+            <div class="ops-legend mb-2"><span>Jornada:</span><span class="ops-val ok">até 12h</span><span class="ops-val warn">12h a 15h</span><span class="ops-val bad">acima de 15h</span><span class="ops-val pernoite">pernoite confirmado</span><span>Dif.: <b>+</b> passou do previsto, <b>−</b> ficou abaixo.</span><label class="ops-just-largura">Largura da justificativa <input type="range" min="140" max="600" step="20" value="260" data-tabela="entregaJornadaMapasTabela" aria-label="Largura da coluna de justificativa da jornada"><output>260 px</output></label></div>
+            <div class="source-path mb-2">03.08.05: Início = HrSai · Final = HrEntr + TmpoInterno · Jornada = Final − Início − 1h de almoço · Pernoite: entrada registrada em dia posterior à saída na 03.11.20.</div>
+            <div class="table-scroll" style="max-height:min(70vh,720px)"><table class="table table-sm table-hover align-middle mb-0 ops-table ops-planilha" id="entregaJornadaMapasTabela"><thead><tr class="ops-grupo"><th colspan="7">Mapa</th><th colspan="3">Horários</th><th colspan="4">Jornada</th><th>Devolução</th><th rowspan="2" class="ops-just-cab">Justificativa</th></tr><tr><th>Op</th><th>Dia</th><th>Mapa</th><th>Placa</th><th>Rota</th><th class="text-end">Peso</th><th class="text-end">Entregas</th><th class="text-center">Início</th><th class="text-center">Entrada</th><th class="text-center">Final</th><th class="text-center">Jornada</th><th class="text-center">Prevista</th><th class="text-center">Dif.</th><th class="text-center">T. interno</th><th class="text-end">CX</th></tr></thead><tbody id="entregaJornadaMapasBody"><tr><td colspan="16" class="text-center text-secondary py-4">Carrega automaticamente quando esta seção entrar na tela.</td></tr></tbody></table></div>
           </section>
           <section class="panel-card p-3 mb-3">
             <div class="d-flex flex-wrap gap-2 align-items-start justify-content-between mb-3"><div><h2 class="h6 fw-bold mb-1"><i class="bi bi-truck me-2 text-primary"></i>Ocupação por veículo</h2><div class="form-text" id="entregaOcupacaoVeiculosStatus">Ocupação da 03.08.05 por mapa e placa.</div></div></div>
@@ -131,14 +143,14 @@
             <div class="source-path mb-2">Pallets = Qtde dos itens entregues (03.02.37, status A/E) ÷ Caixas Pallet (01.11); unidades avulsas ÷ Fator. Ocupação = pallets ÷ capacidade do caminhão (aba Caminhões). Mapa sem itens mostra o peso da 03.08.05.</div>
             <div class="table-scroll" style="max-height:min(70vh,720px)"><table class="table table-sm table-hover align-middle mb-0 ops-table ops-planilha" id="entregaOcupacaoVeiculosTabela"><thead><tr class="ops-grupo"><th colspan="5">Mapa</th><th colspan="4">Carga</th><th rowspan="2" class="ops-just-cab">Justificativa</th></tr><tr><th>Op</th><th>Dia</th><th>Placa</th><th>Mapa</th><th>Rota</th><th class="text-end">Pallets</th><th class="text-end">Capacidade</th><th class="text-end">Ocupação</th><th class="text-end">Meta</th></tr></thead><tbody id="entregaOcupacaoVeiculosBody"><tr><td colspan="10" class="text-center text-secondary py-4">Aguardando a 03.08.05.</td></tr></tbody></table></div>
           </section>
-          <section class="panel-card p-3 mb-3">
-            <div class="d-flex flex-wrap gap-2 align-items-start justify-content-between mb-3"><div><h2 class="h6 fw-bold mb-1"><i class="bi bi-geo-alt me-2 text-primary"></i>Cidades por mapa · mensal</h2><div class="form-text" id="entregaMapasMensaisStatus">Card independente da 03.11.49.02 já usada pela Liga.</div></div><button class="btn btn-outline-primary btn-sm" id="entregaMapasMensaisRefreshBtn" type="button"><i class="bi bi-arrow-repeat me-1"></i>Atualizar</button></div>
+          <section class="panel-card p-3 mb-3" id="entregaMapasMensaisSection" data-indicadores-lazy="mapas-mensais">
+            <div class="d-flex flex-wrap gap-2 align-items-start justify-content-between mb-3"><div><h2 class="h6 fw-bold mb-1"><i class="bi bi-geo-alt me-2 text-primary"></i>Cidades por mapa · mensal</h2><div class="form-text" id="entregaMapasMensaisStatus">Card independente da 03.11.49.02. Carrega ao chegar nesta seção.</div></div><button class="btn btn-outline-primary btn-sm" id="entregaMapasMensaisRefreshBtn" type="button"><i class="bi bi-arrow-repeat me-1"></i>Atualizar</button></div>
             <div class="recolha-dashboard-grid mb-3" id="entregaMapasMensaisCards"></div>
             <div class="table-scroll"><table class="table table-sm table-hover align-middle mb-0"><thead><tr><th>Filial</th><th>Mapa</th><th>Cidade</th><th>Data</th></tr></thead><tbody id="entregaMapasMensaisBody"><tr><td colspan="4" class="text-center text-secondary py-4">Aguardando o lote mensal.</td></tr></tbody></table></div>
           </section>
         </div>
 
-        <div id="entregaFechamentoModule" class="d-none">
+        <div id="entregaFechamentoModule" class="d-none" role="tabpanel" aria-labelledby="entregaFechamentoModuleTab">
           <section class="panel-card fechamento-workspace mb-3">
             <header class="fechamento-header">
               <div class="fechamento-title-wrap"><span class="fechamento-title-icon"><i class="bi bi-clipboard2-check"></i></span><div><div class="d-flex align-items-center gap-2 flex-wrap"><h2 class="h5 fw-bold mb-0">Fechamento de mapas</h2><span class="fechamento-source-tag">03.11.20</span></div><div class="form-text mt-1" id="entregaMapasOperacionaisStatus">Entrada, saída, fechamentos e tempo interno por dia operacional.</div></div></div>
@@ -163,7 +175,7 @@
           </section>
         </div>
 
-        <div id="entregaDevolucoesModule" class="d-none">
+        <div id="entregaDevolucoesModule" class="d-none" role="tabpanel" aria-labelledby="entregaDevolucoesModuleTab">
           <section class="panel-card p-3 mb-3" id="entregaDevolucoesSection">
             <div class="d-flex flex-wrap gap-2 align-items-start justify-content-between mb-3" id="entregaDevolucoesHeader">
               <div>
@@ -176,7 +188,7 @@
             <div class="source-box" id="entregaDevolucoesDetails"><div class="small text-secondary">Fonte</div><div class="source-path">Aguardando a leitura do relatório de devoluções.</div></div>
           </section>
         </div>
-        <div id="entregaDevolucoesCadastrosModule" class="d-none">
+        <div id="entregaDevolucoesCadastrosModule" class="d-none" role="tabpanel" aria-labelledby="entregaDevolucoesCadastrosModuleTab">
           <section class="panel-card p-3 mb-3">
             <div class="d-flex flex-wrap gap-2 align-items-start justify-content-between mb-3">
               <div><h2 class="h6 fw-bold mb-1"><i class="bi bi-person-vcard me-2 text-primary"></i>Setores e gerentes</h2><div class="form-text">Defina o nome exibido para cada código de setor e GV. Este cadastro é operacional e vale para todas as competências.</div></div>
@@ -185,7 +197,7 @@
             <div id="entregaDevolucoesCadastrosDetails" class="source-box"><div class="text-secondary small">Carregando cadastros…</div></div>
           </section>
         </div>
-        <div id="entregaFrotaModule" class="d-none">
+        <div id="entregaFrotaModule" class="d-none" role="tabpanel" aria-labelledby="entregaFrotaModuleTab">
           <section class="panel-card p-3 mb-3">
             <div class="d-flex flex-wrap gap-2 align-items-start justify-content-between mb-3">
               <div><h2 class="h6 fw-bold mb-1"><i class="bi bi-truck me-2 text-primary"></i>Caminhões</h2><div class="form-text">Capacidade em pallets de cada caminhão, por operação. Usada na Ocupação por veículo dos Indicadores BI.</div></div>
@@ -194,13 +206,89 @@
             <div id="entregaFrotaDetails" class="source-box"><div class="text-secondary small">Carregando caminhões…</div></div>
           </section>
         </div>
-        <div id="entregaMetasModule" class="d-none">
+        <div id="entregaColaboradoresModule" class="d-none" role="tabpanel" aria-labelledby="entregaColaboradoresModuleTab">
+          <section class="panel-card p-3 mb-3">
+            <div class="d-flex flex-wrap gap-2 align-items-start justify-content-between mb-3">
+              <div><h2 class="h6 fw-bold mb-1"><i class="bi bi-people me-2 text-primary"></i>Colaboradores</h2><div class="form-text">Motoristas e ajudantes de cada operação. Chegam pelo Promax (01.20.01.47 e 01.20.01.48) e pela planilha da Caju, na aba Relatórios. Aqui você confere e corrige.</div></div>
+              <button class="btn btn-outline-primary btn-sm" type="button" id="colaboradoresExportarBtn"><i class="bi bi-download me-1"></i>Baixar planilha</button>
+            </div>
+            <form class="row g-2 align-items-end mb-2" id="colaboradoresFiltros" autocomplete="off">
+              <div class="col-6 col-md-3"><label class="form-label small mb-1" for="colaboradoresFilial">Operação</label><select class="form-select form-select-sm" id="colaboradoresFilial"><option value="">Todas</option></select></div>
+              <div class="col-6 col-md-3"><label class="form-label small mb-1" for="colaboradoresSituacao">Mostrar</label><select class="form-select form-select-sm" id="colaboradoresSituacao"><option value="ativos">Ativos</option><option value="a_conferir">A conferir</option><option value="inativos">Inativos</option><option value="todos">Todos</option></select></div>
+              <div class="col-12 col-md-4"><label class="form-label small mb-1" for="colaboradoresBusca">Buscar</label><input class="form-control form-control-sm" id="colaboradoresBusca" type="search" placeholder="Nome, código ou matrícula"></div>
+              <div class="col-12 col-md-2"><button class="btn btn-primary btn-sm w-100" type="submit"><i class="bi bi-search me-1"></i>Filtrar</button></div>
+            </form>
+            <div class="ponto-pendencias d-none" id="colaboradoresPendencias" role="region" aria-label="Pessoas no ponto sem cadastro"></div>
+            <div class="small text-secondary mb-2" id="colaboradoresResumo" role="status" aria-live="polite"></div>
+            <div class="table-responsive">
+              <table class="table table-sm align-middle colaboradores-tabela mb-0">
+                <thead><tr><th scope="col">Nome</th><th scope="col">Função</th><th scope="col">Cód. Promax</th><th scope="col">Matrícula do ponto</th><th scope="col" class="text-center">Recebe alimentação</th><th scope="col" class="text-center">Ativo</th><th scope="col"><span class="visually-hidden">Ações</span></th></tr></thead>
+                <tbody id="colaboradoresTabela"><tr><td colspan="7" class="text-secondary text-center py-4">Carregando colaboradores…</td></tr></tbody>
+              </table>
+            </div>
+          </section>
+        </div>
+        <div id="entregaAlimentacaoModule" class="d-none" role="tabpanel" aria-labelledby="entregaAlimentacaoModuleTab">
+          <section class="panel-card p-3 mb-3">
+            <div class="d-flex flex-wrap gap-2 align-items-start justify-content-between mb-3">
+              <div><h2 class="h6 fw-bold mb-1"><i class="bi bi-cup-hot me-2 text-primary"></i>Alimentação</h2><div class="form-text">Almoços e jantas do mês contados pelo espelho de ponto, e quanto vai para o cartão no mês seguinte.</div></div>
+              <div class="d-flex flex-wrap gap-2">
+                <button class="btn btn-outline-primary btn-sm d-none" type="button" id="alimentacaoPdfBtn"><i class="bi bi-file-earmark-pdf me-1"></i>Exportar PDF</button>
+                <button class="btn btn-outline-primary btn-sm d-none" type="button" id="alimentacaoExportarBtn"><i class="bi bi-download me-1"></i>Planilha da Caju</button>
+                <button class="btn btn-primary btn-sm" type="button" id="alimentacaoFecharBtn"><i class="bi bi-lock me-1"></i>Fechar o mês</button>
+              </div>
+            </div>
+            <div class="row g-2 align-items-end mb-2">
+              <div class="col-6 col-md-3"><label class="form-label small mb-1" for="alimentacaoFilial">Operação</label><select class="form-select form-select-sm" id="alimentacaoFilial"></select></div>
+              <div class="col-6 col-md-3"><label class="form-label small mb-1" for="alimentacaoMes">Mês</label><select class="form-select form-select-sm" id="alimentacaoMes"></select></div>
+              <div class="col-12 col-md-6 small text-secondary" id="alimentacaoEspelho"></div>
+            </div>
+            <div class="ponto-pendencias d-none" id="alimentacaoPendencias" role="region" aria-label="Pessoas no ponto sem cadastro"></div>
+            <div class="row g-2 mb-3" id="alimentacaoTotais"></div>
+            <ul class="nav nav-tabs mb-2" role="tablist">
+              <li class="nav-item" role="presentation"><button class="nav-link active" type="button" role="tab" id="alimentacaoPessoasTab" aria-selected="true" aria-controls="alimentacaoPessoas">Pessoas</button></li>
+              <li class="nav-item d-none" role="presentation" id="alimentacaoConfigItem"><button class="nav-link" type="button" role="tab" id="alimentacaoConfigTab" aria-selected="false" aria-controls="alimentacaoConfig">Configuração</button></li>
+            </ul>
+            <div class="small text-secondary mb-2" id="alimentacaoResumo" role="status" aria-live="polite"></div>
+            <div id="alimentacaoPessoas" role="tabpanel" aria-labelledby="alimentacaoPessoasTab">
+              <div class="table-responsive">
+                <table class="table table-sm align-middle alimentacao-tabela mb-0">
+                  <thead><tr><th scope="col">Pessoa</th><th scope="col" class="text-end">Almoços</th><th scope="col" class="text-end">Jantas</th><th scope="col" class="text-end">Gasto no mês</th><th scope="col" class="text-end">A receber</th><th scope="col">Ajustes do mês</th></tr></thead>
+                  <tbody id="alimentacaoTabela"><tr><td colspan="6" class="text-secondary text-center py-4">Carregando…</td></tr></tbody>
+                </table>
+              </div>
+            </div>
+            <form class="d-none" id="alimentacaoConfig" role="tabpanel" aria-labelledby="alimentacaoConfigTab" autocomplete="off">
+              <div class="form-text mb-2">Valem para a operação escolhida acima. Um mês já fechado guarda os valores que usou.</div>
+              <div class="row g-2">
+                <div class="col-6 col-md-3"><label class="form-label small mb-1" for="alimCfgAlmoco">Valor do almoço (R$)</label><input class="form-control form-control-sm" id="alimCfgAlmoco" name="valor_almoco" type="number" min="0" step="0.01" required></div>
+                <div class="col-6 col-md-3"><label class="form-label small mb-1" for="alimCfgJanta">Valor da janta (R$)</label><input class="form-control form-control-sm" id="alimCfgJanta" name="valor_janta" type="number" min="0" step="0.01" required></div>
+                <div class="col-6 col-md-3"><label class="form-label small mb-1" for="alimCfgCorte">Janta conta se sair depois de</label><input class="form-control form-control-sm" id="alimCfgCorte" name="corte_janta" type="time" required></div>
+                <div class="col-6 col-md-3"><label class="form-label small mb-1" for="alimCfgJornada">ou se a jornada passar de</label><input class="form-control form-control-sm" id="alimCfgJornada" name="jornada_janta" type="time" required></div>
+                <div class="col-12"><label class="form-label small mb-1" for="alimCfgPuxadores">Puxadores (só janta)</label><input class="form-control form-control-sm mono" id="alimCfgPuxadores" name="puxadores" maxlength="2000" placeholder="7016, 7404, 7431 08/11-30/11"><div class="form-text">Matrículas do ponto separadas por vírgula. Com período, só vale nesses dias.</div></div>
+                <div class="col-6 col-md-3"><label class="form-label small mb-1" for="alimCfgDias">Dias úteis do mês seguinte</label><input class="form-control form-control-sm" id="alimCfgDias" name="dias_uteis_mes_seguinte" type="number" min="0" max="31" step="1" required></div>
+                <div class="col-6 col-md-3"><label class="form-label small mb-1" for="alimCfgAdiantamento">Adiantamento do mês (R$)</label><input class="form-control form-control-sm" id="alimCfgAdiantamento" name="adiantamento" type="number" min="0" step="0.01" required></div>
+                <div class="col-12 col-md-6 d-flex align-items-end"><button class="btn btn-primary btn-sm" type="submit"><i class="bi bi-check2 me-1"></i>Salvar configuração</button></div>
+              </div>
+            </form>
+          </section>
+        </div>
+        <div id="entregaMetasModule" class="d-none" role="tabpanel" aria-labelledby="entregaMetasModuleTab">
           <section class="panel-card p-3 mb-3">
             <div class="d-flex flex-wrap gap-2 align-items-start justify-content-between mb-3">
               <div><h2 class="h6 fw-bold mb-1"><i class="bi bi-bullseye me-2 text-primary"></i>Metas da entrega</h2><div class="form-text">Metas por operação usadas nos Indicadores BI. Vale para todas as competências.</div></div>
               <button class="btn btn-primary btn-sm" type="button" id="entregaMetasSaveBtn"><i class="bi bi-floppy me-1"></i>Salvar</button>
             </div>
             <div id="entregaMetasDetails" class="source-box"><div class="text-secondary small">Carregando metas…</div></div>
+          </section>
+        </div>
+        <div id="entregaRemuneracaoModule" class="d-none" role="tabpanel" aria-labelledby="entregaRemuneracaoModuleTab">
+          <section class="panel-card p-3 mb-3">
+            <div class="d-flex flex-wrap gap-2 align-items-start justify-content-between mb-3">
+              <div><h2 class="h6 fw-bold mb-1"><i class="bi bi-cash-coin me-2 text-primary"></i>Remuneração da entrega</h2><div class="form-text">Apuração mensal por metas da Liga. Esta tela não gera lançamento ou pagamento.</div></div>
+              <button class="btn btn-primary btn-sm" type="button" id="entregaRemuneracaoSaveBtn"><i class="bi bi-floppy me-1"></i>Salvar faixas</button>
+            </div>
+            <div id="entregaRemuneracaoDetails" class="source-box"><div class="text-secondary small">Carregando remuneração…</div></div>
           </section>
         </div>
       </div>

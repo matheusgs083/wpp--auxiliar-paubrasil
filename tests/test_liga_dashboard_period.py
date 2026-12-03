@@ -9,6 +9,7 @@ from bot_api.services.liga_entrega_dashboard_service import (
     deduplicate_devolucoes,
     _is_valid_roster_candidate,
     expand_role_people,
+    lookup_route_aux,
     refresh_snapshot_from_sql,
 )
 from datetime import date
@@ -26,6 +27,20 @@ def test_coverage_is_limited_to_dashboard_competence():
     ])
 
     assert [row["data"] for row in coverage] == ["2026-10-01", "2026-10-02"]
+
+
+def test_route_aux_uses_031120_entry_from_the_next_day_for_an_overnight_route():
+    index = {
+        "2026-11-20|PATOS|96731": {"sai": ["2026-11-20", "07:13"]},
+        "2026-11-21|PATOS|96731": {"ent": ["2026-11-21", "18:40"]},
+    }
+
+    route = lookup_route_aux(index, {"data": "2026-11-20", "filial": "PATOS", "mapa": "96.731"})
+
+    assert route["sai"] == ["2026-11-20", "07:13"]
+    assert route["ent"] == ["2026-11-21", "18:40"]
+
+
 
 
 def test_coverage_marks_route_that_exists_only_in_031129_as_pending_030805():
@@ -138,6 +153,18 @@ def test_same_code_is_kept_separate_by_role():
         ("7480", "MOTORISTA", "EMANUEL DA SILVA GUEDES"),
         ("7480", "AJUDANTE", "CARLOS ALBERTO NASCIMENTO DE ARAUJO"),
     }
+
+
+def test_same_code_keeps_the_operation_for_each_role():
+    rows = expand_role_people({
+        "9062": {
+            "cod": "9062", "nome": "GENILSON",
+            "nome_motorista": "GENILSON", "filial_motorista": "PATOS",
+            "nome_ajudante": "GENILSON", "filial_ajudante": "SUME",
+            "filial": "PATOS", "funcao": "MOTORISTA", "funcoes": ["MOTORISTA", "AJUDANTE"],
+        }
+    })
+    assert {(row["funcao"], row["filial"]) for row in rows} == {("MOTORISTA", "PATOS"), ("AJUDANTE", "SUME")}
 
 
 def test_liga_scores_only_indicators_that_reach_their_targets():

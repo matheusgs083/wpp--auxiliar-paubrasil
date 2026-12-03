@@ -31,6 +31,80 @@
     </div>
   </div>
 
+  <div class="modal fade" id="ligaCoberturaCalendarModal" tabindex="-1" aria-labelledby="ligaCoberturaCalendarModalTitle" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered modal-xl modal-dialog-scrollable">
+      <div class="modal-content panel-card liga-cobertura-modal">
+        <div class="modal-header border-0 pb-1">
+          <div>
+            <div class="liga-cobertura-modal-eyebrow"><i class="bi bi-truck" aria-hidden="true"></i> Planejamento da Liga</div>
+            <h5 class="modal-title fw-bold" id="ligaCoberturaCalendarModalTitle">Rotas do dia</h5>
+            <div class="form-text" id="ligaCoberturaCalendarModalSubtitle"></div>
+          </div>
+          <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Fechar rotas do dia"></button>
+        </div>
+        <div class="modal-body pt-2">
+          <div class="liga-cobertura-modal-summary mb-3" id="ligaCoberturaCalendarModalSummary"></div>
+          <div class="liga-route-list" id="ligaCoberturaCalendarModalRoutes" aria-label="Rotas planejadas do dia"></div>
+        </div>
+        <div class="modal-footer border-0 pt-2">
+          <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Fechar</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="modal fade" id="ligaRouteDetailModal" tabindex="-1" aria-labelledby="ligaRouteDetailModalTitle" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered modal-xl modal-dialog-scrollable">
+      <div class="modal-content panel-card liga-cobertura-modal liga-route-detail-modal">
+        <div class="modal-header border-0 pb-1">
+          <div>
+            <div class="liga-cobertura-modal-eyebrow"><i class="bi bi-signpost-split" aria-hidden="true"></i> Rota e entregas</div>
+            <h5 class="modal-title fw-bold" id="ligaRouteDetailModalTitle">Mapa</h5>
+            <div class="form-text" id="ligaRouteDetailModalSubtitle"></div>
+          </div>
+          <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Fechar detalhe da rota"></button>
+        </div>
+        <div class="modal-body pt-2">
+          <section class="liga-route-detail-overview mb-3" id="ligaRouteDetailOverview" aria-label="Resumo operacional da rota"></section>
+          <section class="liga-route-detail-scale mb-3" id="ligaRouteDetailScale" aria-label="Escala da rota"></section>
+          <section class="liga-route-detail-kpis mb-3" id="ligaRouteDetailKpis"></section>
+          <div class="liga-route-detail-section"><div class="liga-route-detail-section-title"><i class="bi bi-receipt" aria-hidden="true"></i><span>Pedidos consolidados</span><small>03.02.37</small></div><div class="table-scroll liga-cobertura-modal-table"><table class="table table-sm table-hover align-middle mb-0"><thead><tr><th>Cliente</th><th>NF</th><th class="text-end">Valor</th><th>Operação</th></tr></thead><tbody id="ligaRouteDetailDeliveries"></tbody></table></div></div>
+          <div class="liga-route-detail-section mt-3"><div class="liga-route-detail-section-title returns"><i class="bi bi-arrow-return-left" aria-hidden="true"></i><span>Devoluções</span><small>Motorista no dia</small></div><div class="table-scroll liga-cobertura-modal-table"><table class="table table-sm table-hover align-middle mb-0"><thead><tr><th>Cliente</th><th>NF</th><th>Motivo</th><th class="text-end">Valor</th><th class="text-end">Volume</th></tr></thead><tbody id="ligaRouteDetailReturns"></tbody></table></div></div>
+        </div>
+        <div class="modal-footer border-0 pt-2"><button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Fechar</button></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="modal fade" id="alimentacaoDiasModal" tabindex="-1" aria-labelledby="alimentacaoDiasModalTitle" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered modal-xl modal-dialog-scrollable">
+      <div class="modal-content panel-card alimentacao-calendario-modal">
+        <div class="modal-header border-0 pb-1">
+          <div>
+            <div class="alimentacao-calendario-eyebrow"><i class="bi bi-calendar3" aria-hidden="true"></i> Alimentação por dia</div>
+            <h5 class="modal-title fw-bold" id="alimentacaoDiasModalTitle">Calendário de refeições</h5>
+            <div class="form-text" id="alimentacaoDiasModalSubtitle"></div>
+          </div>
+          <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Fechar calendário"></button>
+        </div>
+        <div class="modal-body pt-2">
+          <div class="alimentacao-calendario-kpis mb-3" id="alimentacaoDiasModalKpis"></div>
+          <div class="alimentacao-calendario-layout">
+            <section aria-label="Calendário do mês">
+              <div class="alimentacao-calendario-weekdays" aria-hidden="true"><span>Seg</span><span>Ter</span><span>Qua</span><span>Qui</span><span>Sex</span><span>Sáb</span><span>Dom</span></div>
+              <div class="alimentacao-calendario-grid" id="alimentacaoDiasModalCalendar"></div>
+              <div class="alimentacao-calendario-legend"><span><i class="alimento-dot almoco"></i>Almoço</span><span><i class="alimento-dot janta"></i>Janta</span><span><i class="alimento-dot puxada"></i>Puxada</span></div>
+            </section>
+            <aside class="alimentacao-calendario-detail" aria-live="polite" id="alimentacaoDiasModalDetail"></aside>
+          </div>
+        </div>
+        <div class="modal-footer border-0 pt-2">
+          <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Fechar</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <div class="modal fade" id="confirmModal" tabindex="-1" aria-labelledby="confirmModalTitle" aria-hidden="true">
     <div class="modal-dialog modal-dialog-centered">
       <div class="modal-content panel-card">

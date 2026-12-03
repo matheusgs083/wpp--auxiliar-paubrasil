@@ -14,12 +14,20 @@ from bot_api.routes.admin_critica_geracao import create_admin_critica_geracao_ro
 from bot_api.routes.admin_financeiro import create_admin_financeiro_router
 from bot_api.routes.admin_giro import create_admin_giro_router
 from bot_api.routes.admin_gerentes_vendas import create_admin_gerentes_vendas_router
+from bot_api.services.alimentacao_espelhos import EspelhosDePonto
+from bot_api.services.alimentacao_service import AlimentacaoService
+from bot_api.services.alimentacao_store import AlimentacaoStore
 from bot_api.services.gerentes_vendas_service import GerentesVendasService
+from bot_api.services.vendedores_lote_service import VendedoresLoteService
+from bot_api.services import liga_entrega_roster
 from bot_api.routes.admin_imports import create_admin_imports_router
 from bot_api.routes.admin_liga_entrega import create_admin_liga_entrega_router
 from bot_api.routes.admin_panel import create_admin_panel_router
+from bot_api.routes.admin_panel_vendedores_lote import create_admin_panel_vendedores_lote_router
 from bot_api.routes.admin_payip import create_admin_payip_router
 from bot_api.routes.admin_clientes import create_admin_clientes_router
+from bot_api.routes.admin_alimentacao import create_admin_alimentacao_router
+from bot_api.routes.admin_colaboradores import create_admin_colaboradores_router
 from bot_api.routes.admin_pedidos import create_admin_pedidos_router
 from bot_api.routes.admin_pedidos_liberacoes import create_admin_pedidos_liberacoes_router
 from bot_api.routes.admin_rota_financeira import create_admin_rota_financeira_router
@@ -36,14 +44,28 @@ def build_admin_route_registrars(deps: dict[str, Any]) -> tuple[RouteRegistrar, 
     dsetores = deps.get("dsetores_import_service")
     if dsetores is not None:
         deps["gerentes_vendas_service"] = GerentesVendasService(dsetores.database_url, dsetores.schema)
+        if deps.get("admin_panel_user_service") is not None:
+            deps["vendedores_lote_service"] = VendedoresLoteService(dsetores.database_url, dsetores.schema, deps["admin_panel_user_service"])
+    colaboradores = deps.get("colaboradores_service")
+    if colaboradores is not None:
+        # A Liga Entrega joga com os motoristas e ajudantes ativos do cadastro.
+        liga_entrega_roster.definir_fonte(colaboradores.listar_para_liga)
+        deps["alimentacao_service"] = AlimentacaoService(
+            AlimentacaoStore(colaboradores.database_url, colaboradores.schema),
+            colaboradores,
+            EspelhosDePonto(deps.get("liga_entrega_report_store")),
+        )
     return (
         lambda app: app.include_router(create_admin_gerentes_vendas_router(service=deps["gerentes_vendas_service"], require_admin_panel_auth=deps["require_admin_panel_auth"], record_admin_panel_action=deps.get("record_admin_panel_action"))) if deps.get("gerentes_vendas_service") else None,
+        lambda app: app.include_router(create_admin_colaboradores_router(service=deps["colaboradores_service"], require_admin_panel_auth=deps["require_admin_panel_auth"], record_admin_panel_action=deps.get("record_admin_panel_action"), pendencias_do_ponto=deps["alimentacao_service"].pendencias if deps.get("alimentacao_service") else None)) if deps.get("colaboradores_service") else None,
+        lambda app: app.include_router(create_admin_alimentacao_router(service=deps["alimentacao_service"], require_admin_panel_auth=deps["require_admin_panel_auth"], require_admin_panel_feature=deps["require_admin_panel_feature"], record_admin_panel_action=deps.get("record_admin_panel_action"))) if deps.get("alimentacao_service") else None,
         lambda app: _register_admin_access_routes(app, deps=deps),
         lambda app: _register_admin_import_routes(app, deps=deps),
         lambda app: _register_admin_giro_routes(app, deps=deps),
         lambda app: _register_admin_critica_routes(app, deps=deps),
         lambda app: _register_admin_critica_geracao_routes(app, deps=deps),
         lambda app: _register_admin_critica_carteira_routes(app, deps=deps),
+        lambda app: app.include_router(create_admin_panel_vendedores_lote_router(service=deps["vendedores_lote_service"], require_admin_panel_auth=deps["require_admin_panel_auth"], record_admin_panel_action=deps.get("record_admin_panel_action"))) if deps.get("vendedores_lote_service") else None,
         lambda app: _register_admin_panel_routes(app, deps=deps),
         lambda app: _register_admin_recolha_routes(app, deps=deps),
         lambda app: _register_admin_financeiro_routes(app, deps=deps),
@@ -430,6 +452,7 @@ def _register_admin_promax_routes(app: FastAPI, *, deps: dict[str, Any]) -> None
             compras_030237_service=deps.get("compras_030237_service"),
             dclientes_import_service=deps["dclientes_import_service"],
             dmateriais_import_service=deps["dmateriais_import_service"],
+            colaboradores_service=deps.get("colaboradores_service"),
             documentacao_pendente_import_service=deps["documentacao_pendente_import_service"],
             coordenadas_012012_service=deps.get("coordenadas_012012_service"),
             drevendas_import_service=deps.get("drevendas_import_service"),

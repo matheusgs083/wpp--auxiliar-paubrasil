@@ -291,6 +291,7 @@
     .ops-val.ok { color: var(--success); }
     .ops-val.warn { color: var(--warning); font-weight: 600; }
     .ops-val.bad { color: var(--danger); font-weight: 700; }
+    .ops-val.pernoite { color: var(--brand-700); font-weight: 700; }
     .ops-val.neutral { color: var(--ink-500); }
     .ops-faixa { position: relative; display: inline-block; width: 60px; height: 6px; margin-right: .4rem; vertical-align: middle; background: var(--soft-panel); }
     .ops-faixa > i { position: absolute; inset: 0 auto 0 0; background: var(--ink-500); }

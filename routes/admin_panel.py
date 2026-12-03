@@ -415,6 +415,7 @@ def create_admin_panel_router(
             "can_view_critica": can_critica,
             "can_manage_promax": is_admin or panel_context_can_access_feature(context, "promax"),
             "can_entrega": is_admin or panel_context_can_access_feature(context, "entrega"),
+            "can_alimentacao": is_admin or panel_context_can_access_feature(context, "alimentacao"),
             "can_pedidos": is_admin or panel_context_can_access_feature(context, "pedidos"),
             "can_clientes": is_admin or panel_context_can_access_feature(context, "cliente"),
             "can_rota_financeira": is_admin or panel_context_can_access_feature(context, "rota_financeira"),

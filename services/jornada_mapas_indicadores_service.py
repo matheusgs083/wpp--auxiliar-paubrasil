@@ -1,19 +1,18 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from datetime import datetime
+from datetime import date, datetime, timedelta
 import re
 import unicodedata
 from typing import Any
 
 
 R030805 = "030805_LIGA"
+R031120 = "031120_BOT"
 R03114902 = "03114902_BOT"
 # A planilha de jornada desconta 1h de almoço da jornada total.
 ALMOCO_MINUTOS = 60
 MINUTOS_DIA = 24 * 60
-
-
 class JornadaMapasIndicadoresService:
     """Cruza planejamento 03.11.49.02 com execução 03.08.05 por mapa."""
 
@@ -34,6 +33,7 @@ class JornadaMapasIndicadoresService:
         comp = str(competencia or "").strip()
         planned = self._rows(R03114902, comp)
         operational = self._rows(R030805, comp)
+        portaria = self._rows(R031120, comp)
         maps: dict[tuple[str, str, str], dict[str, Any]] = {}
         by_branch_map: dict[tuple[str, str], list[dict[str, Any]]] = {}
         processed_operational: set[tuple[str, str, str]] = set()
@@ -52,6 +52,8 @@ class JornadaMapasIndicadoresService:
                 "capacidade_kg": None, "ocupacao_percentual": None,
                 "entregas": self._integer(self._pick(row, "Entregas")),
                 "tempo_previsto": self._pick(row, "Tempo Prev. (+almoço)", "Tempo Prev. (+almoco)", "TempoPrev"),
+                "tempo_previsto_030805": "", "pernoite_confirmado_031120": None,
+                "saida_data_031120": "", "entrada_data_031120": "",
                 "saida": "", "entrada": "", "cx_carregadas": None, "cx_entregues": None,
                 "devolucao_caixas": None, "tem_03114902": True, "tem_030805": False,
             }
@@ -83,7 +85,9 @@ class JornadaMapasIndicadoresService:
                     "competencia": comp or data[:7], "data": data, "filial": filial, "mapa": mapa,
                     "placa": "", "motorista": "", "rota": "Não informada", "peso_kg": None,
                     "capacidade_kg": None, "ocupacao_percentual": None,
-                    "entregas": None, "tempo_previsto": "", "saida": "", "entrada": "",
+                    "entregas": None, "tempo_previsto": "", "tempo_previsto_030805": "", "pernoite_confirmado_031120": None,
+                    "saida_data_031120": "", "entrada_data_031120": "",
+                    "saida": "", "entrada": "",
                     "cx_carregadas": None, "cx_entregues": None, "devolucao_caixas": None,
                     "tem_03114902": False, "tem_030805": False,
                 }
@@ -101,7 +105,13 @@ class JornadaMapasIndicadoresService:
             elif target.get("peso_kg") is not None and target.get("capacidade_kg"):
                 target["ocupacao_percentual"] = round(float(target["peso_kg"]) / float(target["capacidade_kg"]) * 100, 2)
             target["entregas"] = target["entregas"] if target["entregas"] is not None else self._integer(self._pick(row, "Entregas"))
-            target["tempo_previsto"] = target["tempo_previsto"] or self._pick(row, "TempoPrev", "Tempo Prev")
+            tempo_previsto_030805 = self._pick(row, "TempoPrev", "Tempo Prev")
+            if tempo_previsto_030805:
+                # A 03.08.05 é a previsão operacional usada para comparar a
+                # jornada realizada. Ela não classifica pernoite: isso vem da
+                # data de entrada registrada na 03.11.20.
+                target["tempo_previsto_030805"] = tempo_previsto_030805
+            target["tempo_previsto"] = tempo_previsto_030805 or target["tempo_previsto"]
             target["saida"] = self._pick(row, "HrSai", "Hora Saida")
             target["entrada"] = self._pick(row, "HrEntr", "Hora Entrada")
             target["tempo_interno"] = self._pick(row, "TmpoInterno")
@@ -111,6 +121,7 @@ class JornadaMapasIndicadoresService:
             target["cx_entregues"] = delivered
             target["devolucao_caixas"] = round(max(loaded - delivered, 0), 2) if loaded is not None and delivered is not None else None
 
+        self._aplicar_pernoites_portaria(maps.values(), portaria)
         for item in maps.values():
             item.update(self._jornada(item))
         ocupacao_avisos = self._aplicar_pallets(maps.values(), comp)
@@ -147,8 +158,72 @@ class JornadaMapasIndicadoresService:
             "sources": {
                 "03114902": "Rota/cidade, peso e entregas planejadas.",
                 "030805": "Execução, caixas carregadas e entregues. Devolução = CxCarreg − CxEntreg.",
+                "031120": "Pernoite confirmado pela data de entrada posterior à saída do mapa.",
             },
         }
+
+    def _aplicar_pernoites_portaria(self, items: Any, rows: list[dict[str, Any]]) -> None:
+        """Confirma pernoite somente pela entrada da 03.11.20.
+
+        A portaria registra saída e entrada como eventos separados. Quando a
+        entrada do mesmo mapa cai após a data de saída, a rota é pernoite. A
+        data da 03.08.05 é usada apenas como fallback para localizar o evento
+        da portaria quando a saída não foi exportada.
+        """
+        events: dict[tuple[str, str], list[dict[str, str]]] = {}
+        for row in rows:
+            filial = self._branch(row)
+            mapa = self._mapa(self._pick(row, "Mapa"))
+            event_date = self._date(self._pick(row, "DtOper", "Data", "Data Operacao"))
+            fase = self._normal(self._pick(row, "Fase"))
+            if not filial or not mapa or not event_date or not fase:
+                continue
+            if fase.startswith("entrada"):
+                kind = "entrada"
+            elif fase.startswith("saida"):
+                kind = "saida"
+            else:
+                continue
+            events.setdefault((filial, mapa), []).append({
+                "kind": kind,
+                "data": event_date,
+                "hora": self._pick(row, "HrOper", "Hora"),
+            })
+
+        for item in items:
+            candidates = events.get((str(item.get("filial") or ""), str(item.get("mapa") or "")), [])
+            if not candidates:
+                continue
+            route_date = self._date(str(item.get("data") or ""))
+            base = self._event_date(candidates, "saida", route_date) or route_date
+            if not base:
+                continue
+            entry = self._event_date(candidates, "entrada", base)
+            if not entry:
+                continue
+            # O mesmo número de mapa pode reaparecer no mês. Consideramos
+            # apenas a entrada no dia da saída ou nos dois dias seguintes.
+            try:
+                base_day = date.fromisoformat(base)
+                entry_day = date.fromisoformat(entry)
+            except ValueError:
+                continue
+            if entry_day < base_day or entry_day > base_day + timedelta(days=2):
+                continue
+            item["saida_data_031120"] = base
+            item["entrada_data_031120"] = entry
+            item["pernoite_confirmado_031120"] = entry_day > base_day
+
+    @staticmethod
+    def _event_date(events: list[dict[str, str]], kind: str, reference: str) -> str:
+        candidates = [event["data"] for event in events if event.get("kind") == kind and event.get("data")]
+        if not candidates:
+            return ""
+        if reference:
+            after_reference = [value for value in candidates if value >= reference]
+            if after_reference:
+                return min(after_reference)
+        return min(candidates)
 
     def _aplicar_pallets(self, items: Any, competencia: str) -> list[str]:
         """Ocupação por pallets: pallets do mapa ÷ capacidade do caminhão cadastrado."""
@@ -189,11 +264,15 @@ class JornadaMapasIndicadoresService:
         inicio = cls._minutes(item.get("saida"))
         entrada = cls._minutes(item.get("entrada"))
         interno = cls._minutes(item.get("tempo_interno"))
-        prevista = cls._minutes(item.get("tempo_previsto"))
+        prevista_030805 = cls._minutes(item.get("tempo_previsto_030805"))
+        prevista = prevista_030805 if prevista_030805 is not None else cls._minutes(item.get("tempo_previsto"))
         final = entrada + (interno or 0) if entrada is not None else None
         jornada = None
         if inicio is not None and final is not None:
             jornada = max((final - inicio) % MINUTOS_DIA - ALMOCO_MINUTOS, 0)
+        confirmou_pernoite = item.get("pernoite_confirmado_031120")
+        pernoite = bool(confirmou_pernoite)
+        excedente = jornada - prevista if jornada is not None and prevista is not None else None
         return {
             "inicio_jornada": cls._clock(inicio),
             "hora_entrada": cls._clock(entrada),
@@ -201,7 +280,10 @@ class JornadaMapasIndicadoresService:
             "tempo_interno_min": interno,
             "jornada_min": jornada,
             "prevista_min": prevista,
-            "dif_jornada_min": jornada - prevista if jornada is not None and prevista is not None else None,
+            "dif_jornada_min": excedente,
+            "pernoite": pernoite,
+            "pernoite_fonte": "031120" if pernoite else "",
+            "jornada_excedente_min": excedente,
         }
 
     @staticmethod
@@ -230,16 +312,13 @@ class JornadaMapasIndicadoresService:
         except Exception:
             return []
         rows: list[dict[str, Any]] = []
-        seen: set[tuple[str, str]] = set()
         for record in records:
             if not isinstance(record, Mapping) or not isinstance(record.get("payload"), Mapping):
                 continue
-            source_key = str(record.get("source_key") or "")
             payload = dict(record["payload"])
-            marker = (source_key, str(payload))
-            if marker in seen:
-                continue
-            seen.add(marker)
+            # rows_for_routine já entrega apenas o reenvio mais recente de cada
+            # arquivo; cada linha SQL é única pela chave (source_key, row_number).
+            # Evitamos serializar o JSON inteiro novamente para deduplicar.
             # A 03.08.05 não traz a UNB em cada linha. O nome do arquivo é a
             # fonte estável para identificar Patos ou Sumé nesse caso.
             payload["_filename"] = str(record.get("filename") or "")
@@ -253,7 +332,15 @@ class JornadaMapasIndicadoresService:
 
     @classmethod
     def _pick(cls, row: Mapping[str, Any], *names: str) -> str:
-        normalized = {cls._normal(key): str(value or "").strip() for key, value in row.items()}
+        normalized = row.get("_normalized_lookup") if isinstance(row, dict) else None
+        if not isinstance(normalized, dict):
+            normalized = {
+                cls._normal(key): str(value or "").strip()
+                for key, value in row.items()
+                if key != "_normalized_lookup"
+            }
+            if isinstance(row, dict):
+                row["_normalized_lookup"] = normalized
         return next((normalized.get(cls._normal(name), "") for name in names if normalized.get(cls._normal(name), "")), "")
 
     @classmethod

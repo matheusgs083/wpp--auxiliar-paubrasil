@@ -23,6 +23,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_validator, 
 from bot_api.services.promax_jobs_service import LeaseLostError
 from bot_api.services.promax_grade_input_service import MAX_CSV_BYTES, parse_grade_csv, parse_grade_020304_csv
 from bot_api.services.filial_labels import FILIAL_LABELS
+from bot_api.services.colaboradores_import_service import importar_arquivos as importar_colaboradores_promax
 
 
 _CATEGORY_PATTERN = re.compile(r"^[a-z][a-z0-9_-]{0,63}$")
@@ -991,6 +992,7 @@ def create_admin_promax_router(
     comodatos_import_service: Any | None = None,
     dclientes_import_service: Any | None = None,
     dmateriais_import_service: Any | None = None,
+    colaboradores_service: Any | None = None,
     documentacao_pendente_import_service: Any | None = None,
     coordenadas_012012_service: Any | None = None,
     drevendas_import_service: Any | None = None,
@@ -2860,6 +2862,44 @@ def create_admin_promax_router(
             except ValueError as exc:
                 raise HTTPException(status_code=422, detail=str(exc)) from exc
         service.append_job_log(job_id=payload.job_id, worker_id=payload.worker_id, lease_token=lease_token, level="info", message=f"Coordenadas 012012 importadas: {result['rows']} clientes.", data={"event": "promax_012012_import_success", "result": result})
+        return {"ok": True, "result": result}
+
+    @router.post("/api/internal/promax/colaboradores/import")
+    def api_internal_promax_import_colaboradores_csvs(
+        payload: PromaxInadimplenciaImportRequest,
+        _worker_auth: None = Depends(require_worker_auth),
+    ) -> dict[str, Any]:
+        # Listas do Promax 01.20.01.47 (motoristas) e 01.20.01.48 (ajudantes).
+        # A filial sai do nome do arquivo e o tipo, do cabecalho.
+        if colaboradores_service is None:
+            raise HTTPException(status_code=400, detail="Cadastro de colaboradores nao configurado.")
+        lease_token = resolve_job_lease_token(
+            job_id=payload.job_id,
+            worker_id=payload.worker_id,
+            provided_lease_token=payload.lease_token,
+        )
+        arquivos: dict[str, bytes] = {}
+        for item in payload.files:
+            try:
+                arquivos[item.filename] = base64.b64decode(item.file_base64.encode("ascii"), validate=True)
+            except (UnicodeEncodeError, binascii.Error) as exc:
+                raise HTTPException(status_code=400, detail="Arquivo CSV em base64 invalido.") from exc
+        try:
+            result = importar_colaboradores_promax(colaboradores_service, arquivos, actor="worker")
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        service.append_job_log(
+            job_id=payload.job_id,
+            worker_id=payload.worker_id,
+            lease_token=lease_token,
+            level="warning" if result.get("conflitos") else "info",
+            message=(
+                "Colaboradores do Promax importados: "
+                f"{result.get('arquivos', 0)} arquivo(s), {result.get('rows', 0)} linha(s), "
+                f"{result.get('criados', 0)} novo(s), {result.get('atualizados', 0)} atualizado(s)."
+            ),
+            data={"event": "promax_colaboradores_auto_import_success", "result": result},
+        )
         return {"ok": True, "result": result}
 
     @router.post("/api/internal/promax/documentacao/import")

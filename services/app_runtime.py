@@ -838,6 +838,7 @@ def _build_route_dependencies(runtime: Mapping[str, Any]) -> dict[str, Any]:
         "comodatos_import_service": runtime["services"].comodatos_import_service,
         "dclientes_import_service": runtime["services"].dclientes_import_service,
         "dmateriais_import_service": runtime["services"].dmateriais_import_service,
+        "colaboradores_service": runtime["services"].colaboradores_service,
         "documentacao_pendente_import_service": runtime["services"].documentacao_pendente_import_service,
         "coordenadas_012012_service": runtime["services"].coordenadas_012012_service,
         "drevendas_import_service": runtime["services"].drevendas_import_service,

@@ -16,6 +16,7 @@ from itertools import chain
 from pathlib import Path
 from typing import Any, Iterable
 
+from bot_api.services import liga_entrega_roster
 from bot_api.services.liga_entrega_motivos import MOTIVOS_DEVOLUCAO
 from bot_api.services.liga_entrega_irismark_aux import IRISMARK_AUXILIARY, IRISMARK_AUXILIARY_PLATES, IRISMARK_CODE
 from bot_api.services.liga_entrega_rules_service import DEFAULT_LIGA_RULES
@@ -38,7 +39,7 @@ MAX_COMPETENCE_SCAN_ROWS = 5000
 # otherwise an older persisted payload can hide newly available report fields.
 # Increment when the enrichment rules change so a persisted dashboard built
 # with an older rule cannot hide newly linked routes or helpers.
-CACHE_VERSION = 21
+CACHE_VERSION = 25
 # Bump when ranking eligibility or point calculation changes so persisted SQL
 # snapshots are recalculated before being returned by the dashboard.
 LIGA_RANKING_VERSION = 8
@@ -56,7 +57,8 @@ RCHK = "CHECKLIST_FROTA"
 ROUTINES = (R030805, R031120, R030224S, R030224M, R030224A, R030237, R03114902, R031129, RESP, RCHK)
 
 # Mesmo status utilizado no painel Liga entregue em 22/09/2026. Quem estiver
-# de férias ou desligado continua monitorado, porém não ocupa posição nem prêmio.
+# de férias, afastado, fora da Liga ou desligado continua monitorado, porém
+# não ocupa posição nem prêmio.
 CANONICAL_STATUS = {
     "7213": "ferias", "7328": "desligado", "7358": "ferias", "7417": "desligado",
     "7431": "ferias", "7432": "desligado", "7470": "desligado", "7478": "desligado",
@@ -109,6 +111,16 @@ CANONICAL_AJUDANTES = {
 
 CANONICAL_ROSTER = set(CANONICAL_MOTORISTAS) | set(CANONICAL_AJUDANTES)
 
+
+def equipe_da_liga() -> tuple[dict[str, tuple[str, str]], dict[str, tuple[str, str]]]:
+    """Motoristas e ajudantes da Liga: os ativos do cadastro; as listas acima só como reserva."""
+    return liga_entrega_roster.equipe(CANONICAL_MOTORISTAS, CANONICAL_AJUDANTES)
+
+
+def codigos_da_liga() -> set[str]:
+    motoristas, ajudantes = equipe_da_liga()
+    return set(motoristas) | set(ajudantes)
+
 # O painel consulta este endpoint mais de uma vez durante o carregamento. O
 # resultado depende dos lotes e expurgos; guardar o último cálculo evita reler
 # CSVs grandes quando nada mudou.
@@ -155,6 +167,8 @@ class LigaEntregaDashboardService:
         # sobre o mesmo conjunto de fatos persistido no snapshot.
         requested_comp = _clean_comp(competencia) if competencia else None
         selected_comp = requested_comp or _default_dashboard_competencia(period)
+        equipe_motoristas, equipe_ajudantes = equipe_da_liga()
+        roster_signature = liga_entrega_roster.assinatura(equipe_motoristas, equipe_ajudantes)
         if self.snapshot_store is None and not self.allow_source_files:
             return _sql_snapshot_unavailable(selected_comp, period, "Armazenamento SQL da Liga indisponivel.")
         if not self.allow_source_files:
@@ -175,7 +189,12 @@ class LigaEntregaDashboardService:
                         and not str(item.get("gv") or "").strip()
                         for item in payload.get("devolucoes_auxiliares") or []
                     )
-                    if payload.get("ranking_version") == LIGA_RANKING_VERSION and _same_expurgos(saved_expurgos, active_expurgos) and not missing_devolucao_gv:
+                    if (
+                        payload.get("ranking_version") == LIGA_RANKING_VERSION
+                        and payload.get("roster_signature") == roster_signature
+                        and _same_expurgos(saved_expurgos, active_expurgos)
+                        and not missing_devolucao_gv
+                    ):
                         if apply_route_team_overrides(payload, self.route_team_service, selected_comp):
                             payload["ranking_version"] = LIGA_RANKING_VERSION
                         return payload
@@ -215,7 +234,10 @@ class LigaEntregaDashboardService:
         expurgos = self._active_expurgos(comp)
         status_overrides = self._status_overrides(comp)
         cache_key = (str(getattr(self.report_store, "root_dir", id(self.report_store))), f"{period}:{comp}")
-        cache_signature = dashboard_signature(manifests, expurgos, status_overrides)
+        equipe_codigos = set(equipe_motoristas) | set(equipe_ajudantes)
+        cache_signature = dashboard_signature(
+            manifests, expurgos, {**status_overrides, "__equipe__": liga_entrega_roster.assinatura(equipe_motoristas, equipe_ajudantes)}
+        )
         with _DASHBOARD_CACHE_LOCK:
             cached = _DASHBOARD_CACHE.get(cache_key)
         if cached and cached[0] == cache_signature:
@@ -253,15 +275,16 @@ class LigaEntregaDashboardService:
         ponto: dict[str, str] = {}
         checklist: list[dict[str, str]] = []
         colab: dict[str, dict[str, str]] = {
-            code: {"cod": code, "nome": name, "nome_motorista": name, "filial": filial, "funcao": "MOTORISTA", "funcoes": ["MOTORISTA"], "status": canonical_status(code, status_overrides)}
-            for code, (name, filial) in CANONICAL_MOTORISTAS.items()
+            code: {"cod": code, "nome": name, "nome_motorista": name, "filial": filial, "filial_motorista": filial, "funcao": "MOTORISTA", "funcoes": ["MOTORISTA"], "status": canonical_status(code, status_overrides)}
+            for code, (name, filial) in equipe_motoristas.items()
         }
-        for code, (name, filial) in CANONICAL_AJUDANTES.items():
+        for code, (name, filial) in equipe_ajudantes.items():
             if code in colab:
                 colab[code]["nome_ajudante"] = name
+                colab[code]["filial_ajudante"] = filial
                 colab[code]["funcoes"] = sorted(set([*(colab[code].get("funcoes") or []), "AJUDANTE"]))
             else:
-                colab[code] = {"cod": code, "nome": name, "nome_ajudante": name, "filial": filial, "funcao": "AJUDANTE", "funcoes": ["AJUDANTE"], "status": canonical_status(code, status_overrides)}
+                colab[code] = {"cod": code, "nome": name, "nome_ajudante": name, "filial": filial, "filial_ajudante": filial, "funcao": "AJUDANTE", "funcoes": ["AJUDANTE"], "status": canonical_status(code, status_overrides)}
         registered_codes: set[str] = set()
         if self.status_service is not None and hasattr(self.status_service, "roster"):
             try:
@@ -423,7 +446,7 @@ class LigaEntregaDashboardService:
                         # O cadastro da Liga é a fonte de verdade da unidade
                         # do motorista. Isso corrige exports do Promax que
                         # repetem o arquivo completo ao trocar PATOS/SUMÉ.
-                        cadastro_filial = str((CANONICAL_MOTORISTAS.get(mot) or ("", ""))[1] or "").strip()
+                        cadastro_filial = str((equipe_motoristas.get(mot) or ("", ""))[1] or "").strip()
                         filial_devolucao = cadastro_filial or filial
                         devols.append({
                             "chave": key, "filial": filial_devolucao, "cod": mot, "aju": ajud_devol.get(key, []), "data": data,
@@ -640,6 +663,13 @@ class LigaEntregaDashboardService:
             mapa = str(r.get("mapa") or "")
             p = lookup_route_aux(port, r)
             r["hr_sai"] = (p.get("sai") or [None, r.get("hs0805") or ""])[1]
+            # A hora de entrada da rota é o HrEntr da 03.08.05. "00:00" é
+            # exportado quando o retorno não foi registrado e deve virar
+            # alerta, nunca uma entrada válida no painel.
+            hr_ent_0805 = str(r.get("he0805") or "").strip()
+            r["hr_ent_0805"] = hr_ent_0805
+            r["hr_ent"] = "" if hr_ent_0805 in {"", "00:00", "00:00:00"} else hr_ent_0805
+            r["entrada_pendente_030805"] = not bool(r["hr_ent"])
             r["cidade"] = lookup_route_city(cidades, r)
             r["pernoite"] = bool(r.get("tempo_prev") and float(r["tempo_prev"]) > TEMPO_PREV_MAX)
             r["tempo_real"] = tempo_real(r, p, ponto)
@@ -671,12 +701,12 @@ class LigaEntregaDashboardService:
         # cadastro explícito, mas não participam do ranking antes da decisão.
         candidatos = [
             dict(item) for item in expand_role_people(colab)
-            if norm_code(item.get("cod")) not in CANONICAL_ROSTER
+            if norm_code(item.get("cod")) not in equipe_codigos
             and norm_code(item.get("cod")) not in registered_codes
             and _is_valid_roster_candidate(item)
         ]
         for code in list(colab):
-            if norm_code(code) not in CANONICAL_ROSTER and norm_code(code) not in registered_codes:
+            if norm_code(code) not in equipe_codigos and norm_code(code) not in registered_codes:
                 colab.pop(code, None)
         fatores_hecto = {}
         if self.dprodutos_import_service is not None and entregas_qtde_por_produto:
@@ -1073,9 +1103,32 @@ def refresh_snapshot_from_sql(snapshot_store: Any, expurgo_service: Any, compete
                         "funcao": str(item.get("funcao") or "MOTORISTA").strip().upper(),
                         "status": "ativo",
                     }
+            # Quem entrou no cadastro depois do snapshot passa a jogar (mesmo sem rota no mês),
+            # como faz o cálculo completo; quem saiu do cadastro volta a ser candidato.
+            equipe_motoristas, equipe_ajudantes = equipe_da_liga()
+            equipe_codigos = set(equipe_motoristas) | set(equipe_ajudantes)
+            for funcao_equipe, pessoas in (("MOTORISTA", equipe_motoristas), ("AJUDANTE", equipe_ajudantes)):
+                for code, (name, filial) in pessoas.items():
+                    if code in colab:
+                        # O snapshot pode ter sido gravado antes de uma carga
+                        # do Promax. A fonte atual do cadastro substitui nome e
+                        # filial daquela função, mas preserva os fatos da rota.
+                        colab[code][f"nome_{funcao_equipe.lower()}"] = name
+                        colab[code][f"filial_{funcao_equipe.lower()}"] = filial
+                        colab[code]["funcoes"] = sorted(set([*(colab[code].get("funcoes") or []), funcao_equipe]))
+                        if str(colab[code].get("funcao") or "").upper() == funcao_equipe:
+                            colab[code]["nome"] = name
+                            colab[code]["filial"] = filial
+                        continue
+                    colab[code] = {
+                        "cod": code, "nome": name, f"nome_{funcao_equipe.lower()}": name,
+                        "filial": filial, f"filial_{funcao_equipe.lower()}": filial,
+                        "funcao": funcao_equipe, "funcoes": [funcao_equipe], "status": canonical_status(code),
+                    }
+            candidatos = [item for item in candidatos if norm_code(item.get("cod")) not in equipe_codigos]
             for code in list(colab):
                 clean_code = norm_code(code)
-                if clean_code not in CANONICAL_ROSTER and clean_code not in registered_codes:
+                if clean_code not in equipe_codigos and clean_code not in registered_codes:
                     candidate = colab.pop(code)
                     if _is_valid_roster_candidate(candidate):
                         candidatos.append(candidate)
@@ -1106,6 +1159,7 @@ def refresh_snapshot_from_sql(snapshot_store: Any, expurgo_service: Any, compete
             payload["summary"]["devolucoes"] = sum(not item.get("excluida") for item in devols)
             payload["summary"]["devolucoes_expurgadas"] = sum(bool(item.get("excluida")) for item in devols)
             payload["ranking_version"] = LIGA_RANKING_VERSION
+            payload["roster_signature"] = liga_entrega_roster.assinatura(equipe_motoristas, equipe_ajudantes)
             signature = hashlib.sha256(json.dumps(expurgos, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
             snapshot_store.put(competencia=competencia, period=period, signature=f"sql-expurgo:{signature}", payload=payload)
         except Exception:
@@ -1169,10 +1223,10 @@ def _file_fingerprint(value: Any) -> tuple[int, int] | tuple[int, int, str]:
 
 def canonical_status(cod: Any, overrides: dict[str, str] | None = None) -> str:
     code = norm_code(cod)
-    if code not in CANONICAL_ROSTER:
+    if code not in codigos_da_liga():
         return "desligado"
     status = str((overrides or {}).get(code) or CANONICAL_STATUS.get(code) or "ativo").strip().lower()
-    return status if status in {"ativo", "ferias", "afastado", "desligado"} else "ativo"
+    return status if status in {"ativo", "ferias", "afastado", "fora_liga", "desligado"} else "ativo"
 
 
 def filial_code_for_liga(value: Any) -> str:
@@ -1316,6 +1370,7 @@ def expand_role_people(colab: dict[str, dict[str, Any]]) -> list[dict[str, Any]]
             row = dict(item)
             row["funcao"] = role
             row["nome"] = item.get(f"nome_{role.lower()}") or item.get("nome") or f"COD {item.get('cod')}"
+            row["filial"] = item.get(f"filial_{role.lower()}") or item.get("filial") or ""
             result.append(row)
     return result
 
@@ -1556,11 +1611,57 @@ def preserve_operational_route_date(route: dict[str, Any], equipe: dict[str, Any
 
 
 def lookup_route_aux(index: dict[str, dict[str, Any]], route: dict[str, Any]) -> dict[str, Any]:
-    exact = index.get(route_identity(route.get("data"), route.get("filial"), route.get("mapa")))
-    if exact is not None:
-        return exact
-    candidates = [value for key, value in index.items() if key.endswith(f"|{norm_mapa(route.get('mapa'))}")]
-    return candidates[0] if len(candidates) == 1 else {}
+    """Find 03.11.20 events for the route, including an overnight return.
+
+    The exit is usually recorded on the operating date while ``Entrada Cdd/Fab``
+    can be recorded after midnight. Keep the 03.11.20 entry as the source of
+    truth and only borrow an entry from the following two days for the same
+    branch and map.
+    """
+    route_date = to_iso(route.get("data"), fallback="")
+    filial = str(route.get("filial") or "").strip().upper()
+    mapa = norm_mapa(route.get("mapa"))
+    exact = index.get(route_identity(route_date, filial, mapa))
+    result = dict(exact or {})
+    branch_map_suffix = f"|{filial}|{mapa}"
+
+    if not result:
+        branch_candidates = [value for key, value in index.items() if key.endswith(branch_map_suffix)]
+        if len(branch_candidates) == 1:
+            result = dict(branch_candidates[0])
+        else:
+            candidates = [value for key, value in index.items() if key.endswith(f"|{mapa}")]
+            if len(candidates) == 1:
+                result = dict(candidates[0])
+
+    if result.get("ent"):
+        return result
+
+    try:
+        start = date.fromisoformat(route_date)
+    except ValueError:
+        start = None
+    entries: list[list[Any]] = []
+    for key, value in index.items():
+        if not key.endswith(branch_map_suffix):
+            continue
+        event = value.get("ent")
+        if not isinstance(event, list) or len(event) < 2 or not event[1]:
+            continue
+        event_date = to_iso(event[0], fallback="")
+        if start and event_date:
+            try:
+                candidate_day = date.fromisoformat(event_date)
+            except ValueError:
+                continue
+            if candidate_day < start or candidate_day > start + timedelta(days=2):
+                continue
+        entries.append(event)
+    if entries:
+        result["ent"] = min(entries, key=lambda event: (str(event[0] or ""), str(event[1] or "")))
+        return result
+
+    return result
 
 
 def lookup_route_city(index: dict[str, str], route: dict[str, Any]) -> str:
@@ -1935,6 +2036,7 @@ def mount(colab: dict[str, dict[str, str]], agg: dict[str, dict[str, float]], en
         info = dict(colab.get(cod, {"nome": f"COD {cod}", "filial": ""}))
         info["funcao"] = role
         info["nome"] = info.get(f"nome_{role.lower()}") or info.get("nome") or f"COD {cod}"
+        info["filial"] = info.get(f"filial_{role.lower()}") or info.get("filial") or ""
         rules = liga_rules_for_operation(info.get("filial"), rules_by_operation)
         metas = rules["metas"]
         indicadores = rules["indicadores"]

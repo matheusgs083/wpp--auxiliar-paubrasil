@@ -345,6 +345,29 @@ class PromaxClientTests(unittest.TestCase):
         self.assertEqual(payload["reference_date"], "2026-07-27")
         self.assertEqual(payload["files"][0]["filename"], "031702 bot - nomeUnidade031702_0640001.csv")
 
+    def test_client_uploads_colaboradores_csvs_to_internal_import_route(self) -> None:
+        captured: list[tuple[str, dict[str, object], float]] = []
+
+        def opener(request: object, *, timeout: float) -> _FakeResponse:
+            captured.append((request.full_url, json.loads(request.data), timeout))
+            return _FakeResponse({"ok": True, "result": {"rows": 1}})
+
+        client = PromaxClient(
+            base_url="http://localhost:8080",
+            token="token",
+            worker_id="worker",
+            pid=321,
+            boleto_import_timeout_seconds=120,
+            opener=opener,
+        )
+        client.import_colaboradores_csvs(
+            job_id="job-1",
+            lease_token="lease-token",
+            files={"Motoristas_PATOS.csv": b"Codigo;Nome\n"},
+        )
+        self.assertEqual(captured[0][0], "http://localhost:8080/api/internal/promax/colaboradores/import")
+        self.assertEqual(captured[0][1]["files"][0]["filename"], "Motoristas_PATOS.csv")
+
     def test_client_uploads_critica_csvs_to_internal_import_route(self) -> None:
         captured: list[tuple[str, dict[str, object], float]] = []
 
@@ -1389,6 +1412,79 @@ class PromaxClientTests(unittest.TestCase):
         )
         self.assertEqual(client.import_documentacao_csvs.call_args.kwargs["reference_date"], _current_reference_date())
         self.assertEqual(client.heartbeat_job.call_count, 2)
+
+    def test_0120_bot_imports_motoristas_e_ajudantes_no_cadastro(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            motoristas = root / "01200147 bot"
+            ajudantes = root / "01200148 bot"
+            motoristas.mkdir()
+            ajudantes.mkdir()
+            (motoristas / "Motoristas_PATOS.csv").write_bytes(b"Codigo;Nome;Habilitacao;CPF;Status\n")
+            (ajudantes / "Ajudantes_PATOS.csv").write_bytes(b"Codigo;Nome Ajudante;CPF;Status\n")
+            client = Mock()
+            client.import_colaboradores_csvs.return_value = {"ok": True, "result": {"rows": 2}}
+            worker = PromaxWorker(
+                config=WorkerConfig(
+                    api_url="http://localhost:8080",
+                    token="token",
+                    worker_id="worker",
+                    driver_dir=str(root),
+                    python_executable=str(root / "python.exe"),
+                    lease_seconds=360,
+                    boleto_import_timeout_seconds=300,
+                ),
+                client=client,
+                runner=Mock(),
+                catalog_provider=None,
+            )
+
+            worker._import_0120_colaboradores_if_needed(
+                {"payload": {"routines": ["01200147_BOT", "01200148_BOT"]}},
+                "job-1",
+                "lease-token",
+                PromaxRunResult(
+                    status="success",
+                    return_code=0,
+                    child_pid=123,
+                    details={
+                        "run_started_at_epoch": 1.0,
+                        "metadata": {
+                            "publication_mapping": {
+                                str(root / "x" / "01200147 bot"): str(motoristas),
+                                str(root / "x" / "01200148 bot"): str(ajudantes),
+                            }
+                        },
+                    },
+                ),
+            )
+
+        enviados = [sorted(call.kwargs["files"]) for call in client.import_colaboradores_csvs.call_args_list]
+        self.assertEqual(enviados, [["Motoristas_PATOS.csv"], ["Ajudantes_PATOS.csv"]])
+
+    def test_0120_bot_ignora_rotina_nao_selecionada(self) -> None:
+        client = Mock()
+        worker = PromaxWorker(
+            config=WorkerConfig(
+                api_url="http://localhost:8080",
+                token="token",
+                worker_id="worker",
+                driver_dir="/tmp",
+                python_executable="/tmp/python.exe",
+                lease_seconds=360,
+                boleto_import_timeout_seconds=300,
+            ),
+            client=client,
+            runner=Mock(),
+            catalog_provider=None,
+        )
+        worker._import_0120_colaboradores_if_needed(
+            {"payload": {"routines": ["031702_BOT"]}},
+            "job-1",
+            "lease-token",
+            PromaxRunResult(status="success", return_code=0, child_pid=1, details={}),
+        )
+        client.import_colaboradores_csvs.assert_not_called()
 
     def test_030111_bot_imports_critica_csvs_by_unit(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:

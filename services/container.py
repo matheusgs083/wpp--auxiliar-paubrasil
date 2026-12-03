@@ -29,6 +29,7 @@ from bot_api.services.coordenadas_012012_service import Coordenadas012012Service
 from bot_api.services.documentacao_pendente_import_service import DocumentacaoPendenteImportService
 from bot_api.services.documentacao_pendente_query_service import DocumentacaoPendenteQueryService
 from bot_api.services.dmateriais_import_service import DMateriaisImportService
+from bot_api.services.colaboradores_service import ColaboradoresService
 from bot_api.services.doperacoes_import_service import DOperacoesImportService
 from bot_api.services.dprecos_import_service import DPrecosImportService
 from bot_api.services.dprodutos_import_service import DProdutosImportService
@@ -75,6 +76,7 @@ class AppServices:
     dgarrafeiras_import_service: DGarrafeirasImportService
     dprodutos_import_service: DProdutosImportService
     dmateriais_import_service: DMateriaisImportService
+    colaboradores_service: ColaboradoresService
     produto_cestas_import_service: ProdutoCestasImportService
     boletos_pdf_import_service: BoletosPdfImportService
     boletos_pdf_import_services: dict[str, BoletosPdfImportService]
@@ -234,6 +236,11 @@ def build_app_services(settings: Any, *, project_root: Path, logger: logging.Log
         connect_timeout_seconds=settings.access_database_timeout_seconds,
     )
     dmateriais_import_service = DMateriaisImportService(
+        database_url=settings.reports_database_url,
+        schema=settings.reports_db_schema,
+        connect_timeout_seconds=settings.access_database_timeout_seconds,
+    )
+    colaboradores_service = ColaboradoresService(
         database_url=settings.reports_database_url,
         schema=settings.reports_db_schema,
         connect_timeout_seconds=settings.access_database_timeout_seconds,
@@ -420,6 +427,7 @@ def build_app_services(settings: Any, *, project_root: Path, logger: logging.Log
         dgarrafeiras_import_service=dgarrafeiras_import_service,
         dprodutos_import_service=dprodutos_import_service,
         dmateriais_import_service=dmateriais_import_service,
+        colaboradores_service=colaboradores_service,
         produto_cestas_import_service=produto_cestas_import_service,
         boletos_pdf_import_service=boletos_pdf_import_service,
         boletos_pdf_import_services=boletos_pdf_import_services,

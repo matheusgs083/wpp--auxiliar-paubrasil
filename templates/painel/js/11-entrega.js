@@ -77,6 +77,7 @@
           ${input("metas.saida_pct", metas.saida_pct, "Saídas no horário", "0.1", "Percentual mínimo")}
           ${input("metas.km", metas.km, "Desvio de KM", "0.1", "Percentual máximo")}
           ${input("metas.min_rotas", metas.min_rotas, "Mínimo de rotas", "1", "Para entrar no ranking")}
+          ${input("metas.min_clientes", metas.min_clientes ?? 30, "Mínimo de clientes", "1", "Para entrar na remuneração")}
           <div class="col-md-6 col-xl-3"><label class="form-label small fw-semibold mb-1">Hora limite de saída</label><input class="form-control form-control-sm liga-rule-input" data-liga-rule-operation="${operation}" data-liga-rule-key="metas.saida" type="time" value="${escapeHtml(metas.saida || "07:30")}" ${disabled("saida")}></div>
           ${input("metas.tempo", metas.tempo, "Tempo normal", "0.1", "% do tempo previsto")}
           ${input("metas.tempo_pern", metas.tempo_pern, "Tempo com pernoite", "0.1", "% do tempo previsto")}
@@ -268,6 +269,109 @@
       window.print();
     }
 
+    function renderLigaCoberturaCalendar(coverage, routes, competencia) {
+      const period = String(competencia || "").match(/^(\d{4})-(\d{2})$/);
+      if (!period) return '<div class="text-secondary">Selecione uma competência válida para visualizar a cobertura.</div>';
+      const year = Number(period[1]);
+      const month = Number(period[2]);
+      const byDate = new Map(coverage.map(row => [String(row.data || ""), row]));
+      const routesByDate = new Map();
+      routes.forEach(route => {
+        const date = String(route.data || "");
+        if (!date.startsWith(`${competencia}-`)) return;
+        routesByDate.set(date, [...(routesByDate.get(date) || []), route]);
+      });
+      const firstWeekday = (new Date(year, month - 1, 1).getDay() + 6) % 7;
+      const daysInMonth = new Date(year, month, 0).getDate();
+      const fmt = value => Number(value || 0).toLocaleString("pt-BR", { maximumFractionDigits: 0 });
+      const cells = Array.from({ length: firstWeekday }, () => '<div class="liga-coverage-calendar-spacer" aria-hidden="true"></div>');
+      for (let day = 1; day <= daysInMonth; day += 1) {
+        const date = `${competencia}-${String(day).padStart(2, "0")}`;
+        const item = byDate.get(date);
+        const dayRoutes = routesByDate.get(date) || [];
+        const routeCount = Number(item?.rotas ?? dayRoutes.length ?? 0);
+        const drivers = Number(item?.motoristas ?? item?.mot ?? new Set(dayRoutes.map(route => String(route.mot || "")).filter(Boolean)).size);
+        const pending = Number(item?.rotas_pendentes_030805 ?? dayRoutes.filter(route => route.pendente_030805).length ?? 0);
+        const hasData = Boolean(item || dayRoutes.length);
+        const state = pending ? "has-pending" : (hasData ? "is-complete" : "is-empty");
+        const label = pending ? `${fmt(pending)} pendente${pending === 1 ? "" : "s"}` : (hasData ? "Cobertura completa" : "Sem rota");
+        cells.push(`<button type="button" class="liga-coverage-calendar-day ${state}" ${hasData ? `data-liga-coverage-date="${escapeHtml(date)}"` : "disabled"} aria-label="${escapeHtml(`${formatDate(date)}: ${routeCount} rota(s), ${drivers} motorista(s). ${label}.`)}"><span class="liga-coverage-calendar-date">${day}</span>${hasData ? `<span class="liga-coverage-calendar-routes"><i class="bi bi-truck" aria-hidden="true"></i>${fmt(routeCount)} rota${routeCount === 1 ? "" : "s"}</span><span class="liga-coverage-calendar-drivers"><i class="bi bi-person" aria-hidden="true"></i>${fmt(drivers)} mot.</span><span class="liga-coverage-calendar-status"><i class="bi ${pending ? "bi-exclamation-triangle-fill" : "bi-check-circle-fill"}" aria-hidden="true"></i>${escapeHtml(label)}</span>` : '<span class="liga-coverage-calendar-empty">—</span>'}</button>`);
+      }
+      while (cells.length % 7) cells.push('<div class="liga-coverage-calendar-spacer" aria-hidden="true"></div>');
+      return `<div class="liga-coverage-calendar-shell"><div class="liga-coverage-calendar-heading"><div><span class="liga-coverage-calendar-eyebrow"><i class="bi bi-calendar3" aria-hidden="true"></i> Planejamento de rotas</span><h3>${escapeHtml(new Intl.DateTimeFormat("pt-BR", { month: "long", year: "numeric" }).format(new Date(year, month - 1, 1)))}</h3></div><div class="liga-coverage-calendar-legend" aria-label="Legenda"><span><i class="bi bi-check-circle-fill is-complete" aria-hidden="true"></i>Cobertura completa</span><span><i class="bi bi-exclamation-triangle-fill is-pending" aria-hidden="true"></i>Pendente da 03.08.05</span></div></div><p class="liga-coverage-calendar-help">Selecione um dia para visualizar as rotas planejadas e a situação de cada mapa.</p><div class="liga-coverage-calendar-weekdays" aria-hidden="true"><span>Seg</span><span>Ter</span><span>Qua</span><span>Qui</span><span>Sex</span><span>Sáb</span><span>Dom</span></div><div class="liga-coverage-calendar-grid">${cells.join("")}</div></div>`;
+    }
+
+    function openLigaCoberturaDay(date) {
+      const dashboard = state.ligaEntregaDashboard || {};
+      const routes = (Array.isArray(dashboard.rotas) ? dashboard.rotas : []).filter(route => String(route.data || "") === String(date || ""));
+      const team = Array.isArray(dashboard.equipe) ? dashboard.equipe : [];
+      const coverage = (Array.isArray(dashboard.cobertura) ? dashboard.cobertura : []).find(row => String(row.data || "") === String(date || "")) || {};
+      const modal = document.getElementById("ligaCoberturaCalendarModal");
+      if (!modal || !window.bootstrap) return;
+      const driverName = code => (team.find(person => String(person.cod || "") === String(code || "")) || {}).nome || code || "—";
+      const helpers = route => (Array.isArray(route.aju) ? route.aju : []).map(driverName).filter(Boolean).join(", ") || "—";
+      const pending = Number(coverage.rotas_pendentes_030805 ?? routes.filter(route => route.pendente_030805).length ?? 0);
+      const drivers = Number(coverage.motoristas ?? coverage.mot ?? new Set(routes.map(route => String(route.mot || "")).filter(Boolean)).size);
+      const routeCount = Number(coverage.rotas ?? routes.length);
+      const title = document.getElementById("ligaCoberturaCalendarModalTitle");
+      const subtitle = document.getElementById("ligaCoberturaCalendarModalSubtitle");
+      const summary = document.getElementById("ligaCoberturaCalendarModalSummary");
+      const body = document.getElementById("ligaCoberturaCalendarModalRoutes");
+      if (title) title.textContent = `Rotas de ${formatDate(date)}`;
+      if (subtitle) subtitle.textContent = pending ? `${pending} rota(s) pendente(s) da 03.08.05.` : "Cobertura operacional completa para este dia.";
+      if (summary) summary.innerHTML = `<div><span>Rotas</span><strong>${routeCount}</strong></div><div><span>Motoristas</span><strong>${drivers}</strong></div><div class="${pending ? "is-pending" : "is-complete"}"><span>Situação</span><strong><i class="bi ${pending ? "bi-exclamation-triangle-fill" : "bi-check-circle-fill"}" aria-hidden="true"></i>${pending ? `${pending} pendente${pending === 1 ? "" : "s"}` : "Completa"}</strong></div>`;
+      if (body) body.innerHTML = routes.map(route => `<button type="button" class="liga-route-list-item liga-coverage-route-detail" data-route-date="${escapeHtml(route.data || "")}" data-route-filial="${escapeHtml(route.filial || "")}" data-route-mapa="${escapeHtml(route.mapa || "")}" data-route-mot="${escapeHtml(route.mot || "")}" aria-label="Abrir detalhes do mapa ${escapeHtml(route.mapa || "")}"><span class="liga-route-list-map"><i class="bi bi-signpost-split" aria-hidden="true"></i><strong>Mapa ${escapeHtml(route.mapa || "—")}</strong><small>${escapeHtml(route.filial || "—")} · ${escapeHtml(route.cidade || "Cidade não informada")}</small></span><span class="liga-route-list-team"><span><i class="bi bi-person-badge" aria-hidden="true"></i>${escapeHtml(driverName(route.mot))}</span><small><i class="bi bi-people" aria-hidden="true"></i>${escapeHtml(helpers(route))}</small></span><span class="liga-route-list-meta"><span><i class="bi bi-clock" aria-hidden="true"></i>${escapeHtml(route.hr_sai || "—")}</span>${route.pendente_030805 ? '<small class="is-pending"><i class="bi bi-exclamation-triangle-fill" aria-hidden="true"></i>Pendente</small>' : '<small class="is-complete"><i class="bi bi-check-circle-fill" aria-hidden="true"></i>Completa</small>'}</span><i class="bi bi-chevron-right liga-route-list-arrow" aria-hidden="true"></i></button>`).join("") || '<div class="liga-route-list-empty"><i class="bi bi-calendar-x" aria-hidden="true"></i>Nenhuma rota registrada para este dia.</div>';
+      window.bootstrap.Modal.getOrCreateInstance(modal).show();
+    }
+
+    async function openLigaRouteDetail(data) {
+      const dashboard = state.ligaEntregaDashboard || {};
+      const route = (dashboard.rotas || []).find(item => String(item.data || "") === String(data.routeDate || "") && String(item.filial || "") === String(data.routeFilial || "") && String(item.mapa || "") === String(data.routeMapa || ""));
+      const team = Array.isArray(dashboard.equipe) ? dashboard.equipe : [];
+      const modal = document.getElementById("ligaRouteDetailModal");
+      if (!modal || !window.bootstrap || !route) return;
+      const nameFor = code => (team.find(person => String(person.cod || "") === String(code || "")) || {}).nome || code || "—";
+      const query = new URLSearchParams({ competencia: String(dashboard.competencia || ""), data: String(route.data || ""), filial: String(route.filial || ""), mapa: String(route.mapa || ""), motorista: String(route.mot || "") });
+      const title = document.getElementById("ligaRouteDetailModalTitle");
+      const subtitle = document.getElementById("ligaRouteDetailModalSubtitle");
+      const overview = document.getElementById("ligaRouteDetailOverview");
+      const scale = document.getElementById("ligaRouteDetailScale");
+      const kpis = document.getElementById("ligaRouteDetailKpis");
+      const deliveriesBody = document.getElementById("ligaRouteDetailDeliveries");
+      const returnsBody = document.getElementById("ligaRouteDetailReturns");
+      const duration = minutes => {
+        const value = Number(minutes);
+        if (!Number.isFinite(value) || value <= 0) return "—";
+        const hours = Math.floor(value / 60);
+        const remainder = Math.round(value % 60);
+        return hours ? `${hours}h${remainder ? ` ${remainder}min` : ""}` : `${remainder}min`;
+      };
+      const routeDeliveries = route.pendente_030805 || String(route.entregas ?? "").trim() === "" ? "—" : Number(route.entregas).toLocaleString("pt-BR");
+      const entryMissing = Boolean(route.entrada_pendente_030805);
+      const entryAlert = entryMissing ? `<div class="liga-route-entry-alert" role="alert"><i class="bi bi-exclamation-triangle-fill" aria-hidden="true"></i><span><strong>Entrada não registrada na 03.08.05.</strong>${route.hr_ent_0805 === "00:00" ? " O HrEntr veio como 00:00 e foi tratado como pendência." : ""}</span></div>` : "";
+      if (title) title.textContent = `Mapa ${route.mapa || "—"} · ${formatDate(route.data)}`;
+      if (subtitle) subtitle.textContent = `${route.filial || "—"} · ${route.cidade || "Cidade não informada"}`;
+      if (overview) overview.innerHTML = `<div class="liga-route-detail-overview-grid"><div><span><i class="bi bi-signpost-split" aria-hidden="true"></i>Rota</span><strong>Mapa ${escapeHtml(route.mapa || "—")}</strong><small>${escapeHtml(route.cidade || "Cidade não informada")}</small></div><div><span><i class="bi bi-box-seam" aria-hidden="true"></i>Entregas</span><strong>${routeDeliveries}</strong><small>03.08.05</small></div><div><span><i class="bi bi-box-arrow-up-right" aria-hidden="true"></i>Saída</span><strong>${escapeHtml(route.hr_sai || "—")}</strong><small>início da rota</small></div><div class="${entryMissing ? "is-missing" : ""}"><span><i class="bi bi-box-arrow-in-down-left" aria-hidden="true"></i>Entrada</span><strong>${escapeHtml(route.hr_ent || "—")}</strong><small>${duration(route.tempo_real)} de rota</small></div></div>${entryAlert}`;
+      if (scale) scale.innerHTML = `<div><span>Motorista</span><strong><i class="bi bi-person-badge" aria-hidden="true"></i>${escapeHtml(nameFor(route.mot))}</strong></div><div><span>Ajudantes</span><strong><i class="bi bi-people" aria-hidden="true"></i>${escapeHtml((route.aju || []).map(nameFor).join(", ") || "Sem ajudante")}</strong></div>`;
+      if (kpis) kpis.innerHTML = `<div><span>Clientes</span><strong class="liga-route-detail-loading"><i class="bi bi-arrow-repeat" aria-hidden="true"></i></strong></div><div><span>Devoluções do dia</span><strong>—</strong></div><div><span>Valor devolvido</span><strong>—</strong></div>`;
+      if (deliveriesBody) deliveriesBody.innerHTML = '<tr><td colspan="4" class="text-center text-secondary py-4"><span class="liga-route-detail-loading"><i class="bi bi-arrow-repeat me-2" aria-hidden="true"></i>Buscando notas da 03.02.37…</span></td></tr>';
+      if (returnsBody) returnsBody.innerHTML = '<tr><td colspan="5" class="text-center text-secondary py-4">Carregando devoluções…</td></tr>';
+      const parent = document.getElementById("ligaCoberturaCalendarModal");
+      const show = () => window.bootstrap.Modal.getOrCreateInstance(modal).show();
+      if (parent?.classList.contains("show")) {
+        parent.addEventListener("hidden.bs.modal", show, { once: true });
+        window.bootstrap.Modal.getInstance(parent)?.hide();
+      } else show();
+      const detail = await req(`${CONFIG.endpoints.ligaEntrega.rotaDetalhe}?${query.toString()}`, { timeoutMs: 15000 });
+      const deliveries = Array.isArray(detail?.pedidos) ? detail.pedidos : [];
+      const returns = Array.isArray(detail?.devolucoes) ? detail.devolucoes : [];
+      const money = value => Number(value || 0).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
+      const clients = new Set(deliveries.map(item => String(item.nb || item.cliente_cod || "").trim()).filter(Boolean));
+      if (kpis) kpis.innerHTML = `<div><span>Clientes</span><strong>${clients.size}</strong></div><div><span>Devoluções do dia</span><strong class="${returns.length ? "is-pending" : "is-complete"}">${returns.length}</strong></div><div><span>Valor devolvido</span><strong class="${returns.length ? "is-pending" : ""}">${money(returns.reduce((sum, item) => sum + Number(item.valor || 0), 0))}</strong></div>`;
+      if (deliveriesBody) deliveriesBody.innerHTML = deliveries.map(item => `<tr><td class="liga-route-client"><strong>NB ${escapeHtml(item.nb || "—")}</strong><span>${escapeHtml(item.fantasia || item.cliente_cod || "—")}</span>${item.data_operacao && item.data_operacao !== route.data ? `<small>Operação em ${escapeHtml(formatDate(item.data_operacao))}</small>` : ""}</td><td>${escapeHtml(item.nota || "—")}/${escapeHtml(item.serie || "—")}</td><td class="text-end fw-semibold">${money(item.valor)}</td><td><span class="liga-route-operation">${escapeHtml(item.operacao || "—")}</span></td></tr>`).join("") || '<tr><td colspan="4" class="text-center text-secondary py-4">Nenhum pedido da 03.02.37 vinculado a este mapa.</td></tr>';
+      if (returnsBody) returnsBody.innerHTML = returns.map(item => `<tr><td>${escapeHtml(item.cliente || item.cliente_cod || "—")}</td><td>${escapeHtml(item.nota || "—")}/${escapeHtml(item.serie || "—")}</td><td>${escapeHtml(item.motivo || "—")}</td><td class="text-end">${money(item.valor)}</td><td class="text-end">${Number(item.volume_hl || 0).toLocaleString("pt-BR", { maximumFractionDigits: 2 })} HL</td></tr>`).join("") || '<tr><td colspan="5" class="text-center text-secondary py-4">Nenhuma devolução atribuída ao motorista nesta data.</td></tr>';
+    }
+
     function renderLigaEntregaOperationalViews(dashboard) {
       if (!E.entregaLigaDashboardDetails) return;
       const rankings = dashboard.rankings || {};
@@ -308,13 +412,14 @@
           const selected = pending[row.cod] || row.status || "ativo";
           const exp = (rankingByCode.get(String(row.cod || "")) || {}).expurgos || {};
           const expurgos = [["Dev", exp.devolucao], ["TML", exp.tml], ["KM", exp.km]].filter(([, count]) => Number(count || 0) > 0).map(([label, count]) => `<span class="badge text-bg-warning me-1">${label}: ${count}</span>`).join("") || '<span class="text-secondary">—</span>';
-          return `<tr><td>${escapeHtml(row.funcao || "-")}</td><td>${escapeHtml(row.nome || "-")}</td><td>${escapeHtml(row.filial || "-")}</td><td><select class="form-select form-select-sm liga-team-status" data-liga-code="${escapeHtml(row.cod || "")}">${["ativo","ferias","afastado","desligado"].map(status => `<option value="${status}" ${selected === status ? "selected" : ""}>${status}</option>`).join("")}</select></td><td>${expurgos}</td><td>${escapeHtml(row.cod || "-")}</td></tr>`;
+          const statuses = [["ativo", "Ativo"], ["ferias", "Férias"], ["afastado", "Afastado"], ["fora_liga", "Fora da Liga"], ["desligado", "Desligado"]];
+          return `<tr><td>${escapeHtml(row.funcao || "-")}</td><td>${escapeHtml(row.nome || "-")}</td><td>${escapeHtml(row.filial || "-")}</td><td><select class="form-select form-select-sm liga-team-status" data-liga-code="${escapeHtml(row.cod || "")}" aria-label="Status de ${escapeHtml(row.nome || row.cod || "colaborador")}">${statuses.map(([status, label]) => `<option value="${status}" ${selected === status ? "selected" : ""}>${label}</option>`).join("")}</select></td><td>${expurgos}</td><td>${escapeHtml(row.cod || "-")}</td></tr>`;
         }).join("");
         const candidates = Array.isArray(dashboard.equipe_candidatos) ? dashboard.equipe_candidatos : [];
         const candidateCard = candidates.length ? `<details class="liga-roster-candidates mb-3"><summary><i class="bi bi-person-plus me-1"></i>Encontrados nos relatórios, fora da Liga <span class="badge text-bg-info ms-1">${candidates.length}</span></summary><div class="row g-2 mt-1">${candidates.map(item => `<div class="col-xl-4 col-md-6"><div class="border rounded p-2 h-100 d-flex align-items-center justify-content-between gap-2"><div class="text-truncate"><div class="small fw-semibold text-uppercase">${escapeHtml(item.funcao || "-")} · ${escapeHtml(item.filial || "-")}</div><div class="text-truncate" title="${escapeHtml(item.nome || "-")}">${escapeHtml(item.nome || "-")}</div><small class="text-secondary">Código ${escapeHtml(item.cod || "-")}</small></div><button type="button" class="btn btn-sm btn-primary flex-shrink-0 liga-roster-add" data-roster-cod="${escapeHtml(item.cod || "")}" data-roster-nome="${escapeHtml(item.nome || "")}" data-roster-filial="${escapeHtml(item.filial || "")}" data-roster-funcao="${escapeHtml(item.funcao || "")}">Adicionar</button></div></div>`).join("")}</div></details>` : "";
         content = `${candidateCard}<div class="liga-team-pending"><small>${pendingCount ? `${pendingCount} alteração(ões) pendente(s). Revise a equipe antes de gravar.` : "Altere os status livremente; nada será sincronizado até você salvar."}</small><button type="button" class="btn btn-primary btn-sm liga-team-save" ${pendingCount ? "" : "disabled"}><i class="bi bi-floppy me-1"></i>Salvar alterações${pendingCount ? ` (${pendingCount})` : ""}</button></div>${table('<th>Função</th><th>Colaborador</th><th>Filial</th><th>Status</th><th>Expurgos</th><th>Código</th>', rows)}`;
       }
-      if (view === "cobertura") content = `<div class="row g-2">${coverage.map(row => { const pending = Number(row.rotas_pendentes_030805 || 0); return `<div class="col-md-4"><div class="border rounded p-2"><b>${escapeHtml(formatDate(row.data) || "-")}</b><div>${fmt(row.rotas)} rota(s) • ${fmt(row.motoristas || row.mot || 0)} motorista(s)</div>${pending ? `<div class="small text-warning fw-semibold">${fmt(pending)} rota(s) pendente(s) da 03.08.05</div>` : ""}<div class="small ${pending ? "text-warning" : "text-secondary"}">${escapeHtml(row.status || "Cobertura calculada")}</div></div></div>`; }).join("") || '<div class="text-secondary">Sem cobertura diária calculada.</div>'}</div>`;
+      if (view === "cobertura") content = renderLigaCoberturaCalendar(coverage, routes, dashboard.competencia);
       if (view === "regras") content = renderLigaRulesEditor(dashboard.regras_operacao || state.ligaEntregaRules || {});
       const tabs = [["motoristas","Motoristas"],["ajudantes","Ajudantes"],["devolucoes","Devoluções"],["rotas","Rotas"],["equipe","Equipe"],["cobertura","Cobertura"],["regras","Regras"]].map(([key,label]) => `<button class="btn btn-sm ${view === key ? "btn-primary" : "btn-outline-secondary"} liga-view" data-liga-view="${key}" type="button">${label}</button>`).join(" ");
       const warnings = Array.isArray(dashboard.warnings) ? dashboard.warnings : [];
@@ -503,7 +608,7 @@
         const boxes = Number(item.metrics && item.metrics.caixas_por_viagem || 0);
         const { occupation: targetOccupation, boxes: targetBoxes } = targetsOf(item);
         return `<article class="metric-card bi-efficiency-card" style="display:flex;flex-direction:column;align-items:stretch;gap:.75rem;padding:1rem"><div class="d-flex justify-content-between align-items-start gap-3"><strong>Eficiência do carregamento</strong><span class="text-secondary small text-end">${escapeHtml(item.filial || item.puxada)} · Acumulado do relatório</span></div><div class="bi-metric-grid" style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1rem"><div class="bi-metric"><div class="bi-metric-title d-flex justify-content-between align-items-start gap-2"><span>Ocupação da frota</span><span class="text-end">${goalBadge(occupation, targetOccupation, " p.p.")}</span></div><div class="fs-2 fw-bold bi-metric-value">${fmtNumber(occupation)}%</div><small>${targetOccupation === null ? "Sem meta cadastrada" : `Meta ≥ ${fmtNumber(targetOccupation)}%`}</small><div class="progress mt-2" style="height:8px"><div class="progress-bar ${targetOccupation === null ? "bg-secondary" : occupation >= targetOccupation ? "bg-success" : "bg-warning"}" style="width:${progress(occupation, 100)}%"></div></div><small class="text-secondary">Capacidade ocupada pela frota fixa</small></div><div class="bi-metric"><div class="bi-metric-title d-flex justify-content-between align-items-start gap-2"><span>Caixas por viagem FF</span><span class="text-end">${goalBadge(boxes, targetBoxes, " cx")}</span></div><div class="fs-2 fw-bold bi-metric-value">${fmtNumber(boxes)} <small class="fs-6">CX</small></div><small>${targetBoxes === null ? "Sem meta cadastrada" : `Meta ≥ ${fmtNumber(targetBoxes)} CX`}</small><div class="progress mt-2" style="height:8px"><div class="progress-bar ${targetBoxes === null ? "bg-secondary" : boxes >= targetBoxes ? "bg-success" : "bg-warning"}" style="width:${progress(boxes, targetBoxes ?? boxes)}%"></div></div><small class="text-secondary">Volume médio por viagem de frota fixa</small></div></div></article>`;
-      }).join("") || '<article class="metric-card" style="display:flex;flex-direction:column;align-items:flex-start;gap:.25rem"><span>17.06 · Indicadores BI</span><b class="text-warning">Pendente</b><small>O lote SQL ainda não foi importado. Use Atualizar após a carga automática.</small></article><article class="metric-card" style="display:flex;flex-direction:column;align-items:flex-start;gap:.25rem"><span>Operações esperadas</span><b>Patos · Sumé</b><small>Aguardando caixas por viagem e ocupação.</small></article>';
+      }).join("") || '<article class="metric-card" style="display:flex;flex-direction:column;align-items:flex-start;gap:.25rem"><span>17.06 · Indicadores</span><b class="text-warning">Pendente</b><small>O lote SQL ainda não foi importado. Use Atualizar após a carga automática.</small></article><article class="metric-card" style="display:flex;flex-direction:column;align-items:flex-start;gap:.25rem"><span>Operações esperadas</span><b>Patos · Sumé</b><small>Aguardando caixas por viagem e ocupação.</small></article>';
       if (E.entregaIndicadoresBody) E.entregaIndicadoresBody.innerHTML = branches.map(item => `<tr><td>${escapeHtml(item.filial || "-")}</td><td>${escapeHtml(item.puxada || "-")}</td><td class="text-end">${fmtNumber(item.metrics && item.metrics.caixas_por_viagem)}</td><td class="text-end">${fmtPercent(item.metrics && item.metrics.ocupacao)}</td></tr>`).join("") || '<tr><td colspan="4" class="text-center text-secondary py-4">Nenhum lote 17.06 importado ainda.</td></tr>';
     }
 
@@ -589,6 +694,22 @@
       return (!de || day >= de) && (!ate || day <= ate);
     }
 
+    function opsJourneyAssessment(row) {
+      const journey = row.jornada_min;
+      if (journey === null || journey === undefined) return { tone: "neutral", label: "Sem horário na 03.08.05" };
+      if (row.pernoite) {
+        const excess = row.jornada_excedente_min;
+      const source = row.pernoite_fonte === "031120" ? "confirmado pela entrada da 03.11.20" : "sem confirmação de entrada";
+        if (excess === null || excess === undefined) return { tone: "neutral", label: "Pernoite sem tempo previsto" };
+        if (Number(excess) > OPS_DIF_CRITICA_MIN) return { tone: "bad", label: `Pernoite ${source}: acima do previsto em mais de 1h` };
+        if (Number(excess) > 0) return { tone: "warn", label: `Pernoite ${source}: acima do previsto` };
+        return { tone: "pernoite", label: `Pernoite ${source}: dentro do previsto` };
+      }
+      if (Number(journey) > OPS_JORNADA_CRITICA_MIN) return { tone: "bad", label: "Jornada acima de 15h" };
+      if (Number(journey) > OPS_JORNADA_ATENCAO_MIN) return { tone: "warn", label: "Jornada entre 12h e 15h" };
+      return { tone: "ok", label: "Jornada até 12h" };
+    }
+
     function renderJornadaMapas(payload = {}) {
       const allRows = Array.isArray(payload.rows) ? payload.rows : [];
       const branch = String(E.entregaJornadaMapasFilial?.value || "").toUpperCase();
@@ -612,7 +733,8 @@
       const fmtNumber = value => Number(value || 0).toLocaleString("pt-BR", { maximumFractionDigits: 2 });
       const withJourney = rows.filter(row => Number.isFinite(Number(row.jornada_min)) && row.jornada_min !== null);
       const averageJourney = withJourney.length ? withJourney.reduce((total, row) => total + Number(row.jornada_min), 0) / withJourney.length : null;
-      const critical = withJourney.filter(row => Number(row.jornada_min) > OPS_JORNADA_CRITICA_MIN).length;
+      const critical = withJourney.filter(row => opsJourneyAssessment(row).tone === "bad").length;
+      const pernoites = withJourney.filter(row => Boolean(row.pernoite)).length;
       const returned = rows.reduce((total, row) => total + Number(row.devolucao_caixas || 0), 0);
       const withReturn = rows.filter(row => Number(row.devolucao_caixas || 0) > 0).length;
       const pending = rows.filter(row => !row.justificada).length;
@@ -621,7 +743,7 @@
         : ((payload.warnings || ["Nenhum mapa para os filtros selecionados."])[0]);
       if (E.entregaJornadaMapasCards) E.entregaJornadaMapasCards.innerHTML = opsMetricCards([
         ["Mapas", fmtNumber(rows.length), `${fmtNumber(withJourney.length)} com horário da 03.08.05`],
-        ["Jornada média", opsDuration(averageJourney), `${fmtNumber(critical)} mapa(s) acima de 15h`],
+        ["Jornada média", opsDuration(averageJourney), `${fmtNumber(critical)} crítico(s) · ${fmtNumber(pernoites)} pernoite(s)`],
         ["Devolução", `${fmtNumber(returned)} CX`, `${fmtNumber(withReturn)} mapa(s) com caixas retornadas`],
         ["Justificativas pendentes", fmtNumber(pending), "preenchimento manual"],
       ]);
@@ -629,8 +751,9 @@
       E.entregaJornadaMapasBody.innerHTML = rows.map(row => {
         const journey = row.jornada_min;
         const hasJourney = journey !== null && journey !== undefined;
-        const journeyTone = !hasJourney ? "neutral" : journey > OPS_JORNADA_CRITICA_MIN ? "bad" : journey > OPS_JORNADA_ATENCAO_MIN ? "warn" : "ok";
-        const journeyLabel = { bad: "Jornada acima de 15h", warn: "Jornada entre 12h e 15h", ok: "Jornada até 12h", neutral: "Sem horário na 03.08.05" }[journeyTone];
+        const journeyAssessment = opsJourneyAssessment(row);
+        const journeyTone = journeyAssessment.tone;
+        const journeyLabel = journeyAssessment.label;
         const diff = row.dif_jornada_min;
         const hasDiff = diff !== null && diff !== undefined;
         const diffTone = !hasDiff ? "neutral" : diff > OPS_DIF_CRITICA_MIN ? "bad" : diff > 0 ? "warn" : "ok";
@@ -899,13 +1022,108 @@
       }
     }
 
-    async function syncJornadaMapas({ silent = true } = {}) {
+    async function syncEntregaRemuneracao() {
+      const competencia = ensureLigaMesFilter();
+      state.entregaRemuneracao = await req(`${CONFIG.endpoints.ligaEntrega.remuneracao}?competencia=${encodeURIComponent(competencia)}`);
+      renderEntregaRemuneracao();
+    }
+
+    function renderEntregaRemuneracao() {
+      if (!E.entregaRemuneracaoDetails) return;
+      const payload = state.entregaRemuneracao || {};
+      const config = payload.configuracao || {};
+      const money = value => Number(value || 0).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
+      const rules = payload.regras_operacao || {};
+      const ruleHtml = Object.entries(rules).map(([operation, value]) => {
+        const metas = value?.metas || {};
+        return `<span class="badge text-bg-light border text-dark">${escapeHtml(opsBranch(operation))}: devolução ≤ ${Number(metas.devol ?? 1.4).toLocaleString("pt-BR", { maximumFractionDigits: 2 })}% · dispersão ≤ ${Number(metas.km ?? 10).toLocaleString("pt-BR", { maximumFractionDigits: 2 })}% · ${Number(metas.min_rotas ?? 3)} rotas · ${Number(metas.min_clientes ?? 30)} clientes</span>`;
+      }).join("") || '<span class="text-secondary">Regras da competência indisponíveis.</span>';
+      const configRows = [["motorista", "Motorista"], ["ajudante", "Ajudante"]].map(([key, label]) => {
+        const values = config[key] || {};
+        return `<tr data-remuneracao-role="${key}"><th scope="row">${label}</th>${[1, 2, 3].map(level => `<td><div class="input-group input-group-sm"><span class="input-group-text">R$</span><input class="form-control text-end remuneracao-input" type="number" min="0" max="10000" step="0.01" value="${escapeHtml(String(values[`nivel_${level}`] ?? 0))}" aria-label="${label}, nível ${level}"></div></td>`).join("")}</tr>`;
+      }).join("");
+      const rows = Array.isArray(payload.itens) ? payload.itens : [];
+      const goal = (hit, text) => `<span class="badge ${hit ? "text-bg-success" : "text-bg-secondary"}">${hit ? "Bateu" : "Não bateu"}<span class="visually-hidden"> ${text}</span></span>`;
+      const rowHtml = rows.map(item => `<tr data-remuneracao-person="${escapeHtml(String(item.codigo || ""))}"><td><b>${escapeHtml(item.nome || item.codigo || "-")}</b><div class="small text-secondary">${escapeHtml(item.codigo || "")} · ${escapeHtml(item.filial || "-")}</div></td><td>${escapeHtml(item.funcao || "-")}</td><td class="text-end">${item.rotas ?? 0}</td><td class="text-end">${item.clientes ?? 0}</td><td class="text-end">${item.devolucao_pct == null ? "—" : `${Number(item.devolucao_pct).toLocaleString("pt-BR", { maximumFractionDigits: 2 })}%`}</td><td>${goal(item.meta_devolucao, "meta de devolução")}</td><td>${goal(item.meta_dispersao, "meta de dispersão")}</td><td class="text-center fw-bold">${item.metas_batidas ?? 0}/2</td><td><select class="form-select form-select-sm remuneracao-pessoa-nivel" aria-label="Nível cadastral de ${escapeHtml(item.nome || item.codigo || "")}">${[1, 2, 3].map(level => `<option value="${level}" ${Number(item.nivel) === level ? "selected" : ""}>Nível ${level}</option>`).join("")}</select></td><td><select class="form-select form-select-sm remuneracao-pessoa-extra" aria-label="Função extra de ${escapeHtml(item.nome || item.codigo || "")}" ${item.funcao !== "ajudante" ? "disabled" : ""}>${[0, 1, 2, 3].map(level => `<option value="${level}" ${Number(item.funcao_extra_nivel || 0) === level ? "selected" : ""}>${level ? `Nível ${level}` : "Sem função extra"}</option>`).join("")}</select></td><td class="text-end">${money(item.premio)}</td><td class="text-end">${money(item.adicional)}</td><td class="text-end fw-bold">${money(item.valor)}</td></tr>`).join("") || '<tr><td colspan="13" class="text-center text-secondary py-4">Nenhuma apuração disponível para esta competência.</td></tr>';
+      const audit = payload.auditoria || {};
+      const auditText = audit.updated_at ? `Última alteração: ${escapeHtml(formatDateTime(audit.updated_at) || audit.updated_at)}${audit.updated_by ? ` · ${escapeHtml(audit.updated_by)}` : ""}` : "Ainda não há alteração salva nesta competência.";
+      E.entregaRemuneracaoDetails.innerHTML = `<div class="entrega-remuneracao-context mb-3"><div><span class="small text-secondary d-block">Competência</span><strong>${escapeHtml(payload.competencia || "—")}</strong></div><div><span class="small text-secondary d-block">Total previsto</span><strong>${money(payload.total)}</strong></div><div class="flex-grow-1"><span class="small text-secondary d-block">Regras aplicadas</span><div class="d-flex flex-wrap gap-1">${ruleHtml}</div></div></div><div class="alert alert-info small py-2">Cada meta é paga separadamente. A pessoa participa ao cumprir o mínimo de rotas e clientes; o adicional de função extra é mensal e não dobra.</div><div class="row g-3 mb-3"><div class="col-lg-8"><div class="border rounded-3 p-3 h-100"><h3 class="h6 fw-bold mb-1">Prêmio por meta</h3><div class="form-text mb-2">O nível cadastral define o valor. Não é calculado pela nota da Liga.</div><div class="table-scroll"><table class="table table-sm align-middle mb-0"><thead><tr><th>Função</th><th>Nível 1</th><th>Nível 2</th><th>Nível 3</th></tr></thead><tbody>${configRows}</tbody></table></div></div></div><div class="col-lg-4"><div class="border rounded-3 p-3 h-100"><h3 class="h6 fw-bold mb-1">Função extra</h3><div class="form-text mb-2">Adicional único no mês, aplicado somente aos ajudantes cadastrados.</div>${[1,2,3].map(level => `<div class="d-flex align-items-center justify-content-between gap-2 mb-2"><label class="small fw-semibold" for="remuneracaoExtra${level}">Nível ${level}</label><div class="input-group input-group-sm"><span class="input-group-text">R$</span><input class="form-control text-end remuneracao-extra-input" id="remuneracaoExtra${level}" data-extra-level="${level}" type="number" min="0" max="10000" step="0.01" value="${escapeHtml(String((config.funcao_extra || {})[`nivel_${level}`] ?? 0))}"></div></div>`).join("")}</div></div></div><div class="d-flex flex-wrap align-items-center gap-2 mb-2"><h3 class="h6 mb-0">Apuração auditável</h3><span class="small text-secondary">${auditText}</span><span class="badge text-bg-warning d-none" id="entregaRemuneracaoDirty">Alterações não salvas</span><button class="btn btn-outline-secondary btn-sm ms-auto" type="button" id="entregaRemuneracaoResetBtn">Restaurar valores</button></div><div class="table-scroll"><table class="table table-sm table-hover align-middle mb-0"><thead><tr><th>Quem</th><th>Função</th><th class="text-end">Rotas</th><th class="text-end">Clientes</th><th class="text-end">Devolução</th><th>Devolução</th><th>Dispersão</th><th class="text-center">Metas</th><th>Nível</th><th>Função extra</th><th class="text-end">Prêmio</th><th class="text-end">Adicional</th><th class="text-end">Total</th></tr></thead><tbody>${rowHtml}</tbody></table></div>`;
+      const markDirty = () => {
+        const badge = E.entregaRemuneracaoDetails.querySelector("#entregaRemuneracaoDirty");
+        badge?.classList.remove("d-none");
+        if (E.entregaRemuneracaoSaveBtn) E.entregaRemuneracaoSaveBtn.disabled = false;
+      };
+      E.entregaRemuneracaoDetails.querySelectorAll(".remuneracao-input, .remuneracao-extra-input, .remuneracao-pessoa-nivel, .remuneracao-pessoa-extra").forEach(input => input.addEventListener("input", markDirty));
+      E.entregaRemuneracaoDetails.querySelector("#entregaRemuneracaoResetBtn")?.addEventListener("click", () => renderEntregaRemuneracao());
+      if (E.entregaRemuneracaoSaveBtn) E.entregaRemuneracaoSaveBtn.disabled = true;
+    }
+
+    async function saveEntregaRemuneracao() {
+      const competencia = String((state.entregaRemuneracao || {}).competencia || ensureLigaMesFilter() || "");
+      const configuracao = { funcao_extra: {} };
+      E.entregaRemuneracaoDetails?.querySelectorAll("tr[data-remuneracao-role]").forEach(row => {
+        const role = row.dataset.remuneracaoRole;
+        configuracao[role] = {};
+        row.querySelectorAll(".remuneracao-input").forEach((input, index) => { configuracao[role][`nivel_${index + 1}`] = Number(input.value || 0); });
+      });
+      E.entregaRemuneracaoDetails?.querySelectorAll(".remuneracao-extra-input").forEach(input => { configuracao.funcao_extra[`nivel_${input.dataset.extraLevel}`] = Number(input.value || 0); });
+      const pessoas = {};
+      E.entregaRemuneracaoDetails?.querySelectorAll("tr[data-remuneracao-person]").forEach(row => {
+        const codigo = String(row.dataset.remuneracaoPerson || "");
+        if (!codigo) return;
+        pessoas[codigo] = { nivel: Number(row.querySelector(".remuneracao-pessoa-nivel")?.value || 1), funcao_extra_nivel: Number(row.querySelector(".remuneracao-pessoa-extra")?.value || 0) };
+      });
+      const confirmed = await askConfirmation(`Salvar as faixas de remuneração para ${competencia}? Isso altera apenas a configuração de cálculo e não gera pagamentos.`);
+      if (!confirmed) return;
+      const button = E.entregaRemuneracaoSaveBtn;
+      if (button) button.disabled = true;
+      try {
+        await req(CONFIG.endpoints.ligaEntrega.remuneracao, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ competencia, remuneracao: configuracao, pessoas }) });
+        addLog("Faixas de remuneração salvas.", "ok");
+        await syncEntregaRemuneracao();
+      } catch (err) { addLog(`Falha ao salvar remuneração: ${err.message}`, "err"); }
+      finally { if (button) button.disabled = false; }
+    }
+
+    function fetchEntregaCached(cacheKey, url, { force = false, timeoutMs = 30000 } = {}) {
+      const cache = state.entregaRequestCache || (state.entregaRequestCache = {});
+      const previous = cache[cacheKey];
+      if (!force && previous?.payload) return Promise.resolve(previous.payload);
+      if (!force && previous?.promise) return previous.promise;
+      const promise = req(url, { timeoutMs }).then(payload => {
+        cache[cacheKey] = { payload: payload || {}, storedAt: Date.now() };
+        return cache[cacheKey].payload;
+      }).catch(error => {
+        if (cache[cacheKey]?.promise === promise) delete cache[cacheKey];
+        throw error;
+      });
+      cache[cacheKey] = { payload: force ? null : previous?.payload, promise, storedAt: previous?.storedAt || 0 };
+      return promise;
+    }
+
+    function ensureIndicadoresLazySections() {
+      if (state.entregaIndicadoresObserver || !window.IntersectionObserver) return;
+      const targets = [...document.querySelectorAll("#entregaIndicadoresModule [data-indicadores-lazy]")];
+      if (!targets.length) return;
+      state.entregaIndicadoresObserver = new IntersectionObserver(entries => {
+        entries.forEach(entry => {
+          if (!entry.isIntersecting) return;
+          const type = entry.target.dataset.indicadoresLazy;
+          if (type === "jornada") syncJornadaMapas({ silent: true });
+          if (type === "mapas-mensais") syncMapasMensais({ silent: true });
+          state.entregaIndicadoresObserver.unobserve(entry.target);
+        });
+      }, { rootMargin: "280px 0px" });
+      targets.forEach(target => state.entregaIndicadoresObserver.observe(target));
+    }
+
+    async function syncJornadaMapas({ silent = true, force = false } = {}) {
       if (!hasPanelAuth()) return;
       if (E.entregaJornadaMapasRefreshBtn) E.entregaJornadaMapasRefreshBtn.disabled = true;
       try {
         const competencia = ensureLigaMesFilter();
         const query = competencia ? `?competencia=${encodeURIComponent(competencia)}` : "";
-        state.ligaJornadaMapas = await req(`${CONFIG.endpoints.ligaEntrega.jornadaMapas}${query}`, { timeoutMs: 30000 }) || {};
+        state.ligaJornadaMapas = await fetchEntregaCached(`jornada:${competencia || "atual"}`, `${CONFIG.endpoints.ligaEntrega.jornadaMapas}${query}`, { force }) || {};
         renderJornadaMapas(state.ligaJornadaMapas);
         if (!silent) addLog("Jornada por mapa atualizada.", "ok");
       } catch (err) {
@@ -932,15 +1150,15 @@
       finally { button.disabled = false; }
     }
 
-    async function syncIndicadores({ silent = true } = {}) {
+    async function syncIndicadores({ silent = true, force = false } = {}) {
       if (!hasPanelAuth()) return;
       if (E.entregaIndicadoresRefreshBtn) E.entregaIndicadoresRefreshBtn.disabled = true;
       try {
         const competencia = ensureLigaMesFilter();
         const monthQuery = competencia ? `?competencia=${encodeURIComponent(competencia)}` : "";
-        state.ligaIndicadores = await req(`${CONFIG.endpoints.ligaEntrega.indicadores}${monthQuery}`, { timeoutMs: 30000 }) || {};
+        state.ligaIndicadores = await fetchEntregaCached(`indicadores:${competencia || "atual"}`, `${CONFIG.endpoints.ligaEntrega.indicadores}${monthQuery}`, { force }) || {};
         renderIndicadores(state.ligaIndicadores);
-        if (!silent) addLog("Indicadores BI atualizados.", "ok");
+        if (!silent) addLog("Indicadores atualizados.", "ok");
       } catch (err) {
         if (E.entregaIndicadoresStatus) E.entregaIndicadoresStatus.textContent = `Falha ao carregar indicadores: ${err.message}`;
         if (!silent) addLog(`Falha ao carregar indicadores: ${err.message}`, "err");
@@ -957,13 +1175,13 @@
       if (E.entregaMapasMensaisBody) E.entregaMapasMensaisBody.innerHTML = rows.map(row => `<tr><td>${escapeHtml(row.filial || "-")}</td><td>${escapeHtml(row.mapa || "-")}</td><td>${escapeHtml(row.cidade || "-")}</td><td>${escapeHtml(formatDate(row.data) || row.data || "-")}</td></tr>`).join("") || '<tr><td colspan="4" class="text-center text-secondary py-4">Nenhum lote mensal importado ainda.</td></tr>';
     }
 
-    async function syncMapasMensais({ silent = true } = {}) {
+    async function syncMapasMensais({ silent = true, force = false } = {}) {
       if (!hasPanelAuth()) return;
       if (E.entregaMapasMensaisRefreshBtn) E.entregaMapasMensaisRefreshBtn.disabled = true;
       try {
         const competencia = ensureLigaMesFilter();
         const monthQuery = competencia ? `?competencia=${encodeURIComponent(competencia)}` : "";
-        state.ligaMapasMensais = await req(`${CONFIG.endpoints.ligaEntrega.mapasMensais}${monthQuery}`, { timeoutMs: 30000 }) || {};
+        state.ligaMapasMensais = await fetchEntregaCached(`mapas-mensais:${competencia || "atual"}`, `${CONFIG.endpoints.ligaEntrega.mapasMensais}${monthQuery}`, { force }) || {};
         renderMapasMensais(state.ligaMapasMensais);
         if (!silent) addLog("Cidades por mapa mensais atualizadas.", "ok");
       } catch (err) {
@@ -1128,26 +1346,46 @@
       const devolucoesCadastros = module === "devolucoes-cadastros";
       const frota = module === "frota";
       const metas = module === "metas";
-      if (E.entregaLigaModule) E.entregaLigaModule.classList.toggle("d-none", indicadores || fechamento || devolucoes || devolucoesCadastros || frota || metas);
+      const remuneracao = module === "remuneracao";
+      const colaboradores = module === "colaboradores";
+      const alimentacao = module === "alimentacao";
+      if (E.entregaLigaModule) E.entregaLigaModule.classList.toggle("d-none", indicadores || fechamento || devolucoes || devolucoesCadastros || frota || metas || remuneracao || colaboradores || alimentacao);
+      if (E.entregaAlimentacaoModule) E.entregaAlimentacaoModule.classList.toggle("d-none", !alimentacao);
+      if (E.entregaAlimentacaoModuleTab) E.entregaAlimentacaoModuleTab.className = `btn ${alimentacao ? "btn-primary" : "btn-outline-primary"} entrega-module-tab`;
+      if (E.entregaColaboradoresModule) E.entregaColaboradoresModule.classList.toggle("d-none", !colaboradores);
+      if (E.entregaColaboradoresModuleTab) E.entregaColaboradoresModuleTab.className = `btn ${colaboradores ? "btn-primary" : "btn-outline-primary"} entrega-module-tab`;
       if (E.entregaFrotaModule) E.entregaFrotaModule.classList.toggle("d-none", !frota);
       if (E.entregaFrotaModuleTab) E.entregaFrotaModuleTab.className = `btn ${frota ? "btn-primary" : "btn-outline-primary"} entrega-module-tab`;
       if (E.entregaMetasModule) E.entregaMetasModule.classList.toggle("d-none", !metas);
       if (E.entregaMetasModuleTab) E.entregaMetasModuleTab.className = `btn ${metas ? "btn-primary" : "btn-outline-primary"} entrega-module-tab`;
+      if (E.entregaRemuneracaoModule) E.entregaRemuneracaoModule.classList.toggle("d-none", !remuneracao);
+      if (E.entregaRemuneracaoModuleTab) E.entregaRemuneracaoModuleTab.className = `btn ${remuneracao ? "btn-primary" : "btn-outline-primary"} entrega-module-tab`;
       if (E.entregaIndicadoresModule) E.entregaIndicadoresModule.classList.toggle("d-none", !indicadores);
       if (E.entregaFechamentoModule) E.entregaFechamentoModule.classList.toggle("d-none", !fechamento);
       if (E.entregaDevolucoesModule) E.entregaDevolucoesModule.classList.toggle("d-none", !devolucoes);
       if (E.entregaDevolucoesCadastrosModule) E.entregaDevolucoesCadastrosModule.classList.toggle("d-none", !devolucoesCadastros);
-      if (E.entregaLigaModuleTab) E.entregaLigaModuleTab.className = `btn ${!indicadores && !fechamento && !devolucoes && !devolucoesCadastros && !frota && !metas ? "btn-primary" : "btn-outline-primary"} entrega-module-tab`;
+      if (E.entregaLigaModuleTab) E.entregaLigaModuleTab.className = `btn ${!indicadores && !fechamento && !devolucoes && !devolucoesCadastros && !frota && !metas && !colaboradores && !alimentacao ? "btn-primary" : "btn-outline-primary"} entrega-module-tab`;
       if (E.entregaIndicadoresModuleTab) E.entregaIndicadoresModuleTab.className = `btn ${indicadores ? "btn-primary" : "btn-outline-primary"} entrega-module-tab`;
       if (E.entregaFechamentoModuleTab) E.entregaFechamentoModuleTab.className = `btn ${fechamento ? "btn-primary" : "btn-outline-primary"} entrega-module-tab`;
       if (E.entregaDevolucoesModuleTab) E.entregaDevolucoesModuleTab.className = `btn ${devolucoes ? "btn-primary" : "btn-outline-primary"} entrega-module-tab`;
       if (E.entregaDevolucoesCadastrosModuleTab) E.entregaDevolucoesCadastrosModuleTab.className = `btn ${devolucoesCadastros ? "btn-primary" : "btn-outline-primary"} entrega-module-tab`;
+      document.querySelectorAll("#entregaPane .entrega-module-tab").forEach(tab => {
+        const selected = tab.dataset.entregaModule === module;
+        tab.setAttribute("aria-selected", String(selected));
+        tab.tabIndex = selected ? 0 : -1;
+      });
       if (indicadores) {
-        syncIndicadores({ silent: true }); syncJornadaMapas({ silent: true }); syncMapasMensais({ silent: true });
+        // Abre os cards principais sem competir com as consolidações pesadas
+        // de mapas. Jornada e cidades são carregadas quando entram na tela.
+        syncIndicadores({ silent: true });
+        ensureIndicadoresLazySections();
         syncEntregaFrota().then(() => renderIndicadores(state.ligaIndicadores || {})).catch(() => {});
       }
       if (metas) syncEntregaFrota().then(() => renderEntregaMetas()).catch(err => { if (E.entregaMetasDetails) E.entregaMetasDetails.textContent = `Falha ao carregar metas: ${err.message}`; });
+      if (remuneracao) syncEntregaRemuneracao().catch(err => { if (E.entregaRemuneracaoDetails) E.entregaRemuneracaoDetails.textContent = `Falha ao carregar remuneração: ${err.message}`; });
       if (fechamento) syncMapasOperacionais({ silent: true });
+      if (colaboradores) syncColaboradores();
+      if (alimentacao) syncAlimentacao();
       if (devolucoes) syncDevolucoesOperacionais({ silent: true });
       if (frota) Promise.all([syncEntregaFrota(), syncJornadaMapas({ silent: true })]).then(() => renderEntregaFrota()).catch(err => { if (E.entregaFrotaDetails) E.entregaFrotaDetails.textContent = `Falha ao carregar caminhões: ${err.message}`; });
       if (devolucoesCadastros) Promise.all([syncDevolucoesOperacionais({ silent: true }), syncDevolucoesCadastros()]).then(() => renderDevolucoesCadastros()).catch(err => { if (E.entregaDevolucoesCadastrosDetails) E.entregaDevolucoesCadastrosDetails.textContent = `Falha ao carregar cadastros: ${err.message}`; });

@@ -501,6 +501,7 @@ class PromaxWorker:
                         self._import_0105070402_dclientes_if_needed(job, job_id, lease_token, result)
                         self._import_0112_dmateriais_if_needed(job, job_id, lease_token, result)
                         self._import_031702_documentacao_if_needed(job, job_id, lease_token, result)
+                        self._import_0120_colaboradores_if_needed(job, job_id, lease_token, result)
                         self._import_030111_critica_if_needed(job, job_id, lease_token, result)
                         self._import_cora_critica_if_needed(job, job_id, lease_token, result)
                         post_import_attempted = True
@@ -1384,6 +1385,36 @@ class PromaxWorker:
             importer=import_dmateriais,
             single_latest_file=True,
         )
+
+    def _import_0120_colaboradores_if_needed(
+        self,
+        job: Mapping[str, Any],
+        job_id: str,
+        lease_token: str,
+        result: PromaxRunResult,
+    ) -> None:
+        # Motoristas (01.20.01.47) e ajudantes (01.20.01.48) alimentam o cadastro
+        # de colaboradores; cada CSV traz a operacao no nome do arquivo.
+        for routine_id, folder_name, label in (
+            ("01200147_BOT", "01200147 bot", "Motoristas 01200147_BOT"),
+            ("01200148_BOT", "01200148 bot", "Ajudantes 01200148_BOT"),
+        ):
+            self._import_csv_folder_if_needed(
+                job,
+                job_id,
+                lease_token,
+                result,
+                routine_id=routine_id,
+                folder_name=folder_name,
+                label=label,
+                event_prefix=f"promax_{routine_id[:8]}_auto_import",
+                importer=lambda files, reference_date: self.client.import_colaboradores_csvs(
+                    job_id=job_id,
+                    lease_token=lease_token,
+                    files=files,
+                    reference_date=reference_date,
+                ),
+            )
 
     def _import_031702_documentacao_if_needed(
         self,

@@ -20,6 +20,7 @@ PANEL_FEATURES: tuple[str, ...] = (
     "payip",
     "promax",
     "entrega",
+    "alimentacao",
     "critica",
     "recolhas",
     "financeiro",
@@ -38,6 +39,8 @@ PANEL_FEATURES: tuple[str, ...] = (
 PASSWORD_ALGORITHM = "pbkdf2_sha256"
 PASSWORD_ITERATIONS = 390_000
 PASSWORD_MIN_LENGTH = 8
+# Senha inicial informada pelo admin (criação em lote): o usuário troca no primeiro acesso.
+TEMPORARY_PASSWORD_MIN_LENGTH = 6
 FAILED_LOGIN_LIMIT = 8
 LOCKOUT_MINUTES = 15
 USERNAME_PATTERN = re.compile(r"^[A-Za-z0-9._@-]{3,80}$")
@@ -165,14 +168,23 @@ class AdminPanelUserService:
         seller_scopes: list[str] | tuple[str, ...] = (),
         gv_scopes: list[str] | tuple[str, ...] = (),
         is_active: bool = True,
+        temporary_password: str | None = None,
     ) -> dict[str, Any]:
+        """Sem ``temporary_password``, sorteia uma. Com ela (criação em lote), usa a informada,
+        que pode ser mais curta que uma senha definitiva: o usuário troca no primeiro acesso.
+        """
         normalized_username = self._normalize_username(username)
         clean_display_name = self._clean_display_name(display_name)
         clean_features = list(PANEL_FEATURES) if bool(is_admin) else self._normalize_features(features)
         clean_filiais = self._normalize_filiais(filiais)
         clean_seller_scopes = self._normalize_seller_scopes(seller_scopes)
         clean_gv_scopes = self._normalize_seller_scopes(gv_scopes, rotulo="GV", exemplo="3-4")
-        temp_password = self.generate_temporary_password()
+        if temporary_password is not None:
+            if len(str(temporary_password).strip()) < TEMPORARY_PASSWORD_MIN_LENGTH:
+                raise ValueError(f"A senha inicial deve ter pelo menos {TEMPORARY_PASSWORD_MIN_LENGTH} caracteres.")
+            temp_password = str(temporary_password).strip()
+        else:
+            temp_password = self.generate_temporary_password()
         password_hash = self.hash_password(temp_password)
         try:
             with self._connect(row_factory=dict_row) as conn:

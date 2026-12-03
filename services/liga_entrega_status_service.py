@@ -11,7 +11,10 @@ from typing import Any
 class LigaEntregaStatusService:
     """Mantém o status mensal da equipe fora dos arquivos importados."""
 
-    VALID = {"ativo", "ferias", "afastado", "desligado"}
+    # Status mensal da Liga. Não altera o cadastro-base de Colaboradores.
+    # "fora_liga" mantém a pessoa visível na equipe, mas a exclui da apuração
+    # e da premiação daquela competência.
+    VALID = {"ativo", "ferias", "afastado", "fora_liga", "desligado"}
 
     def __init__(self, storage_path: str | Path) -> None:
         self.storage_path = Path(storage_path)

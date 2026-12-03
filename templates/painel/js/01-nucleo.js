@@ -507,14 +507,14 @@
       if (E.entregaLigaModuleTab) E.entregaLigaModuleTab.addEventListener("click", () => setEntregaModule("liga"));
       if (E.entregaIndicadoresModuleTab) E.entregaIndicadoresModuleTab.addEventListener("click", () => setEntregaModule("indicadores"));
       if (E.entregaFechamentoModuleTab) E.entregaFechamentoModuleTab.addEventListener("click", () => setEntregaModule("fechamento"));
-      if (E.entregaIndicadoresRefreshBtn) E.entregaIndicadoresRefreshBtn.addEventListener("click", () => syncIndicadores({ silent: false }));
+      if (E.entregaIndicadoresRefreshBtn) E.entregaIndicadoresRefreshBtn.addEventListener("click", () => syncIndicadores({ silent: false, force: true }));
       [E.entregaIndicadoresFilial, E.entregaIndicadoresSituacao].forEach(input => input?.addEventListener("change", () => renderIndicadores(state.ligaIndicadores || {})));
       if (E.entregaIndicadoresLimparFiltrosBtn) E.entregaIndicadoresLimparFiltrosBtn.addEventListener("click", () => {
         if (E.entregaIndicadoresFilial) E.entregaIndicadoresFilial.value = "";
         if (E.entregaIndicadoresSituacao) E.entregaIndicadoresSituacao.value = "";
         renderIndicadores(state.ligaIndicadores || {});
       });
-      if (E.entregaJornadaMapasRefreshBtn) E.entregaJornadaMapasRefreshBtn.addEventListener("click", () => syncJornadaMapas({ silent: false }));
+      if (E.entregaJornadaMapasRefreshBtn) E.entregaJornadaMapasRefreshBtn.addEventListener("click", () => syncJornadaMapas({ silent: false, force: true }));
       [E.entregaJornadaMapasFilial, E.entregaJornadaMapasJustificativa, E.entregaJornadaMapasDevolucao, E.entregaJornadaMapasOrdem, E.entregaJornadaMapasDe, E.entregaJornadaMapasAte].forEach(input => input?.addEventListener("change", () => renderJornadaMapas(state.ligaJornadaMapas || {})));
       if (E.entregaJornadaMapasBusca) E.entregaJornadaMapasBusca.addEventListener("input", () => renderJornadaMapas(state.ligaJornadaMapas || {}));
       if (E.entregaJornadaMapasLimparFiltrosBtn) E.entregaJornadaMapasLimparFiltrosBtn.addEventListener("click", () => {
@@ -550,7 +550,7 @@
           if (button) saveJornadaMapaJustificativa(button);
         });
       });
-      if (E.entregaMapasMensaisRefreshBtn) E.entregaMapasMensaisRefreshBtn.addEventListener("click", () => syncMapasMensais({ silent: false }));
+      if (E.entregaMapasMensaisRefreshBtn) E.entregaMapasMensaisRefreshBtn.addEventListener("click", () => syncMapasMensais({ silent: false, force: true }));
       if (E.entregaMapasOperacionaisRefreshBtn) E.entregaMapasOperacionaisRefreshBtn.addEventListener("click", () => syncMapasOperacionais({ silent: false }));
       if (E.entregaMapasOperacionaisPdfBtn) E.entregaMapasOperacionaisPdfBtn.addEventListener("click", downloadMapasOperacionaisPdf);
       [E.entregaMapasOperacionaisDataInicio, E.entregaMapasOperacionaisDataFim].forEach(input => input?.addEventListener("change", () => renderMapasOperacionais(state.ligaMapasOperacionais || {})));
@@ -595,7 +595,23 @@
       if (E.entregaFrotaModuleTab) E.entregaFrotaModuleTab.addEventListener("click", () => setEntregaModule("frota"));
       if (E.entregaFrotaSaveBtn) E.entregaFrotaSaveBtn.addEventListener("click", saveEntregaFrota);
       if (E.entregaMetasModuleTab) E.entregaMetasModuleTab.addEventListener("click", () => setEntregaModule("metas"));
+      if (E.entregaRemuneracaoModuleTab) E.entregaRemuneracaoModuleTab.addEventListener("click", () => setEntregaModule("remuneracao"));
+      if (E.entregaColaboradoresModuleTab) E.entregaColaboradoresModuleTab.addEventListener("click", () => setEntregaModule("colaboradores"));
+      if (E.entregaAlimentacaoModuleTab) E.entregaAlimentacaoModuleTab.addEventListener("click", () => setEntregaModule("alimentacao"));
+      document.querySelector('[aria-label="Módulos de Entrega"]')?.addEventListener("keydown", event => {
+        if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+        const tabs = [...document.querySelectorAll("#entregaPane .entrega-module-tab:not([hidden])")];
+        const current = tabs.indexOf(document.activeElement);
+        if (current < 0 || !tabs.length) return;
+        event.preventDefault();
+        const next = event.key === "Home" ? 0 : event.key === "End" ? tabs.length - 1 : (current + (event.key === "ArrowRight" ? 1 : -1) + tabs.length) % tabs.length;
+        tabs[next].focus();
+        tabs[next].click();
+      });
+      bindColaboradores();
+      bindAlimentacao();
       if (E.entregaMetasSaveBtn) E.entregaMetasSaveBtn.addEventListener("click", saveEntregaMetas);
+      if (E.entregaRemuneracaoSaveBtn) E.entregaRemuneracaoSaveBtn.addEventListener("click", saveEntregaRemuneracao);
       if (E.entregaFrotaDetails) E.entregaFrotaDetails.addEventListener("click", event => {
         const add = event.target.closest(".frota-adicionar, .frota-adicionar-placa");
         const remove = event.target.closest(".frota-remover");
@@ -716,6 +732,20 @@
           renderLigaEntregaDashboard((state.ligaEntregaReports || {}).items || [], (state.ligaEntregaReports || {}).summary || {});
           return;
         }
+        const coverageDayButton = event.target.closest("[data-liga-coverage-date]");
+        if (coverageDayButton) {
+          openLigaCoberturaDay(coverageDayButton.dataset.ligaCoverageDate || "");
+          return;
+        }
+        const routeDetailButton = event.target.closest(".liga-coverage-route-detail");
+        if (routeDetailButton) {
+          try {
+            await openLigaRouteDetail(routeDetailButton.dataset);
+          } catch (error) {
+            addLog(`Falha ao carregar o detalhe da rota: ${error.message || error}`, "err");
+          }
+          return;
+        }
         if (event.target.closest(".liga-copy-summary")) {
           const top = (state.ligaEntregaDashboard && state.ligaEntregaDashboard.rankings && state.ligaEntregaDashboard.rankings.motoristas || []).filter(row => row.elegivel).slice(0, 3);
           const summary = state.ligaEntregaDashboard && state.ligaEntregaDashboard.summary || {};
@@ -790,6 +820,16 @@
         if (!event.target.matches(".liga-filter-search")) return;
         state.ligaEntregaFilters = { ...(state.ligaEntregaFilters || {}), q: event.target.value || "" };
         renderLigaEntregaDashboard((state.ligaEntregaReports || {}).items || [], (state.ligaEntregaReports || {}).summary || {});
+      });
+      const coberturaModal = document.getElementById("ligaCoberturaCalendarModal");
+      if (coberturaModal) coberturaModal.addEventListener("click", async event => {
+        const routeDetailButton = event.target.closest(".liga-coverage-route-detail");
+        if (!routeDetailButton) return;
+        try {
+          await openLigaRouteDetail(routeDetailButton.dataset);
+        } catch (error) {
+          addLog(`Falha ao carregar o detalhe da rota: ${error.message || error}`, "err");
+        }
       });
       if (E.entregaDevolucoesDetails) E.entregaDevolucoesDetails.addEventListener("input", event => {
         if (!event.target.matches(".entrega-devolucoes-filter")) return;
@@ -1311,6 +1351,9 @@
         canEntrega: payload && Object.prototype.hasOwnProperty.call(payload, "can_entrega")
           ? Boolean(payload.can_entrega)
           : Boolean(payload && payload.is_admin),
+        canAlimentacao: payload && Object.prototype.hasOwnProperty.call(payload, "can_alimentacao")
+          ? Boolean(payload.can_alimentacao)
+          : Boolean(payload && payload.is_admin),
         canPedidos: payload && Object.prototype.hasOwnProperty.call(payload, "can_pedidos")
           ? Boolean(payload.can_pedidos)
           : Boolean(payload && payload.is_admin),
@@ -1363,6 +1406,7 @@
       const isAdminPanel = Boolean(state.panel && state.panel.isAdmin);
       const gerentesCard = document.getElementById("gerentesVendasCard");
       if (gerentesCard) gerentesCard.hidden = !isAdminPanel;
+      if (E.entregaColaboradoresModuleTab) E.entregaColaboradoresModuleTab.hidden = !isAdminPanel;
       document.body.classList.toggle("panel-admin", isAdminPanel);
       const heroTitle = document.querySelector(".admin-hero .hero-title .text-gradient");
       if (heroTitle) heroTitle.textContent = "Central Pau Brasil";
@@ -1399,7 +1443,8 @@
       const importar030237Card = document.getElementById("importar030237Card");
       if (importar030237Card) importar030237Card.style.display = state.panel && state.panel.isAdmin ? "" : "none";
       setPanelTabVisible("armazemTab", Boolean(state.panel && state.panel.canArmazem));
-      setPanelTabVisible("entregaTab", Boolean(state.panel && state.panel.canEntrega));
+      setPanelTabVisible("entregaTab", Boolean(state.panel && (state.panel.canEntrega || state.panel.canAlimentacao)));
+      aplicarPermissaoAlimentacao();
       setPanelTabVisible("criticaTab", Boolean(state.panel && state.panel.canViewCritica));
       setPanelTabVisible("gerarCriticaTab", Boolean(state.panel && state.panel.canGerarCritica));
       setPanelTabVisible("recolhasTab", Boolean(state.panel && state.panel.canManageRecolhas));

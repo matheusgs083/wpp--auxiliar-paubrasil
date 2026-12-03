@@ -10,12 +10,17 @@ from typing import Any
 
 
 DEFAULT_LIGA_RULES: dict[str, Any] = {
-    "metas": {"devol": 1.4, "devolucao_base": "entregas", "saida": "07:30", "saida_pct": 90.0, "tempo": 110.0, "tempo_pern": 100.0, "km": 10.0, "min_rotas": 3},
+    "metas": {"devol": 1.4, "devolucao_base": "entregas", "saida": "07:30", "saida_pct": 90.0, "tempo": 110.0, "tempo_pern": 100.0, "km": 10.0, "min_rotas": 3, "min_clientes": 30},
     "indicadores": {"devolucao": True, "tml": True, "km": True},
     "pesos": {
         "motorista": {"devol": 60.0, "saida": 25.0, "km": 15.0},
         "ajudante": {"devol": 60.0, "saida": 25.0, "km": 15.0},
     },
+}
+DEFAULT_REMUNERACAO: dict[str, dict[str, float]] = {
+    "motorista": {"nivel_1": 0.0, "nivel_2": 125.0, "nivel_3": 175.0},
+    "ajudante": {"nivel_1": 0.0, "nivel_2": 75.0, "nivel_3": 125.0},
+    "funcao_extra": {"nivel_1": 100.0, "nivel_2": 200.0, "nivel_3": 280.0},
 }
 OPERATIONS = ("PATOS", "SUME")
 
@@ -50,6 +55,37 @@ class LigaEntregaRulesService:
             document["updated_by"] = str(actor or "")
             self._write(document)
         return {"competencia": clean_competencia, "operation": clean_operation, "rules": rules}
+
+    def remuneracao_for(self, *, competencia: str) -> dict[str, dict[str, float]]:
+        clean_competencia = _competencia(competencia)
+        with self._lock:
+            stored = (self._read().get("remuneracao", {}).get(clean_competencia) or {})
+        return _merge_remuneracao(stored)
+
+    def remuneracao_pessoas_for(self, *, competencia: str) -> dict[str, dict[str, int]]:
+        clean_competencia = _competencia(competencia)
+        with self._lock:
+            stored = (self._read().get("remuneracao_pessoas", {}).get(clean_competencia) or {})
+        return _merge_remuneracao_pessoas(stored)
+
+    def remuneracao_audit_for(self, *, competencia: str) -> dict[str, str]:
+        clean_competencia = _competencia(competencia)
+        with self._lock:
+            document = self._read()
+        return {"updated_at": str(document.get("updated_at") or ""), "updated_by": str(document.get("updated_by") or "")}
+
+    def set_remuneracao(self, *, competencia: str, payload: dict[str, Any], pessoas: dict[str, Any] | None = None, actor: str = "") -> dict[str, Any]:
+        clean_competencia = _competencia(competencia)
+        remuneracao = _validate_remuneracao(payload)
+        with self._lock:
+            document = self._read()
+            pessoas_limpas = _merge_remuneracao_pessoas(pessoas) if pessoas is not None else _merge_remuneracao_pessoas((document.get("remuneracao_pessoas", {}).get(clean_competencia) or {}))
+            document.setdefault("remuneracao", {})[clean_competencia] = remuneracao
+            document.setdefault("remuneracao_pessoas", {})[clean_competencia] = pessoas_limpas
+            document["updated_at"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
+            document["updated_by"] = str(actor or "")
+            self._write(document)
+        return {"competencia": clean_competencia, "remuneracao": remuneracao, "pessoas": pessoas_limpas}
 
     def _read(self) -> dict[str, Any]:
         try:
@@ -112,6 +148,7 @@ def _validate_rules(value: Any) -> dict[str, Any]:
         metas["tempo_pern"] = _number(metas["tempo_pern"], "Meta de tempo pernoite", 1, 500)
         metas["km"] = _number(metas["km"], "Meta de KM", 0, 500)
         metas["min_rotas"] = int(_number(metas["min_rotas"], "Mínimo de rotas", 0, 1000))
+        metas["min_clientes"] = int(_number(metas.get("min_clientes", 30), "Mínimo de clientes", 0, 100000))
     except (TypeError, ValueError) as exc:
         raise ValueError(str(exc)) from exc
     horario = str(metas.get("saida") or "").strip()
@@ -144,3 +181,38 @@ def _number(value: Any, label: str, minimum: float, maximum: float) -> float:
     if not minimum <= number <= maximum:
         raise ValueError(f"{label} deve ficar entre {minimum:g} e {maximum:g}.")
     return number
+
+
+def _merge_remuneracao(value: Any) -> dict[str, dict[str, float]]:
+    result = deepcopy(DEFAULT_REMUNERACAO)
+    if not isinstance(value, dict):
+        return result
+    for role, levels in result.items():
+        incoming = value.get(role)
+        if isinstance(incoming, dict):
+            for level in levels:
+                if level in incoming:
+                    levels[level] = float(incoming[level])
+    return result
+
+
+def _validate_remuneracao(value: Any) -> dict[str, dict[str, float]]:
+    result = _merge_remuneracao(value)
+    for role, levels in result.items():
+        for level, amount in levels.items():
+            levels[level] = _number(amount, f"Remuneração {role} {level}", 0, 10000)
+    return result
+
+
+def _merge_remuneracao_pessoas(value: Any) -> dict[str, dict[str, int]]:
+    if not isinstance(value, dict):
+        return {}
+    result: dict[str, dict[str, int]] = {}
+    for codigo, data in value.items():
+        clean_code = str(codigo or "").strip()
+        if not clean_code or not isinstance(data, dict):
+            continue
+        nivel = int(_number(data.get("nivel", 1), f"Nível de {clean_code}", 1, 3))
+        extra = int(_number(data.get("funcao_extra_nivel", 0), f"Função extra de {clean_code}", 0, 3))
+        result[clean_code] = {"nivel": nivel, "funcao_extra_nivel": extra}
+    return result

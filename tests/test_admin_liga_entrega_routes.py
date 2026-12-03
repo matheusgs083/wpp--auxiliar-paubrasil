@@ -14,6 +14,7 @@ from bot_api.routes.admin_liga_entrega import create_admin_liga_entrega_router
 from bot_api.services.liga_entrega_expurgo_service import LigaEntregaExpurgoService
 from bot_api.services.liga_entrega_report_store import LigaEntregaReportStore
 from bot_api.services.liga_entrega_status_service import LigaEntregaStatusService
+from bot_api.services.liga_entrega_rules_service import LigaEntregaRulesService
 
 
 class AdminLigaEntregaRoutesTest(unittest.TestCase):
@@ -31,6 +32,7 @@ class AdminLigaEntregaRoutesTest(unittest.TestCase):
                 require_admin_panel_feature=lambda _context, _feature: None,
                 liga_entrega_expurgo_service=LigaEntregaExpurgoService(Path(self.tmp.name) / "expurgos.json"),
                 liga_entrega_status_service=LigaEntregaStatusService(Path(self.tmp.name) / "status.json"),
+                liga_entrega_rules_service=LigaEntregaRulesService(Path(self.tmp.name) / "rules.json"),
                 liga_entrega_report_store=LigaEntregaReportStore(Path(self.tmp.name) / "reports"),
                 record_security_event=record_security_event,
                 record_admin_panel_action=lambda **_kwargs: None,
@@ -42,6 +44,56 @@ class AdminLigaEntregaRoutesTest(unittest.TestCase):
         tmp = getattr(self, "tmp", None)
         if tmp is not None:
             tmp.cleanup()
+
+    def test_remuneracao_persists_monthly_ranges_without_creating_payment(self) -> None:
+        client, _events = self.make_client()
+        response = client.put(
+            "/api/admin/liga-entrega/remuneracao",
+            json={
+                "competencia": "2026-09",
+                "remuneracao": {
+                    "motorista": {"nivel_1": 0, "nivel_2": 130, "nivel_3": 180},
+                    "ajudante": {"nivel_1": 0, "nivel_2": 80, "nivel_3": 130},
+                    "funcao_extra": {"nivel_1": 100, "nivel_2": 200, "nivel_3": 280},
+                },
+                "pessoas": {"7077": {"nivel": 3, "funcao_extra_nivel": 3}},
+            },
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["remuneracao"]["motorista"]["nivel_3"], 180.0)
+        self.assertEqual(response.json()["pessoas"]["7077"], {"nivel": 3, "funcao_extra_nivel": 3})
+        listed = client.get("/api/admin/liga-entrega/remuneracao", params={"competencia": "2026-09"})
+        self.assertEqual(listed.status_code, 200, listed.text)
+        self.assertEqual(listed.json()["configuracao"]["ajudante"]["nivel_2"], 80.0)
+        self.assertEqual(listed.json()["pessoas"]["7077"], {"nivel": 3, "funcao_extra_nivel": 3})
+
+    def test_remuneracao_pays_each_goal_and_extra_separately(self) -> None:
+        client, _events = self.make_client()
+        client.put(
+            "/api/admin/liga-entrega/remuneracao",
+            json={
+                "competencia": "2026-09",
+                "remuneracao": {
+                    "motorista": {"nivel_1": 0, "nivel_2": 125, "nivel_3": 175},
+                    "ajudante": {"nivel_1": 0, "nivel_2": 75, "nivel_3": 125},
+                    "funcao_extra": {"nivel_1": 100, "nivel_2": 200, "nivel_3": 280},
+                },
+                "pessoas": {"M1": {"nivel": 2, "funcao_extra_nivel": 0}, "A1": {"nivel": 3, "funcao_extra_nivel": 3}},
+            },
+        )
+        dashboard = {
+            "regras_operacao": {"PATOS": {"metas": {"devol": 1.4, "km": 10, "min_rotas": 3, "min_clientes": 30}}},
+            "rankings": {
+                "motoristas": [{"cod": "M1", "nome": "Motorista", "filial": "PATOS", "status": "ativo", "rotas_validas": 3, "entregas": 30, "pdev": 1.0, "km_desv": 12.0, "expurgos": {}}],
+                "ajudantes": [{"cod": "A1", "nome": "Ajudante", "filial": "PATOS", "status": "ativo", "rotas_validas": 3, "entregas": 30, "pdev": 1.0, "km_desv": 5.0, "expurgos": {}}],
+            },
+        }
+        with patch("bot_api.routes.admin_liga_entrega.LigaEntregaDashboardService.build_dashboard", return_value=dashboard):
+            response = client.get("/api/admin/liga-entrega/remuneracao", params={"competencia": "2026-09"})
+        self.assertEqual(response.status_code, 200, response.text)
+        motorista, ajudante = response.json()["itens"]
+        self.assertEqual((motorista["metas_batidas"], motorista["premio"], motorista["adicional"], motorista["valor"]), (1, 125.0, 0.0, 125.0))
+        self.assertEqual((ajudante["metas_batidas"], ajudante["premio"], ajudante["adicional"], ajudante["valor"]), (2, 250.0, 280.0, 530.0))
 
 
     def test_list_relatorios_reports_latest_stored_batches(self) -> None:
@@ -175,6 +227,9 @@ class AdminLigaEntregaRoutesTest(unittest.TestCase):
         self.assertEqual(response.status_code, 200, response.text)
         payload = response.json()
         self.assertEqual(payload["summary"]["rotas"], 3)
+        first_route = next(item for item in payload["rotas"] if item["mapa"] == "123")
+        self.assertEqual(first_route["hr_sai"], "07:10")
+        self.assertEqual(first_route["hr_ent"], "17:10")
         self.assertEqual(payload["summary"]["devolucoes"], 0)
         self.assertEqual(payload["summary"]["devolucoes_expurgadas"], 1)
         self.assertEqual(payload["expurgos"]["items"][0]["aplicados"], 1)
@@ -372,6 +427,15 @@ class AdminLigaEntregaRoutesTest(unittest.TestCase):
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(response.json()["item"]["status"], "ferias")
         self.assertEqual(events[-1]["event_type"], "admin_liga_equipe_status")
+
+    def test_persists_monthly_out_of_league_status(self) -> None:
+        client, _events = self.make_client()
+        response = client.put(
+            "/api/admin/liga-entrega/equipe/100",
+            json={"competencia": "2026-09", "status": "fora_liga"},
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["item"]["status"], "fora_liga")
 
     def test_dashboard_pdf_exports_the_selected_ranking(self) -> None:
         client, events = self.make_client()
