@@ -90,9 +90,16 @@
       const select = document.getElementById("pedidoMotivo");
       if (!select) return;
       const selected = select.value;
-      const motivos = Array.isArray(config?.motivos) ? config.motivos : [];
+      const bonificacao = pedidoBonificacao();
+      const motivos = bonificacao
+        ? (Array.isArray(config?.motivos_bonificacao) ? config.motivos_bonificacao : [])
+        : (Array.isArray(config?.motivos) ? config.motivos : []);
       select.innerHTML = `<option value="">Selecione o motivo</option>${motivos.map(motivo => `<option value="${escapeHtml(motivo)}">${escapeHtml(motivo)}</option>`).join("")}`;
       if (motivos.includes(selected)) select.value = selected;
+      const label = document.getElementById("pedidoMotivoLabel");
+      const help = document.getElementById("pedidoMotivoHelp");
+      if (label) label.textContent = bonificacao ? "Motivo da bonificação" : "Motivo da venda";
+      if (help) help.textContent = bonificacao ? "Registro obrigatório para justificar a bonificação." : "Registro obrigatório para justificar a venda digitada manualmente.";
     }
 
     function renderPedidoBloqueio(config) {
@@ -135,6 +142,7 @@
 
     function aplicarPedidoOperacao() {
       document.querySelector(".pedido-items-table")?.classList.toggle("pedido-sem-preco", pedidoBonificacao());
+      renderPedidoMotivos(pedidosUi.config);
     }
 
     async function syncPedidoConfig() {
@@ -210,10 +218,12 @@
 
     function renderPedidoManagerConfig(config) {
       const motivos = document.getElementById("pedidoGerencialMotivosTexto");
+      const motivosBonificacao = document.getElementById("pedidoGerencialMotivosBonificacaoTexto");
       const maxCaixas = document.getElementById("pedidoGerencialMaxCaixas");
       const meta = document.getElementById("pedidoGerencialConfigMeta");
       const motivoFilter = document.getElementById("pedidoGerencialMotivo");
       if (motivos) motivos.value = (config.motivos || []).join("\n");
+      if (motivosBonificacao) motivosBonificacao.value = (config.motivos_bonificacao || []).join("\n");
       if (maxCaixas) maxCaixas.value = config.max_caixas_por_produto || "";
       const liberarTodos = document.getElementById("pedidoLiberarTodosInadimplentes");
       if (liberarTodos) liberarTodos.checked = Boolean(config.liberar_todos_inadimplentes);
@@ -316,17 +326,18 @@
     async function salvarPedidoManagerConfig() {
       const status = document.getElementById("pedidoGerencialConfigStatus");
       const motivos = (document.getElementById("pedidoGerencialMotivosTexto")?.value || "").split(/\r?\n/).map(value => value.trim()).filter(Boolean);
+      const motivos_bonificacao = (document.getElementById("pedidoGerencialMotivosBonificacaoTexto")?.value || "").split(/\r?\n/).map(value => value.trim()).filter(Boolean);
       const max_caixas_por_produto = Number(document.getElementById("pedidoGerencialMaxCaixas")?.value || 0);
       const horario_bloqueio = (document.getElementById("pedidoGerencialHorarioBloqueio")?.value || "").slice(0, 5);
       const liberar_todos_inadimplentes = Boolean(document.getElementById("pedidoLiberarTodosInadimplentes")?.checked);
       const horario_abertura = (document.getElementById("pedidoGerencialHorarioAbertura")?.value || "").slice(0, 5);
       if (horario_abertura && horario_bloqueio && horario_abertura >= horario_bloqueio) { if (status) status.textContent = "A abertura deve ser anterior ao bloqueio."; return; }
       if (horario_bloqueio === "00:00") { if (status) status.textContent = "Use um horário depois de 00:00, ou deixe vazio para não bloquear."; return; }
-      if (!motivos.length || !Number.isInteger(max_caixas_por_produto) || max_caixas_por_produto < 1) { if (status) status.textContent = "Informe ao menos um motivo e um limite válido."; return; }
+      if (!motivos.length || !motivos_bonificacao.length || !Number.isInteger(max_caixas_por_produto) || max_caixas_por_produto < 1) { if (status) status.textContent = "Informe ao menos um motivo de venda, um de bonificação e um limite válido."; return; }
       if (!await askConfirmation("Salvar as regras da digitação? Elas passarão a valer para os próximos pedidos.")) return;
       if (status) status.textContent = "Salvando regras...";
       try {
-        const response = await req("/api/admin/pedidos/gerencial/config", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ motivos, max_caixas_por_produto, limites_por_produto: pedidosUi.productLimits, horario_abertura, horario_bloqueio, liberar_todos_inadimplentes }) });
+        const response = await req("/api/admin/pedidos/gerencial/config", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ motivos, motivos_bonificacao, max_caixas_por_produto, limites_por_produto: pedidosUi.productLimits, horario_abertura, horario_bloqueio, liberar_todos_inadimplentes }) });
         pedidosUi.config = response; renderPedidoMotivos(response); renderPedidoBloqueio(response); renderPedidoManagerConfig(response);
         if (status) status.textContent = "Regras salvas e aplicadas aos próximos pedidos.";
       } catch (error) { if (status) status.textContent = error.message || "Não foi possível salvar as regras."; }

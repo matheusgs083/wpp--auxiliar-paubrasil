@@ -1282,15 +1282,17 @@ class PromaxJobsService:
             self._ensure_pedido_digitacao_config(conn)
             with conn.cursor(row_factory=dict_row) as cur:
                 cur.execute(
-                    sql.SQL("SELECT motivos, max_caixas_por_produto, limites_por_produto, horario_abertura, horario_bloqueio, liberar_todos_inadimplentes, updated_by, updated_at FROM {schema}.{table} WHERE id = TRUE").format(
+                    sql.SQL("SELECT motivos, motivos_bonificacao, max_caixas_por_produto, limites_por_produto, horario_abertura, horario_bloqueio, liberar_todos_inadimplentes, updated_by, updated_at FROM {schema}.{table} WHERE id = TRUE").format(
                         schema=sql.Identifier(self.schema), table=sql.Identifier(PEDIDO_DIGITACAO_CONFIG_TABLE)
                     )
                 )
                 row = cur.fetchone()
         motivos = row.get("motivos") if row else []
+        motivos_bonificacao = row.get("motivos_bonificacao") if row else []
         limites = row.get("limites_por_produto") if row and isinstance(row.get("limites_por_produto"), Mapping) else {}
         return {
             "motivos": [str(item).strip() for item in motivos if str(item).strip()],
+            "motivos_bonificacao": [str(item).strip() for item in motivos_bonificacao if str(item).strip()] or ["Bonificação comercial"],
             "max_caixas_por_produto": int(row.get("max_caixas_por_produto") or 99_999) if row else 99_999,
             "limites_por_produto": _pedido_product_limits(limites),
             "horario_bloqueio": str(row.get("horario_bloqueio") or "") if row else "",
@@ -1304,6 +1306,7 @@ class PromaxJobsService:
         self,
         *,
         motivos: Sequence[str],
+        motivos_bonificacao: Sequence[str] = ("Bonificação comercial",),
         max_caixas_por_produto: int,
         limites_por_produto: Sequence[Mapping[str, Any]] = (),
         horario_bloqueio: str = "",
@@ -1316,6 +1319,11 @@ class PromaxJobsService:
             raise ValueError("Informe ao menos um motivo de digitação.")
         if len(cleaned_motivos) > 20 or any(len(item) > 80 for item in cleaned_motivos):
             raise ValueError("Motivos inválidos.")
+        cleaned_motivos_bonificacao = list(dict.fromkeys(str(item).strip() for item in motivos_bonificacao if str(item).strip()))
+        if not cleaned_motivos_bonificacao:
+            raise ValueError("Informe ao menos um motivo de bonificação.")
+        if len(cleaned_motivos_bonificacao) > 20 or any(len(item) > 80 for item in cleaned_motivos_bonificacao):
+            raise ValueError("Motivos de bonificação inválidos.")
         limit = int(max_caixas_por_produto)
         if limit < 1 or limit > 99_999:
             raise ValueError("O limite por produto deve estar entre 1 e 99.999 caixas.")
@@ -1328,10 +1336,11 @@ class PromaxJobsService:
                 cur.execute(
                     sql.SQL(
                         """
-                        INSERT INTO {schema}.{table} (id, motivos, max_caixas_por_produto, limites_por_produto, horario_abertura, horario_bloqueio, updated_by, liberar_todos_inadimplentes, updated_at)
-                        VALUES (TRUE, %s, %s, %s, %s, %s, %s, COALESCE(%s, FALSE), NOW())
+                        INSERT INTO {schema}.{table} (id, motivos, motivos_bonificacao, max_caixas_por_produto, limites_por_produto, horario_abertura, horario_bloqueio, updated_by, liberar_todos_inadimplentes, updated_at)
+                        VALUES (TRUE, %s, %s, %s, %s, %s, %s, %s, COALESCE(%s, FALSE), NOW())
                         ON CONFLICT (id) DO UPDATE SET
                             motivos = EXCLUDED.motivos,
+                            motivos_bonificacao = EXCLUDED.motivos_bonificacao,
                             max_caixas_por_produto = EXCLUDED.max_caixas_por_produto,
                             limites_por_produto = EXCLUDED.limites_por_produto,
                             horario_abertura = EXCLUDED.horario_abertura,
@@ -1339,15 +1348,16 @@ class PromaxJobsService:
                             liberar_todos_inadimplentes = COALESCE(%s, {table}.liberar_todos_inadimplentes),
                             updated_by = EXCLUDED.updated_by,
                             updated_at = NOW()
-                        RETURNING motivos, max_caixas_por_produto, limites_por_produto, horario_abertura, horario_bloqueio, liberar_todos_inadimplentes, updated_by, updated_at
+                        RETURNING motivos, motivos_bonificacao, max_caixas_por_produto, limites_por_produto, horario_abertura, horario_bloqueio, liberar_todos_inadimplentes, updated_by, updated_at
                         """
                     ).format(schema=sql.Identifier(self.schema), table=sql.Identifier(PEDIDO_DIGITACAO_CONFIG_TABLE)),
-                    (Jsonb(cleaned_motivos), limit, Jsonb(cleaned_limits), cleaned_abertura, cleaned_horario, str(updated_by or "").strip(), liberar_todos_inadimplentes, liberar_todos_inadimplentes),
+                    (Jsonb(cleaned_motivos), Jsonb(cleaned_motivos_bonificacao), limit, Jsonb(cleaned_limits), cleaned_abertura, cleaned_horario, str(updated_by or "").strip(), liberar_todos_inadimplentes, liberar_todos_inadimplentes),
                 )
                 row = cur.fetchone()
             conn.commit()
         return {
             "motivos": [str(item).strip() for item in (row.get("motivos") or []) if str(item).strip()],
+            "motivos_bonificacao": [str(item).strip() for item in (row.get("motivos_bonificacao") or []) if str(item).strip()],
             "max_caixas_por_produto": int(row["max_caixas_por_produto"]),
             "limites_por_produto": _pedido_product_limits(row.get("limites_por_produto") if isinstance(row.get("limites_por_produto"), Mapping) else {}),
             "horario_bloqueio": str(row.get("horario_bloqueio") or ""),
@@ -1365,6 +1375,7 @@ class PromaxJobsService:
                     CREATE TABLE IF NOT EXISTS {schema}.{table} (
                         id BOOLEAN PRIMARY KEY DEFAULT TRUE CHECK (id),
                         motivos JSONB NOT NULL DEFAULT '["Fora de rota", "Sem data liberada"]'::jsonb,
+                        motivos_bonificacao JSONB NOT NULL DEFAULT '["Bonificação comercial"]'::jsonb,
                         max_caixas_por_produto INTEGER NOT NULL DEFAULT 99999 CHECK (max_caixas_por_produto BETWEEN 1 AND 99999),
                         limites_por_produto JSONB NOT NULL DEFAULT '{{}}'::jsonb,
                         updated_by TEXT NOT NULL DEFAULT '',
@@ -1378,6 +1389,7 @@ class PromaxJobsService:
                     schema=sql.Identifier(self.schema), table=sql.Identifier(PEDIDO_DIGITACAO_CONFIG_TABLE)
                 )
             )
+            cur.execute(sql.SQL("ALTER TABLE {schema}.{table} ADD COLUMN IF NOT EXISTS motivos_bonificacao JSONB NOT NULL DEFAULT '[\"Bonificação comercial\"]'::jsonb").format(schema=sql.Identifier(self.schema), table=sql.Identifier(PEDIDO_DIGITACAO_CONFIG_TABLE)))
             # Vazio = sem bloqueio; senão "HH:MM" no fuso de Patos.
             cur.execute(
                 sql.SQL("ALTER TABLE {schema}.{table} ADD COLUMN IF NOT EXISTS horario_bloqueio TEXT NOT NULL DEFAULT ''").format(

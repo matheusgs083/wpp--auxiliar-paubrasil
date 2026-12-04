@@ -24,7 +24,7 @@ class _Linha(SimpleNamespace):
 def _cliente(context: dict[str, Any]) -> tuple[TestClient, MagicMock]:
     jobs = MagicMock()
     jobs.get_pedido_digitacao_config.return_value = {
-        "motivos": ["Fora de rota"], "max_caixas_por_produto": 99, "limites_por_produto": [], "horario_bloqueio": "",
+        "motivos": ["Fora de rota"], "motivos_bonificacao": ["Ação comercial"], "max_caixas_por_produto": 99, "limites_por_produto": [], "horario_bloqueio": "",
     }
     jobs.enqueue_job.return_value = {"id": "job-1"}
     dclientes = MagicMock()
@@ -64,11 +64,19 @@ class BonificacaoTest(unittest.TestCase):
     def test_admin_digita_bonificacao_sem_preco(self) -> None:
         cliente, jobs = _cliente(ADMIN)
         itens = [{"produto": "1001", "quantidade": 2, "preco": "9,99"}]
-        resposta = cliente.post("/api/admin/pedidos/jobs", json={**PEDIDO, "itens": itens, "operacao": "2"})
+        resposta = cliente.post("/api/admin/pedidos/jobs", json={**PEDIDO, "motivo_digitacao": "Ação comercial", "itens": itens, "operacao": "2"})
         self.assertEqual(resposta.status_code, 202, resposta.text)
         pedido = _pedido_enfileirado(jobs)
         self.assertEqual(pedido["operacao"], "2")
         self.assertEqual([item["preco"] for item in pedido["itens"]], [""])
+
+    def test_motivos_de_venda_e_bonificacao_nao_se_misturam(self) -> None:
+        cliente, _jobs = _cliente(ADMIN)
+        itens = [{"produto": "1001", "quantidade": 2, "preco": "9,99"}]
+        venda_com_motivo_de_bonificacao = cliente.post("/api/admin/pedidos/jobs", json={**PEDIDO, "motivo_digitacao": "Ação comercial", "itens": itens})
+        bonificacao_com_motivo_de_venda = cliente.post("/api/admin/pedidos/jobs", json={**PEDIDO, "operacao": "2"})
+        self.assertEqual(venda_com_motivo_de_bonificacao.status_code, 422)
+        self.assertEqual(bonificacao_com_motivo_de_venda.status_code, 422)
 
     def test_venda_continua_exigindo_preco(self) -> None:
         cliente, jobs = _cliente(ADMIN)

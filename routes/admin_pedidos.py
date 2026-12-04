@@ -111,6 +111,7 @@ class PedidoCreateRequest(_StrictPayload):
 
 class PedidoGerencialConfigRequest(_StrictPayload):
     motivos: list[str] = Field(min_length=1, max_length=20)
+    motivos_bonificacao: list[str] = Field(default_factory=lambda: ["Bonificação comercial"], min_length=1, max_length=20)
     max_caixas_por_produto: int = Field(ge=1, le=99_999)
     limites_por_produto: list[dict[str, Any]] = Field(default_factory=list, max_length=100)
     horario_bloqueio: str = Field(default="", max_length=5)
@@ -132,7 +133,7 @@ class PedidoGerencialConfigRequest(_StrictPayload):
     def horario_valido(cls, value: str) -> str:
         return normalizar_horario_bloqueio(value)
 
-    @field_validator("motivos")
+    @field_validator("motivos", "motivos_bonificacao")
     @classmethod
     def motivos_validos(cls, values: list[str]) -> list[str]:
         cleaned = list(dict.fromkeys(str(value).strip() for value in values if str(value).strip()))
@@ -406,6 +407,7 @@ def create_admin_pedidos_router(
         context = admin_context(request, authorization, x_api_token, x_admin_token)
         config = promax_jobs_service.update_pedido_digitacao_config(
             motivos=payload.motivos,
+            motivos_bonificacao=payload.motivos_bonificacao,
             max_caixas_por_produto=payload.max_caixas_por_produto,
             limites_por_produto=payload.limites_por_produto,
             horario_bloqueio=payload.horario_bloqueio,
@@ -413,8 +415,9 @@ def create_admin_pedidos_router(
             liberar_todos_inadimplentes=payload.liberar_todos_inadimplentes,
             updated_by=_pedido_created_by(context),
         )
-        record_security_event(request, channel="api", event_type="admin_pedidos_gerencial_config_update", decision="allowed", reason=f"motivos={len(config['motivos'])};limite={config['max_caixas_por_produto']};produtos={len(config['limites_por_produto'])};bloqueio={config['horario_bloqueio'] or 'sem'}")
-        record_action(request, context, "configurar_digitacao_pedidos", motivos=config["motivos"], max_caixas_por_produto=config["max_caixas_por_produto"], limites_por_produto=config["limites_por_produto"], horario_abertura=config.get("horario_abertura", ""), horario_bloqueio=config["horario_bloqueio"], liberar_todos_inadimplentes=config.get("liberar_todos_inadimplentes", False))
+        motivos_bonificacao = config.get("motivos_bonificacao", config["motivos"])
+        record_security_event(request, channel="api", event_type="admin_pedidos_gerencial_config_update", decision="allowed", reason=f"motivos_venda={len(config['motivos'])};motivos_bonificacao={len(motivos_bonificacao)};limite={config['max_caixas_por_produto']};produtos={len(config['limites_por_produto'])};bloqueio={config['horario_bloqueio'] or 'sem'}")
+        record_action(request, context, "configurar_digitacao_pedidos", motivos=config["motivos"], motivos_bonificacao=motivos_bonificacao, max_caixas_por_produto=config["max_caixas_por_produto"], limites_por_produto=config["limites_por_produto"], horario_abertura=config.get("horario_abertura", ""), horario_bloqueio=config["horario_bloqueio"], liberar_todos_inadimplentes=config.get("liberar_todos_inadimplentes", False))
         return {"ok": True, **config, **_bloqueio_payload(config, context)}
 
     @router.get("/api/admin/pedidos/gerencial/auditoria")
@@ -609,8 +612,13 @@ def create_admin_pedidos_router(
         if bloqueio["bloqueado"] and not bloqueio["pode_ignorar_bloqueio"]:
             record_security_event(request, channel="api", event_type="admin_pedidos_create", decision="denied", reason=f"horario_bloqueio={bloqueio['horario_bloqueio']};filial={filial};cliente={payload.cliente}")
             raise HTTPException(status_code=409, detail=bloqueio["mensagem"])
-        if payload.motivo_digitacao not in set(config["motivos"]):
-            raise HTTPException(status_code=422, detail="O motivo escolhido não está liberado no gerencial de pedidos.")
+        # Instalações ainda rodando com a configuração anterior não tinham a
+        # coluna própria. A lista separada passa a valer assim que a migração
+        # local cria e devolve ``motivos_bonificacao``.
+        motivos_permitidos = config.get("motivos_bonificacao", config.get("motivos", [])) if payload.operacao == "2" else config.get("motivos", [])
+        if payload.motivo_digitacao not in set(motivos_permitidos):
+            tipo = "bonificação" if payload.operacao == "2" else "venda"
+            raise HTTPException(status_code=422, detail=f"O motivo escolhido não está liberado para {tipo} no gerencial de pedidos.")
         limits_by_product = {str(item.get("produto")): int(item.get("limite") or 0) for item in config.get("limites_por_produto") or []}
         for item in payload.itens:
             limit = limits_by_product.get(item.produto, int(config["max_caixas_por_produto"]))

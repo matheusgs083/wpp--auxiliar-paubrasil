@@ -120,7 +120,7 @@ class VendedoresLoteService:
             )
         return saida
 
-    def criar(self, carteiras: Iterable[str], senha_revenda: bool = False) -> dict[str, Any]:
+    def criar(self, carteiras: Iterable[str], senha_revenda: bool = False, resetar_existentes: bool = False) -> dict[str, Any]:
         """Com ``senha_revenda``, a senha inicial é o nome da revenda + o setor (``patos400``,
         ``sume400``); sem, cada um ganha uma senha sorteada. Troca no primeiro acesso."""
         pedidas = {str(c).strip() for c in carteiras if str(c).strip()}
@@ -129,8 +129,10 @@ class VendedoresLoteService:
         if len(pedidas) > LIMITE_POR_VEZ:
             raise ValueError(f"No máximo {LIMITE_POR_VEZ} setores por vez.")
         por_carteira = {s.carteira: s for s in self.setores()}
-        donos = quem_ja_tem_usuario(self.usuarios.list_users())
-        criados, ignorados = [], []
+        usuarios_existentes = list(self.usuarios.list_users())
+        donos = quem_ja_tem_usuario(usuarios_existentes)
+        usuarios_por_login = {str(usuario.get("username") or "").lower(): usuario for usuario in usuarios_existentes}
+        criados, resetados, ignorados = [], [], []
         for carteira in sorted(pedidas, key=lambda c: tuple(int(p) if p.isdigit() else 0 for p in c.split("-"))):
             setor = por_carteira.get(carteira)
             if setor is None:
@@ -138,6 +140,29 @@ class VendedoresLoteService:
                 continue
             dono = donos.get(setor.login.lower()) or donos.get(f"carteira:{carteira}")
             if dono:
+                usuario = usuarios_por_login.get(str(dono).lower())
+                if resetar_existentes and usuario and not bool(usuario.get("is_admin")):
+                    try:
+                        resultado = self.usuarios.reset_password_to(
+                            user_id=int(usuario.get("id") or 0),
+                            temporary_password=senha_inicial(setor),
+                        )
+                    except ValueError as exc:
+                        ignorados.append({"carteira": carteira, "motivo": str(exc)})
+                        continue
+                    resetados.append(
+                        {
+                            "login": str((resultado.get("user") or {}).get("username") or dono),
+                            "nome": setor.nome_usuario,
+                            "operacao": FILIAL_LABELS.get(setor.filial, setor.filial),
+                            "carteira": carteira,
+                            "senha_temporaria": resultado["temporary_password"],
+                        }
+                    )
+                    continue
+                if resetar_existentes and usuario and bool(usuario.get("is_admin")):
+                    ignorados.append({"carteira": carteira, "motivo": f"{dono} é administrador e não foi redefinido."})
+                    continue
                 ignorados.append({"carteira": carteira, "motivo": f"Já tem o usuário {dono}."})
                 continue
             try:
@@ -163,7 +188,7 @@ class VendedoresLoteService:
                     "senha_temporaria": resultado["temporary_password"],
                 }
             )
-        return {"criados": criados, "ignorados": ignorados}
+        return {"criados": criados, "resetados": resetados, "ignorados": ignorados}
 
     @contextmanager
     def _connect(self) -> Any:

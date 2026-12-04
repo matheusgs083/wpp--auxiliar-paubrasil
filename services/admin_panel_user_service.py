@@ -269,7 +269,17 @@ class AdminPanelUserService:
 
     def reset_password(self, *, user_id: int) -> dict[str, Any]:
         temp_password = self.generate_temporary_password()
-        password_hash = self.hash_password(temp_password)
+        return self._set_temporary_password(user_id=user_id, temporary_password=temp_password)
+
+    def reset_password_to(self, *, user_id: int, temporary_password: str) -> dict[str, Any]:
+        """Redefine a senha temporária informada por um fluxo administrativo confiável."""
+        value = str(temporary_password or "").strip()
+        if len(value) < TEMPORARY_PASSWORD_MIN_LENGTH:
+            raise ValueError(f"A senha inicial deve ter pelo menos {TEMPORARY_PASSWORD_MIN_LENGTH} caracteres.")
+        return self._set_temporary_password(user_id=user_id, temporary_password=value)
+
+    def _set_temporary_password(self, *, user_id: int, temporary_password: str) -> dict[str, Any]:
+        password_hash = self.hash_password(temporary_password)
         with self._connect(row_factory=dict_row) as conn:
             with conn.cursor() as cur:
                 cur.execute(
@@ -294,7 +304,7 @@ class AdminPanelUserService:
             conn.commit()
         if not row:
             raise ValueError("Usuario do painel nao encontrado.")
-        return {"user": self._public_user(row), "temporary_password": temp_password}
+        return {"user": self._public_user(row), "temporary_password": temporary_password}
 
     def delete_user(self, *, user_id: int) -> dict[str, Any]:
         with self._connect(row_factory=dict_row) as conn:

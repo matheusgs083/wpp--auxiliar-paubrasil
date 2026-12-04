@@ -20,8 +20,9 @@ LINHAS_DSETORES = [
 
 class _Usuarios:
     def __init__(self) -> None:
-        self.lista = [{"username": "maria.vend", "seller_scopes": ["3-401"]}]
+        self.lista = [{"id": 41, "username": "maria.vend", "seller_scopes": ["3-401"], "is_admin": False}]
         self.criados: list[dict] = []
+        self.redefinidos: list[dict] = []
 
     def list_users(self):
         return list(self.lista)
@@ -30,8 +31,13 @@ class _Usuarios:
         if dados["username"] == "v4-500" and dados.get("falhar"):
             raise ValueError("erro")
         self.criados.append(dados)
-        self.lista.append({"username": dados["username"], "seller_scopes": dados["seller_scopes"]})
+        self.lista.append({"id": len(self.lista) + 40, "username": dados["username"], "seller_scopes": dados["seller_scopes"], "is_admin": False})
         return {"user": {"username": dados["username"]}, "temporary_password": "senha123"}
+
+    def reset_password_to(self, **dados):
+        self.redefinidos.append(dados)
+        usuario = next(item for item in self.lista if item["id"] == dados["user_id"])
+        return {"user": {"username": usuario["username"]}, "temporary_password": dados["temporary_password"]}
 
 
 class _Servico(VendedoresLoteService):
@@ -92,6 +98,13 @@ class SenhaRevendaTests(unittest.TestCase):
     def test_previa_mostra_a_senha_inicial(self) -> None:
         previa = {s["carteira"]: s for s in _Servico("x", "reports", _Usuarios()).previa()}
         self.assertEqual(previa["4-500"]["senha_revenda"], "sume500")
+
+    def test_redefine_usuario_existente_para_senha_da_revenda(self) -> None:
+        usuarios = _Usuarios()
+        resultado = _Servico("x", "reports", usuarios).criar(["3-401"], resetar_existentes=True)
+        self.assertEqual(resultado["criados"], [])
+        self.assertEqual(resultado["resetados"][0]["senha_temporaria"], "patos401")
+        self.assertEqual(usuarios.redefinidos, [{"user_id": 41, "temporary_password": "patos401"}])
 
 
 class VendedoresLoteRotasTests(unittest.TestCase):

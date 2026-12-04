@@ -15,6 +15,7 @@ class CriarVendedoresPayload(BaseModel):
 
     carteiras: list[str] = Field(min_length=1, max_length=LIMITE_POR_VEZ)
     senha_revenda: bool = False
+    resetar_existentes: bool = False
 
 
 def create_admin_panel_vendedores_lote_router(
@@ -55,7 +56,7 @@ def create_admin_panel_vendedores_lote_router(
     ) -> dict[str, Any]:
         context = so_admin(request, authorization, x_api_token, x_admin_token)
         try:
-            resultado = service.criar(payload.carteiras, payload.senha_revenda)
+            resultado = service.criar(payload.carteiras, payload.senha_revenda, payload.resetar_existentes)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         except RuntimeError as exc:
@@ -67,8 +68,8 @@ def create_admin_panel_vendedores_lote_router(
                 module="usuarios",
                 action="criar_vendedores_lote",
                 target_type="usuario",
-                target_id=f"{len(resultado['criados'])} usuario(s)",
-                metadata={"logins": [c["login"] for c in resultado["criados"]], "ignorados": len(resultado["ignorados"]), "senha_revenda": payload.senha_revenda},
+                target_id=f"{len(resultado['criados'])} criado(s), {len(resultado['resetados'])} redefinido(s)",
+                metadata={"logins": [c["login"] for c in [*resultado["criados"], *resultado["resetados"]]], "ignorados": len(resultado["ignorados"]), "senha_revenda": payload.senha_revenda, "resetar_existentes": payload.resetar_existentes},
             )
         return {"ok": True, **resultado}
 
