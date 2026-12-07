@@ -9,7 +9,7 @@ from bot_api.services.colaboradores_import_service import (
     importar_arquivos,
     problema_do_arquivo,
 )
-from bot_api.services.colaboradores_service import ColaboradoresService, PessoaPromax, montar_pessoas
+from bot_api.services.colaboradores_service import ColaboradoresService, PessoaPromax, montar_pessoas, validar_lista_promax
 from bot_api.services.filial_labels import DEFAULT_FILIAL_LABELS, filial_do_nome_arquivo
 from bot_api.services.promax_colaboradores_parser import (
     AJUDANTE,
@@ -99,6 +99,12 @@ class ParserTests(unittest.TestCase):
 
 
 class MontarPessoasTests(unittest.TestCase):
+    def test_codigo_de_cabecalho_e_recusado_antes_da_sincronizacao(self) -> None:
+        with self.assertRaisesRegex(ValueError, "código inválido"):
+            validar_lista_promax([
+                ColaboradorPromax(MOTORISTA, "codigo", "nome", "", "ATIVO"),
+            ])
+
     def test_mesma_pessoa_nas_duas_listas_fica_com_a_funcao_ativa(self) -> None:
         linhas = ler_lista_promax(AJUDANTES).colaboradores + ler_lista_promax(MOTORISTAS).colaboradores
         pessoas, conflitos = montar_pessoas(linhas)

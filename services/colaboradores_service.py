@@ -51,6 +51,23 @@ def comparavel(texto: str) -> str:
     return " ".join(re.sub(r"[^A-Z0-9 ]+", " ", sem_acento.upper()).split())
 
 
+def validar_lista_promax(colaboradores: Iterable[ColaboradorPromax]) -> None:
+    """Recusa uma lista antes de ela substituir a carga anterior.
+
+    A rotina de importação remove primeiro a lista da função naquela filial.
+    Portanto, uma lista vazia ou um cabeçalho tratado como linha (por exemplo,
+    ``codigo``) não pode chegar à transação.
+    """
+    linhas = list(colaboradores)
+    if not linhas:
+        raise ValueError("A lista do Promax não contém nenhum colaborador válido; a lista anterior foi preservada.")
+    invalida = next((linha for linha in linhas if not str(linha.codigo or "").strip().isdigit()), None)
+    if invalida is not None:
+        raise ValueError(
+            f"Lista do Promax com código inválido ({invalida.codigo!r}); a lista anterior foi preservada."
+        )
+
+
 def mesmo_nome(a: str, b: str) -> bool:
     """Primeiro nome igual e um nome começa com o outro (o Promax corta em 30 letras)."""
     x, y = comparavel(a), comparavel(b)
@@ -165,6 +182,7 @@ class ColaboradoresService:
         filial = str(filial or "").strip()
         if not filial:
             raise ValueError("Filial não identificada para a lista do Promax.")
+        validar_lista_promax(lista.colaboradores)
         tabela = sql.Identifier(self.schema)
         with self._connect() as conn:
             with conn.cursor() as cur:
