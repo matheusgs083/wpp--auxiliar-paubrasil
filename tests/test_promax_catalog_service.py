@@ -84,6 +84,19 @@ class PromaxCatalogServiceTest(unittest.TestCase):
         routines = DEFAULT_PROMAX_CATALOG['categories']['fluxo_caixa']['routines']
         self.assertIn('140501', [row['id'] for row in routines])
 
+    def test_app_estoque_is_available_in_fallback_with_all_five_routines(self) -> None:
+        routines = DEFAULT_PROMAX_CATALOG['categories']['app_estoque']['routines']
+        self.assertEqual(
+            [row['id'] for row in routines],
+            [
+                '020502_APP_ESTOQUE',
+                '030509_APP_ESTOQUE',
+                '030519_APP_ESTOQUE',
+                '031805_APP_ESTOQUE',
+                '021103_APP_ESTOQUE',
+            ],
+        )
+
     def test_uses_catalog_from_first_online_worker(self) -> None:
         service = PromaxCatalogService(
             jobs_service=FakeJobsService(
@@ -146,6 +159,7 @@ class PromaxCatalogServiceTest(unittest.TestCase):
             set(catalog["categories"]),
             {
                 "adf",
+                "app_estoque",
                 "bot_zap",
                 "botzapfechamento",
                 "cora_critica",

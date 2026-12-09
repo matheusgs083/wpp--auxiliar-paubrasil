@@ -550,6 +550,14 @@ class RegisteredEndpointsSmokeTest(unittest.TestCase):
                 kwargs={"json": promax_job_batch_payload},
             ),
             EndpointCase("GET", "/api/admin/promax/jobs"),
+            EndpointCase("GET", "/api/admin/promax/notas-diversas"),
+            # Sem PROMAX_NOTAS_API_KEYS configurada a API externa fica fechada.
+            EndpointCase("POST", "/api/external/promax/notas-diversas", expected_status=503, kwargs={"json": {}}),
+            EndpointCase(
+                "GET",
+                "/api/external/promax/notas-diversas/00000000-0000-4000-8000-000000000000",
+                expected_status=503,
+            ),
             EndpointCase("POST", "/api/admin/promax/publications/reprocess", expected_status=202),
             EndpointCase("GET", "/api/admin/promax/jobs/job-1"),
             EndpointCase("POST", "/api/admin/promax/jobs/job-1/retry", expected_status=409),
@@ -905,6 +913,9 @@ class RegisteredEndpointsSmokeTest(unittest.TestCase):
             "/api/admin/payip/generated-batches/batch-1/process": "/api/admin/payip/generated-batches/{batch_id}/process",
             "/api/admin/payip/generated-batches/batch-1/pdf": "/api/admin/payip/generated-batches/{batch_id}/pdf",
             "/api/admin/promax/jobs/job-1": "/api/admin/promax/jobs/{job_id}",
+            "/api/external/promax/notas-diversas/00000000-0000-4000-8000-000000000000": (
+                "/api/external/promax/notas-diversas/{job_id}"
+            ),
             "/api/admin/promax/jobs/job-1/retry": "/api/admin/promax/jobs/{job_id}/retry",
             "/api/admin/promax/jobs/job-1/logs": "/api/admin/promax/jobs/{job_id}/logs",
             "/api/admin/promax/jobs/job-1/cancel": "/api/admin/promax/jobs/{job_id}/cancel",

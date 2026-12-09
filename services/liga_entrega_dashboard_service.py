@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any, Iterable
 
 from bot_api.services import liga_entrega_roster
+from bot_api.services.filial_labels import codigo_da_operacao, operacao, operacao_da_filial, operacoes_da_liga
 from bot_api.services.liga_entrega_motivos import MOTIVOS_DEVOLUCAO
 from bot_api.services.liga_entrega_irismark_aux import IRISMARK_AUXILIARY, IRISMARK_AUXILIARY_PLATES, IRISMARK_CODE
 from bot_api.services.liga_entrega_rules_service import DEFAULT_LIGA_RULES
@@ -112,8 +113,28 @@ CANONICAL_AJUDANTES = {
 CANONICAL_ROSTER = set(CANONICAL_MOTORISTAS) | set(CANONICAL_AJUDANTES)
 
 
-def equipe_da_liga() -> tuple[dict[str, tuple[str, str]], dict[str, tuple[str, str]]]:
-    """Motoristas e ajudantes da Liga: os ativos do cadastro; as listas acima só como reserva."""
+def equipe_da_liga(
+    competencia: str = "", status_service: Any | None = None,
+) -> tuple[dict[str, tuple[str, str]], dict[str, tuple[str, str]]]:
+    """Equipe da competência; cadastro dinâmico só é a fonte antes do primeiro salvamento."""
+    if status_service is not None and competencia and hasattr(status_service, "ensure_roster"):
+        membros = {
+            **{
+                code: {"cod": code, "nome": name, "filial": filial, "funcao": "MOTORISTA"}
+                for code, (name, filial) in CANONICAL_MOTORISTAS.items()
+            },
+            **{
+                code: {"cod": code, "nome": name, "filial": filial, "funcao": "AJUDANTE"}
+                for code, (name, filial) in CANONICAL_AJUDANTES.items()
+            },
+        }
+        saved = status_service.ensure_roster(competencia=competencia, membros=membros)
+        motoristas: dict[str, tuple[str, str]] = {}
+        ajudantes: dict[str, tuple[str, str]] = {}
+        for code, item in saved.items():
+            destino = motoristas if str(item.get("funcao") or "").upper() == "MOTORISTA" else ajudantes
+            destino[norm_code(code)] = (clean_name(item.get("nome")), str(item.get("filial") or "").strip().upper())
+        return motoristas, ajudantes
     return liga_entrega_roster.equipe(CANONICAL_MOTORISTAS, CANONICAL_AJUDANTES)
 
 
@@ -167,7 +188,7 @@ class LigaEntregaDashboardService:
         # sobre o mesmo conjunto de fatos persistido no snapshot.
         requested_comp = _clean_comp(competencia) if competencia else None
         selected_comp = requested_comp or _default_dashboard_competencia(period)
-        equipe_motoristas, equipe_ajudantes = equipe_da_liga()
+        equipe_motoristas, equipe_ajudantes = equipe_da_liga(selected_comp, self.status_service)
         roster_signature = liga_entrega_roster.assinatura(equipe_motoristas, equipe_ajudantes)
         if self.snapshot_store is None and not self.allow_source_files:
             return _sql_snapshot_unavailable(selected_comp, period, "Armazenamento SQL da Liga indisponivel.")
@@ -205,6 +226,7 @@ class LigaEntregaDashboardService:
                         self.snapshot_store,
                         self.expurgo_service,
                         selected_comp,
+                        status_service=self.status_service,
                         dclientes_query_service=self.dclientes_query_service,
                     ):
                         refreshed = self.snapshot_store.get_latest(competencia=selected_comp, period=period)
@@ -764,7 +786,7 @@ class LigaEntregaDashboardService:
         operacao["filiais"] = {}
         for filial_code, dados in entregas_por_filial.items():
             filial_hl = entregas_hl_por_filial.get(filial_code, 0)
-            filial_name = "PATOS" if filial_code == "3" else "SUME" if filial_code == "4" else filial_code
+            filial_name = operacao_da_filial(filial_code) or filial_code
             operacao["filiais"][filial_name] = build_operacao(
                 [], [item for item in devols if filial_code_for_liga(item.get("filial")) == filial_code], [], [],
                 entregas_hl=filial_hl,
@@ -1105,7 +1127,7 @@ def refresh_snapshot_from_sql(snapshot_store: Any, expurgo_service: Any, compete
                     }
             # Quem entrou no cadastro depois do snapshot passa a jogar (mesmo sem rota no mês),
             # como faz o cálculo completo; quem saiu do cadastro volta a ser candidato.
-            equipe_motoristas, equipe_ajudantes = equipe_da_liga()
+            equipe_motoristas, equipe_ajudantes = equipe_da_liga(competencia, status_service)
             equipe_codigos = set(equipe_motoristas) | set(equipe_ajudantes)
             for funcao_equipe, pessoas in (("MOTORISTA", equipe_motoristas), ("AJUDANTE", equipe_ajudantes)):
                 for code, (name, filial) in pessoas.items():
@@ -1230,11 +1252,11 @@ def canonical_status(cod: Any, overrides: dict[str, str] | None = None) -> str:
 
 
 def filial_code_for_liga(value: Any) -> str:
+    """Código da filial (``"3"``) para qualquer uma das operações da dRevendas."""
     text = str(value or "").strip().upper()
-    if "PATOS" in text or "0003" in text:
-        return "3"
-    if "SUME" in text or "SUMÉ" in text or "0004" in text:
-        return "4"
+    codigo = codigo_da_operacao(text)
+    if codigo:
+        return codigo
     digits = re.sub(r"\D", "", text).lstrip("0")
     return digits or text
 
@@ -1479,12 +1501,8 @@ def manifest_ref(manifest: dict[str, Any]) -> str:
 
 
 def filial_from_name(filename: str) -> str:
-    upper = filename.upper()
-    if "PATOS" in upper or "0003" in upper:
-        return "PATOS"
-    if "SUME" in upper or "SUMÉ" in upper or "0004" in upper:
-        return "SUME"
-    return ""
+    """Operação citada no nome do arquivo (``03.02.24_PATOS_DEZ.csv`` → ``PATOS``)."""
+    return operacao(Path(str(filename or "")).name)
 
 
 def dev_key(nota: Any, serie: Any, data: Any) -> str:
@@ -1820,7 +1838,7 @@ def liga_rules_for_operation(operation: Any, rules_by_operation: dict[str, Any] 
     """Resolve a regra da filial sem deixar dados incompletos quebrarem o ranking."""
     import copy
 
-    operation_key = str(operation or "").strip().upper()
+    operation_key = operacao(operation) or str(operation or "").strip().upper()
     base = copy.deepcopy(DEFAULT_LIGA_RULES)
     candidate = (rules_by_operation or {}).get(operation_key)
     if not isinstance(candidate, dict):
@@ -1848,12 +1866,14 @@ def apply_liga_rules_to_dashboard(payload: dict[str, Any], rules_by_operation: d
     """Recalcula o ranking de um snapshot com as regras vigentes por operação."""
     if not isinstance(payload, dict):
         return payload
+    operacoes = operacoes_da_liga() or ["PATOS", "SUME"]
     payload["regras_operacao"] = {
         operation: liga_rules_for_operation(operation, rules_by_operation)
-        for operation in ("PATOS", "SUME")
+        for operation in operacoes
     }
-    payload["metas"] = payload["regras_operacao"]["PATOS"]["metas"]
-    payload["pesos"] = payload["regras_operacao"]["PATOS"]["pesos"]
+    principal = "PATOS" if "PATOS" in payload["regras_operacao"] else operacoes[0]
+    payload["metas"] = payload["regras_operacao"][principal]["metas"]
+    payload["pesos"] = payload["regras_operacao"][principal]["pesos"]
     facts = payload.get("_liga_facts") if isinstance(payload.get("_liga_facts"), dict) else {}
     colab = {
         str(item.get("cod")): dict(item)

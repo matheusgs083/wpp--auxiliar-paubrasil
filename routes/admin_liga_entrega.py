@@ -9,6 +9,7 @@ from typing import Any, Literal
 from fastapi import APIRouter, Header, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field
 
+from bot_api.services.filial_labels import operacoes_da_liga
 from bot_api.services.liga_entrega_dashboard_service import LigaEntregaDashboardService, equipe_da_liga, apply_liga_rules_to_dashboard, invalidate_dashboard_cache, refresh_snapshot_from_sql, filial_code_for_liga, norm_code, norm_mapa, to_float, to_iso
 from bot_api.services.liga_entrega_pdf_service import build_liga_entrega_dashboard_pdf
 from bot_api.services.operational_indicators_service import OperationalIndicatorsService
@@ -75,7 +76,7 @@ class LigaEntregaRouteTeamRequest(BaseModel):
 
 class LigaEntregaRulesRequest(BaseModel):
     competencia: str = Field(..., description="AAAA-MM")
-    operation: str = Field(..., description="PATOS ou SUME")
+    operation: str = Field(..., description="Operação da dRevendas (PATOS, SUME, SOUSA...)")
     rules: dict[str, Any]
 
 
@@ -378,7 +379,7 @@ def create_admin_liga_entrega_router(
     def entrega_operacoes() -> list[str]:
         catalog = list_dsetores_catalog(dsetores_import_service, drevendas_import_service).get("operacoes", [])
         names = [str(item.get("nome") or "").strip().upper() for item in catalog if isinstance(item, dict)]
-        return [name for name in dict.fromkeys(names) if name] or ["PATOS", "SUME"]
+        return [name for name in dict.fromkeys(names) if name] or operacoes_da_liga()
 
     @router.get("/api/admin/liga-entrega/frota")
     def api_admin_entrega_frota(

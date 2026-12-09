@@ -20,7 +20,7 @@ from fastapi import APIRouter, Depends, File, Header, HTTPException, Path, Query
 from starlette.concurrency import run_in_threadpool
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_validator, model_validator
 
-from bot_api.services.promax_jobs_service import LeaseLostError
+from bot_api.services.promax_jobs_service import EXCLUSIVE_FISCAL_JOB_TYPES, LeaseLostError
 from bot_api.services.promax_grade_input_service import MAX_CSV_BYTES, parse_grade_csv, parse_grade_020304_csv
 from bot_api.services.filial_labels import FILIAL_LABELS
 from bot_api.services.colaboradores_import_service import importar_arquivos as importar_colaboradores_promax
@@ -43,6 +43,9 @@ _PROMAX_030206_UNIT_FILIAL_DEFAULTS = {
     "3610008": "8",
 }
 _PROMAX_BOLETO_IMPORT_LOCK = threading.Lock()
+# Jobs que nunca recebem retry automático: a digitação de pedidos e a emissão
+# fiscal podem ter gravado no Promax antes de falhar.
+_PROMAX_NO_AUTO_RETRY_JOB_TYPES = frozenset({"digitacao_030104", *EXCLUSIVE_FISCAL_JOB_TYPES})
 _PROMAX_RETRYABLE_ERROR_TERMS = (
     "download(s) http falharam",
     "falha na fila de downloads http",
@@ -1192,7 +1195,7 @@ def create_admin_promax_router(
         }[status]
 
     def enqueue_auto_retry_if_needed(completed_job: Any, *, worker_id: str) -> dict[str, Any] | None:
-        if str(_mapping_value(completed_job, "job_type", "") or "").strip() == "digitacao_030104":
+        if str(_mapping_value(completed_job, "job_type", "") or "").strip() in _PROMAX_NO_AUTO_RETRY_JOB_TYPES:
             return None
         status = str(_mapping_value(completed_job, "status", "") or "")
         if status not in {"failed", "partial_success"}:
@@ -1637,6 +1640,16 @@ def create_admin_promax_router(
             if isinstance(original_job, Mapping)
             else getattr(original_job, "job_type", "")
         ).strip()
+        if original_job_type in EXCLUSIVE_FISCAL_JOB_TYPES:
+            record_admin_event(request, "admin_promax_job_retry_blocked", reason=f"job_id={job_id};fiscal")
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    "Emissão fiscal não é reenfileirada pelo painel. Confira a nota no Promax; "
+                    "se precisar emitir de novo, o sistema solicitante deve enviar uma nova "
+                    "solicitação com outra Idempotency-Key."
+                ),
+            )
         original_priority = int(
             original_job.get("priority")
             if isinstance(original_job, Mapping)

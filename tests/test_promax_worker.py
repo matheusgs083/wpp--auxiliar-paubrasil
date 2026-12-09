@@ -1095,6 +1095,44 @@ class PromaxClientTests(unittest.TestCase):
         self.assertEqual(call_kwargs["routine"], "1706_BI_INDICADORES")
         self.assertEqual(list(call_kwargs["files"].keys()), ["PATOS_2026_10.csv"])
 
+    def test_liga_bi_upload_reads_hygienized_month_folder_for_all_operations(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            reports_root = Path(temp_dir) / "RELATORIOS"
+            source_dir = reports_root / "17.06" / "17.06 - BI - MES"
+            source_dir.mkdir(parents=True)
+            for name in ("PATOS_DEZ.csv", "CACULE_DEZ.csv"):
+                (source_dir / name).write_bytes(b"Puxada;Base;Ano;Mes;Valor Mes\n00747530;0649;2026;12;72\n")
+
+            client = Mock()
+            client.import_liga_entrega_files.return_value = {"ok": True, "result": {"routine": "1706_BI_INDICADORES", "file_count": 2}}
+            worker = PromaxWorker(
+                config=WorkerConfig(
+                    api_url="http://localhost:8080",
+                    token="token",
+                    worker_id="worker",
+                    driver_dir=str(source_dir),
+                    python_executable=str(source_dir / "python.exe"),
+                    lease_seconds=360,
+                    boleto_import_timeout_seconds=300,
+                ),
+                client=client,
+                runner=Mock(),
+                catalog_provider=None,
+            )
+
+            with patch.dict(os.environ, {"PROMAX_LIGA_ENTREGA_REPORTS_ROOT": str(reports_root)}):
+                worker._upload_liga_entrega_reports_if_needed(
+                    {"payload": {"routines": ["1706_BI_INDICADORES"], "publish": True}},
+                    "job-1",
+                    "lease-token",
+                    PromaxRunResult(status="success", return_code=0, child_pid=123, details={"run_started_at_epoch": 1.0}),
+                )
+
+        client.import_liga_entrega_files.assert_called_once()
+        call_kwargs = client.import_liga_entrega_files.call_args.kwargs
+        self.assertEqual(call_kwargs["routine"], "1706_BI_INDICADORES")
+        self.assertEqual(sorted(call_kwargs["files"].keys()), ["CACULE_DEZ.csv", "PATOS_DEZ.csv"])
+
     def test_liga_entrega_upload_resolves_031149_alias_folder(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             reports_root = Path(temp_dir) / "RELATORIOS"
@@ -1998,6 +2036,70 @@ class PromaxRunnerTests(unittest.TestCase):
             payload_path = Path(command[command.index("--arquivo") + 1])
             self.assertTrue(payload_path.is_file())
             self.assertIn('"vendedor": "107"', payload_path.read_text(encoding="utf-8"))
+
+    def test_runner_writes_fiscal_note_input_and_uses_controlled_command(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            config = self._config(Path(temp_dir))
+            runner = PromaxRunner(config)
+            nota = {
+                "unidade": "2210003",
+                "operacao": "9",
+                "finalidade_emissao": "1",
+                "cliente": "3007",
+                "perfil_vendas": "05",
+                "item": "104195",
+                "quantidade": "20,00",
+                "impressora": "302",
+                "confirmacao": "EMITIR",
+            }
+
+            command = runner.build_command(
+                {
+                    "id": "11111111-1111-4111-8111-111111111111",
+                    "job_type": "emissao_nota_fiscal_diversas",
+                    "payload": {
+                        "site": "promax",
+                        "operation": "emissao_nota_fiscal_diversas",
+                        "unidade": "2210003",
+                        "nota": nota,
+                    },
+                }
+            )
+
+            self.assertEqual(command[2], "nota-fiscal-diversas")
+            self.assertEqual(command[command.index("--unidade") + 1], "2210003")
+            self.assertEqual(command[command.index("--job-id") + 1], "11111111-1111-4111-8111-111111111111")
+            # Os dados da nota ficam no arquivo, nunca na linha de comando.
+            self.assertNotIn("3007", command)
+            payload_path = Path(command[command.index("--arquivo") + 1])
+            self.assertEqual(payload_path.parent, config.driver_dir / "data" / "job_inputs")
+            self.assertEqual(json.loads(payload_path.read_text(encoding="utf-8")), nota)
+
+    def test_runner_rejects_fiscal_note_with_conflicting_unit_or_missing_data(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            runner = PromaxRunner(self._config(Path(temp_dir)))
+            base = {
+                "id": "11111111-1111-4111-8111-111111111111",
+                "job_type": "emissao_nota_fiscal_diversas",
+            }
+
+            with self.assertRaisesRegex(ValueError, "conflicting unit"):
+                runner.build_command(
+                    {
+                        **base,
+                        "payload": {
+                            "operation": "emissao_nota_fiscal_diversas",
+                            "unidade": "2210003",
+                            "nota": {"unidade": "0640001"},
+                        },
+                    }
+                )
+            with self.assertRaisesRegex(ValueError, "payload.nota"):
+                runner.build_command({**base, "payload": {"operation": "emissao_nota_fiscal_diversas"}})
+            with self.assertRaisesRegex(ValueError, "Invalid Promax fiscal note job"):
+                runner.build_command(
+                    {**base, "payload": {"operation": "emissao_nota_fiscal_diversas", "nota": {}}, "job_type": "reports"}
+                )
 
     def test_runner_ignores_zero_ponto_apoio_for_fechamento_mapa(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:

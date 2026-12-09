@@ -1098,6 +1098,53 @@ class AdminPromaxRoutesTests(unittest.TestCase):
         self.assertEqual(retry_payload["retry_scope"], "failed_units")
         self.assertEqual(retry_payload["auto_retry_of_job_id"], "job-1")
 
+    def test_internal_finish_never_auto_retries_fiscal_emission(self) -> None:
+        client, service, _events, _auth_calls = self.make_client()
+        fiscal_job = {
+            "id": "job-1",
+            "job_type": "emissao_nota_fiscal_diversas",
+            "status": "failed",
+            "priority": 80,
+            "payload": {"operation": "emissao_nota_fiscal_diversas", "unidade": "2210003", "nota": {}},
+            # "timeout" costuma ser tratado como falha recuperavel; aqui nao pode.
+            "error": "timed out",
+            "result": {"message": "timed out"},
+        }
+        service.finish_job = lambda **kwargs: service._call("finish_job", return_value=dict(fiscal_job), **kwargs)  # type: ignore[method-assign]
+
+        response = client.post(
+            "/api/internal/promax/jobs/job-1/finish",
+            headers=self.worker_headers,
+            json={
+                "worker_id": "worker-1",
+                "pid": 4321,
+                "lease_token": "lease-token",
+                "status": "failed",
+                "error": "timed out",
+                "result": {"message": "timed out"},
+            },
+        )
+
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertNotIn("auto_retry", response.json())
+        self.assertEqual([name for name, _args, _kwargs in service.calls], ["finish_job"])
+
+    def test_manual_retry_is_blocked_for_fiscal_emission(self) -> None:
+        client, service, events, _auth_calls = self.make_client()
+        service.get_job = lambda job_id, **kwargs: service._call(  # type: ignore[method-assign]
+            "get_job",
+            job_id,
+            return_value={"id": job_id, "job_type": "emissao_nota_fiscal_diversas", "status": "failed", "payload": {}},
+            **kwargs,
+        )
+
+        response = client.post("/api/admin/promax/jobs/job-1/retry")
+
+        self.assertEqual(response.status_code, 409, response.text)
+        self.assertIn("Idempotency-Key", response.json()["detail"])
+        self.assertNotIn("enqueue_job", [name for name, _args, _kwargs in service.calls])
+        self.assertEqual(events[-1]["event_type"], "admin_promax_job_retry_blocked")
+
     def test_internal_worker_imports_030206_boleto_pdf_for_filial(self) -> None:
         client, service, _events, _auth_calls = self.make_client()
 

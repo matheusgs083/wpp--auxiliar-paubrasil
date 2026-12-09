@@ -10,6 +10,7 @@
           <nav class="nav nav-pills gap-2 armazem-routine-tabs" aria-label="Rotinas do armazém">
             <button class="nav-link active" id="armazemRoutine020304Tab" type="button" data-armazem-routine="020304" aria-selected="true"><i class="bi bi-box-arrow-in-down me-1"></i>Entrada 02.03.04</button>
             <button class="nav-link" id="armazemRoutine020105Tab" type="button" data-armazem-routine="020105" aria-selected="false"><i class="bi bi-grid-3x3-gap me-1"></i>Grade 02.01.05</button>
+            <button class="nav-link" id="armazemRoutineEmitirNotasTab" type="button" data-armazem-routine="emitir_notas" aria-selected="false"><i class="bi bi-receipt-cutoff me-1"></i>Emitir Notas</button>
             <button class="nav-link" id="armazemRoutineAuditTab" type="button" data-armazem-routine="auditoria" aria-selected="false"><i class="bi bi-clipboard2-check me-1"></i>Auditoria</button>
           </nav>
           <div class="armazem-status-strip" id="armazemQueueSummary" aria-live="polite">
@@ -24,6 +25,26 @@
           <div class="row g-2 align-items-end"><div class="col-lg-6"><label class="form-label small mb-1" for="promaxGrade020304File">Relatório de produtos</label><input class="form-control form-control-sm" id="promaxGrade020304File" type="file" accept=".csv,text/csv"></div><div class="col-lg-3"><label class="form-label small mb-1" for="promaxGrade020304Unit">Revenda</label><select class="form-select form-select-sm" id="promaxGrade020304Unit"><option value="">Selecione a revenda</option></select></div><div class="col-lg-3"><label class="form-label small mb-1" for="promaxGrade020304Worker">Bot que executará</label><select class="form-select form-select-sm" id="promaxGrade020304Worker"><option value="">Automático</option></select></div></div>
           <div class="d-flex flex-wrap gap-2 align-items-center mt-3"><button class="btn btn-primary btn-sm" id="promaxGrade020304QueueBtn" type="button"><i class="bi bi-cloud-arrow-up me-1"></i>Validar CSV e adicionar à fila</button><button class="btn btn-outline-primary btn-sm" id="promaxGrade020304TemplateBtn" type="button"><i class="bi bi-download me-1"></i>Baixar modelo CSV</button><span class="form-text" id="promaxGrade020304Status">Colunas: grade; produto; quantidade.</span></div>
           <div class="border-top mt-3 pt-3"><div class="d-flex flex-wrap gap-2 justify-content-between align-items-start mb-2"><div><h3 class="h6 mb-1">Lançamento manual</h3><div class="form-text">Informe um produto para lançamento avulso ou adicione linhas para enviar em lote.</div></div><span class="pill">Sem CSV</span></div><div class="row g-2 align-items-end mb-2"><div class="col-sm-3"><label class="form-label small mb-1" for="promaxGrade020304ManualGrade">Grade</label><input class="form-control form-control-sm" id="promaxGrade020304ManualGrade" inputmode="numeric" value="1"></div></div><div class="table-scroll"><table class="table table-sm align-middle mb-0"><thead><tr><th>Produto</th><th>Quantidade</th><th class="text-end">Ação</th></tr></thead><tbody id="promaxGrade020304ManualRows"></tbody></table></div><div class="d-flex flex-wrap gap-2 align-items-center mt-2"><button class="btn btn-outline-primary btn-sm" id="promaxGrade020304AddRowBtn" type="button"><i class="bi bi-plus-lg me-1"></i>Adicionar item</button><button class="btn btn-success btn-sm" id="promaxGrade020304ManualQueueBtn" type="button"><i class="bi bi-send-check me-1"></i>Lançar itens manualmente</button><span class="form-text" id="promaxGrade020304ManualStatus">Uma linha é lançamento avulso; mais linhas formam um lote.</span></div></div>
+        </section>
+
+        <section class="panel-card p-3 mb-3 armazem-routine-section" id="armazemEmitirNotasPane" data-armazem-section="emitir_notas" role="region" aria-labelledby="armazemRoutineEmitirNotasTab" hidden>
+          <div class="d-flex flex-wrap gap-2 justify-content-between align-items-start mb-3">
+            <div>
+              <h2 class="h6 fw-bold mb-1"><i class="bi bi-receipt-cutoff me-2 text-primary"></i>Emitir Notas</h2>
+              <div class="form-text">Solicitações de Nota Fiscal Diversas recebidas pela integração externa e executadas pelo worker do Promax.</div>
+            </div>
+            <div class="d-flex flex-wrap gap-2 align-items-center">
+              <span class="pill" id="armazemNotasCount">Aguardando consulta</span>
+              <button class="btn btn-outline-primary btn-sm" id="armazemNotasRefreshBtn" type="button"><i class="bi bi-arrow-clockwise me-1"></i>Atualizar</button>
+            </div>
+          </div>
+          <div class="form-text mb-2">A emissão é feita somente pela API externa. Uma nota só aparece como emitida quando o Promax devolve NF, série e mapa; falhas marcadas para revisão devem ser conferidas no Promax antes de qualquer nova solicitação.</div>
+          <div class="table-scroll" id="armazemNotasResult" aria-live="polite">
+            <table class="table table-sm align-middle mb-0">
+              <thead><tr><th>Horário</th><th>Status</th><th>Operação</th><th>Cliente</th><th>Item</th><th class="text-end">Valor</th><th>NF / Série</th><th>Mapa</th><th>Mensagem</th></tr></thead>
+              <tbody id="armazemNotasBody"><tr><td colspan="9" class="text-secondary small py-3">Nenhuma solicitação recebida.</td></tr></tbody>
+            </table>
+          </div>
         </section>
 
         <section class="panel-card p-3 mb-3 armazem-routine-section" id="armazemGradePane" data-armazem-section="020105" role="region" aria-labelledby="armazemRoutine020105Tab" hidden>

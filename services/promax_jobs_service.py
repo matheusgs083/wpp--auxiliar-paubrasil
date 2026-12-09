@@ -20,6 +20,9 @@ from psycopg_pool import ConnectionPool
 DEFAULT_SCHEMA = "promax"
 DEFAULT_CONCURRENCY_KEY = "promax"
 DEFAULT_TIMEZONE = "America/Fortaleza"
+# Emissão fiscal: nunca dois jobs em paralelo (nem em bots diferentes), nunca
+# retry automático e falha sempre marcada para revisão humana.
+EXCLUSIVE_FISCAL_JOB_TYPES: tuple[str, ...] = ("emissao_nota_fiscal_diversas",)
 
 JobStatus = Literal[
     "pending",
@@ -626,6 +629,19 @@ class PromaxJobsService:
                                         OR (active_job.status = 'cancelled' AND active_job.lease_expires_at > NOW())
                                     )
                               ) < %s
+                              AND (
+                                  j.job_type <> ALL(%s)
+                                  OR NOT EXISTS (
+                                      SELECT 1
+                                      FROM {schema}.{jobs} AS fiscal_job
+                                      WHERE fiscal_job.job_type = j.job_type
+                                        AND fiscal_job.id <> j.id
+                                        AND (
+                                            fiscal_job.status IN ('running', 'cancel_requested')
+                                            OR (fiscal_job.status = 'cancelled' AND fiscal_job.lease_expires_at > NOW())
+                                        )
+                                  )
+                              )
                             ORDER BY j.priority DESC, j.available_at, j.created_at, j.id
                             FOR UPDATE OF q, j SKIP LOCKED
                             LIMIT 1
@@ -654,6 +670,7 @@ class PromaxJobsService:
                         clean_worker_id,
                         clean_worker_id,
                         self.max_concurrent_jobs,
+                        list(EXCLUSIVE_FISCAL_JOB_TYPES),
                         lease_token,
                         clean_worker_id,
                         normalized_lease_seconds,
@@ -773,6 +790,10 @@ class PromaxJobsService:
                             status = CASE WHEN status = 'cancelled' THEN 'cancelled' ELSE %s END,
                             result = %s,
                             error = %s,
+                            needs_review = CASE
+                                WHEN job_type = ANY(%s) AND %s <> 'success' THEN TRUE
+                                ELSE needs_review
+                            END,
                             finished_at = NOW(),
                             lease_token = NULL,
                             leased_by = NULL,
@@ -798,6 +819,8 @@ class PromaxJobsService:
                         normalized_status,
                         Jsonb(dict(result)) if result is not None else None,
                         str(error or ""),
+                        list(EXCLUSIVE_FISCAL_JOB_TYPES),
+                        normalized_status,
                         normalized_job_id,
                         normalized_lease_token,
                         clean_worker_id,

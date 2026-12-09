@@ -74,6 +74,12 @@ class Settings:
     daily_route_broadcast_initial_delay_seconds: int
     daily_route_broadcast_audiences: tuple[str, ...]
     daily_route_broadcast_state_file: str
+    # API externa de Nota Fiscal Diversas: "consumidor=token,consumidor2=token2".
+    promax_notas_api_keys: str = ""
+    promax_notas_por_hora: int = 30
+    promax_notas_por_dia: int = 200
+    promax_notas_janela_duplicado_minutos: int = 10
+    promax_notas_validade_minutos: int = 120
 
 
 def _strip_wrapping_quotes(value: str) -> str:
@@ -316,4 +322,9 @@ def get_settings() -> Settings:
             os.getenv("DAILY_ROUTE_BROADCAST_STATE_FILE", "").strip()
             or str(PROJECT_ROOT / "exports" / "scheduled_messages" / "daily_route_state.json")
         ),
+        promax_notas_api_keys=os.getenv("PROMAX_NOTAS_API_KEYS", "").strip(),
+        promax_notas_por_hora=int(os.getenv("PROMAX_NOTAS_POR_HORA", "30") or 30),
+        promax_notas_por_dia=int(os.getenv("PROMAX_NOTAS_POR_DIA", "200") or 200),
+        promax_notas_janela_duplicado_minutos=int(os.getenv("PROMAX_NOTAS_JANELA_DUPLICADO_MINUTOS", "10") or 10),
+        promax_notas_validade_minutos=int(os.getenv("PROMAX_NOTAS_VALIDADE_MINUTOS", "120") or 120),
     )

@@ -4,7 +4,10 @@ from collections.abc import Mapping
 from datetime import date, datetime, timedelta
 import re
 import unicodedata
+from pathlib import Path
 from typing import Any
+
+from bot_api.services.filial_labels import codigo_da_operacao, operacao, operacao_da_filial
 
 
 R030805 = "030805_LIGA"
@@ -345,17 +348,14 @@ class JornadaMapasIndicadoresService:
 
     @classmethod
     def _branch(cls, row: Mapping[str, Any]) -> str:
-        unb = cls._pick(row, "UNB")
-        if unb == "3":
-            return "PATOS"
-        if unb == "4":
-            return "SUME"
-        name = " ".join(filter(None, (
-            cls._pick(row, "Nome UNB", "Filial"),
-            cls._pick(row, "_filename"),
-        )))
-        normalized = cls._normal(name).upper()
-        return "PATOS" if "PATOS" in normalized else "SUME" if "SUME" in normalized else ""
+        por_unb = operacao_da_filial(codigo_da_operacao(cls._pick(row, "UNB")))
+        if por_unb:
+            return por_unb
+        for valor in (cls._pick(row, "Nome UNB", "Filial"), Path(str(cls._pick(row, "_filename") or "")).name):
+            achada = operacao(valor)
+            if achada:
+                return achada
+        return ""
 
     @staticmethod
     def _date(value: str) -> str:

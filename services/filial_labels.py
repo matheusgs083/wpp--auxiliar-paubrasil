@@ -65,3 +65,40 @@ def filial_do_nome_arquivo(nome_arquivo: str, labels: Mapping[str, str] | None =
             if codigo in rotulos:
                 achadas.add(codigo)
     return achadas.pop() if len(achadas) == 1 else ""
+
+
+def operacao_da_filial(codigo: object) -> str:
+    """Nome da operação como a Liga usa: ``"3"`` → ``"PATOS"``, ``"4"`` → ``"SUME"``."""
+    rotulo = FILIAL_LABELS.get(str(codigo or "").strip(), "")
+    return unicodedata.normalize("NFD", rotulo).encode("ascii", "ignore").decode("ascii").upper().strip()
+
+
+def operacoes_da_liga() -> list[str]:
+    """Todas as operações da dRevendas, na ordem do código (Sousa, Itaporanga, Patos...)."""
+    codigos = sorted(FILIAL_LABELS, key=lambda c: (not str(c).isdigit(), int(c) if str(c).isdigit() else 0, str(c)))
+    return [nome for nome in dict.fromkeys(operacao_da_filial(c) for c in codigos) if nome]
+
+
+def codigo_da_operacao(valor: object) -> str:
+    """Código da filial a partir do que vier: ``3``, ``0003``, ``2210003``, ``PATOS``, ``Sumé``,
+    ``3 - PATOS`` ou um nome de arquivo (``03.02.24_PATOS_DEZ.csv``). ``""`` quando não dá para saber."""
+    texto = str(valor or "").strip()
+    if not texto:
+        return ""
+    if texto.isdigit():
+        codigo = normalize_numeric_code(texto[-4:] if len(texto) == 7 else texto)
+        return codigo if codigo in FILIAL_LABELS else ""
+    inicio = re.match(r"\s*0*(\d{1,2})\s*-", texto)
+    if inicio and normalize_numeric_code(inicio.group(1)) in FILIAL_LABELS:
+        return normalize_numeric_code(inicio.group(1))
+    alvo = _comparavel(texto)
+    for codigo, rotulo in FILIAL_LABELS.items():
+        if alvo and alvo == _comparavel(rotulo):
+            return str(codigo)
+    return filial_do_nome_arquivo(texto)
+
+
+def operacao(valor: object) -> str:
+    """Nome da operação (``PATOS``) a partir de código, nome ou nome de arquivo; ``""`` se não souber."""
+    return operacao_da_filial(codigo_da_operacao(valor))
+

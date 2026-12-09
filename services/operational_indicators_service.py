@@ -11,7 +11,11 @@ from typing import Any
 
 
 BI_INDICATORS_ROUTINE = "1706_BI_INDICADORES"
-_BRANCH_FALLBACKS = {"00747530": "Patos", "00747548": "Sumé"}
+# Puxada (8 dígitos) -> nome, para quando a dRevendas não estiver carregada.
+_BRANCH_FALLBACKS = {
+    "00487570": "Sousa", "00820288": "Itaporanga", "00747530": "Patos", "00747548": "Sumé",
+    "01036580": "Guarabira", "01044303": "Brumado", "01044591": "Barra", "01045180": "Caculé",
+}
 _INDICATOR_BASES = {"0649": "ocupacao", "0652": "caixas_por_viagem"}
 
 

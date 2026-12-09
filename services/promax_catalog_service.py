@@ -22,6 +22,18 @@ DEFAULT_PROMAX_CATALOG: dict[str, Any] = {
             ],
             "units": [],
         },
+        "app_estoque": {
+            "name": "APP ESTOQUE",
+            "description": "Arquivos de apoio do APP ESTOQUES para Power BI.",
+            "routines": [
+                {"id": "020502_APP_ESTOQUE", "name": "02.05.02 — Posição de Estoque"},
+                {"id": "030509_APP_ESTOQUE", "name": "03.05.09 — Preço Médio"},
+                {"id": "030519_APP_ESTOQUE", "name": "03.05.19 — Resumo Físico das Saídas Plus"},
+                {"id": "031805_APP_ESTOQUE", "name": "03.18.05 — Relatório de Reposição"},
+                {"id": "021103_APP_ESTOQUE", "name": "02.11.03 — Relatório de Validade de Estoque"},
+            ],
+            "units": [],
+        },
         "bot_zap": {
             "name": "Bot Zap",
             "description": "Relatorios consumidos pelos fluxos do bot de WhatsApp.",

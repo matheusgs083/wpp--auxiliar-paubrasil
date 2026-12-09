@@ -1,3 +1,25 @@
+    // Operações (filiais) da dRevendas, na ordem do código. A chave é a que o
+    // servidor usa (sem acento, maiúscula); o nome é o que aparece na tela.
+    const ENTREGA_OPERACOES = [
+      ["SOUSA", "Sousa"], ["ITAPORANGA", "Itaporanga"], ["PATOS", "Patos"], ["SUME", "Sumé"],
+      ["GUARABIRA", "Guarabira"], ["BRUMADO", "Brumado"], ["BARRA", "Barra"], ["CACULE", "Caculé"]
+    ];
+    function entregaOperacaoChave(value) {
+      return String(value || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim().toUpperCase();
+    }
+    function entregaOperacaoValida(value, fallback = "PATOS") {
+      const key = entregaOperacaoChave(value);
+      return ENTREGA_OPERACOES.some(([code]) => code === key) ? key : fallback;
+    }
+    function entregaOperacaoNome(value) {
+      const key = entregaOperacaoChave(value);
+      const found = ENTREGA_OPERACOES.find(([code]) => code === key);
+      return found ? found[1] : (value || "-");
+    }
+    function entregaOperacaoOptions(selected = "") {
+      const key = entregaOperacaoChave(selected);
+      return ENTREGA_OPERACOES.map(([code, name]) => `<option value="${code}" ${key === code ? "selected" : ""}>${name}</option>`).join("");
+    }
     const CONFIG = {
       api: "",
       endpoints: {
@@ -127,6 +149,7 @@
           gradeJobs: "/api/admin/promax/grade/jobs",
           grade020304Jobs: "/api/admin/promax/grade-020304/jobs",
           gradeWorkers: "/api/admin/promax/grade/workers",
+          notasDiversas: "/api/admin/promax/notas-diversas",
           worker: "/api/admin/promax/worker/status",
           workerAssignments: "/api/admin/promax/worker-assignments",
           workerCredentials: "/api/admin/promax/worker-credentials",
@@ -560,6 +583,9 @@
       armazemQueueDone: document.getElementById("armazemQueueDone"),
       armazemQueuePending: document.getElementById("armazemQueuePending"),
       armazemQueueFailed: document.getElementById("armazemQueueFailed"),
+      armazemNotasBody: document.getElementById("armazemNotasBody"),
+      armazemNotasCount: document.getElementById("armazemNotasCount"),
+      armazemNotasRefreshBtn: document.getElementById("armazemNotasRefreshBtn"),
       armazemGradeTab: document.getElementById("armazemGradeTab"),
       armazem020304Tab: document.getElementById("armazem020304Tab"),
       armazemGradePane: document.getElementById("armazemGradePane"),

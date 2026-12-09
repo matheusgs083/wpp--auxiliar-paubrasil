@@ -434,6 +434,40 @@ class PromaxSqlContractTests(unittest.TestCase):
         self.assertEqual(cursor.executions[0][1][3], 2)
         self.assertEqual(cursor.executions[0][1][-1], 60)
 
+    def test_claim_runs_only_one_fiscal_emission_at_a_time(self) -> None:
+        cursor = FakeCursor(fetchone_values=[None])
+        service, _connection = self.make_service(cursor)
+
+        service.claim_next_job(worker_id="worker-1", lease_seconds=45)
+
+        statement = query_text(cursor.executions[0][0])
+        self.assertIn("j.job_type <> ALL(%s)", statement)
+        self.assertIn("fiscal_job.job_type = j.job_type", statement)
+        self.assertEqual(cursor.executions[0][1][4], ["emissao_nota_fiscal_diversas"])
+        self.assertEqual(cursor.executions[0][1][-1], 45)
+
+    def test_finish_marks_failed_fiscal_emission_for_human_review(self) -> None:
+        cursor = FakeCursor(fetchone_values=[None])
+        service, _connection = self.make_service(cursor)
+        job_id = "11111111-1111-4111-8111-111111111111"
+        lease_token = "22222222-2222-4222-8222-222222222222"
+
+        with self.assertRaises(LeaseLostError):
+            service.finish_job(
+                job_id=job_id,
+                lease_token=lease_token,
+                worker_id="worker-1",
+                status="failed",
+                error="Emissão não confirmada",
+            )
+
+        statement = query_text(cursor.executions[0][0])
+        self.assertIn("WHEN job_type = ANY(%s) AND %s <> 'success' THEN TRUE", statement)
+        params = cursor.executions[0][1]
+        self.assertEqual(params[3], ["emissao_nota_fiscal_diversas"])
+        self.assertEqual(params[4], "failed")
+        self.assertEqual(params[5:], (job_id, lease_token, "worker-1"))
+
     def test_heartbeat_fences_wrong_or_expired_lease(self) -> None:
         cursor = FakeCursor(fetchone_values=[None])
         service, _connection = self.make_service(cursor)

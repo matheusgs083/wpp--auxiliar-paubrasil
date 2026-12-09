@@ -173,6 +173,8 @@ class PromaxRunner:
             if unidade:
                 command.extend(["--unidade", unidade])
             return command
+        if normalized_job_kind == "emissao_nota_fiscal_diversas":
+            return self._build_nota_fiscal_diversas_command(job_type, operation, job_id, payload)
         if job_type == "reprocess_publication" or operation == "reprocess_publication":
             if job_type != "reprocess_publication" or operation != "reprocess_publication":
                 raise ValueError("Invalid Promax publication reprocessing job.")
@@ -308,6 +310,48 @@ class PromaxRunner:
                 raise ValueError("Promax download_workers must be between 1 and 8.")
             command.extend(["--download-workers", str(normalized_workers)])
         return command
+
+    def _build_nota_fiscal_diversas_command(
+        self,
+        job_type: str,
+        operation: str,
+        job_id: str,
+        payload: Mapping[str, Any],
+    ) -> list[str]:
+        """Grava a nota em data/job_inputs e chama o comando do driver.
+
+        O conteúdo vai por arquivo, não pela linha de comando, para que o log
+        "Comando Promax: ..." mostre apenas caminho, job e unidade.
+        """
+        if job_type != "emissao_nota_fiscal_diversas" or operation != "emissao_nota_fiscal_diversas":
+            raise ValueError("Invalid Promax fiscal note job.")
+        nota = payload.get("nota")
+        if not isinstance(nota, Mapping):
+            raise ValueError("Promax fiscal note job requires payload.nota.")
+        if not job_id or not _IDENTIFIER_PATTERN.fullmatch(job_id):
+            raise ValueError("Promax fiscal note job requires a valid job id.")
+        unidade_payload = str(payload.get("unidade") or "").strip()
+        unidade_nota = str(nota.get("unidade") or "").strip()
+        if unidade_payload and unidade_nota and unidade_payload != unidade_nota:
+            raise ValueError("Promax fiscal note job has conflicting unit values.")
+        unidade = unidade_payload or unidade_nota
+        if not unidade.isdigit():
+            raise ValueError("Promax fiscal note job requires a numeric unit.")
+        input_dir = self.config.driver_dir / "data" / "job_inputs"
+        input_dir.mkdir(parents=True, exist_ok=True)
+        input_path = input_dir / f"emissao_nota_fiscal_diversas_{job_id}.json"
+        input_path.write_text(json.dumps(dict(nota), ensure_ascii=False), encoding="utf-8")
+        return [
+            str(self.config.python_executable),
+            str(self.config.cli_path),
+            "nota-fiscal-diversas",
+            "--arquivo",
+            str(input_path),
+            "--job-id",
+            job_id,
+            "--unidade",
+            unidade,
+        ]
 
     def _build_cora_command(self, job: Mapping[str, Any], payload: Mapping[str, Any]) -> list[str]:
         operation = str(payload.get("operation") or job.get("job_type") or "").strip()

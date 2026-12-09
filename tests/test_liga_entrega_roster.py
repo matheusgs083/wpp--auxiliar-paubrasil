@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import unittest
+from tempfile import TemporaryDirectory
 
 from bot_api.services import liga_entrega_roster
 from bot_api.services.liga_entrega_dashboard_service import CANONICAL_MOTORISTAS, canonical_status, codigos_da_liga, equipe_da_liga
+from bot_api.services.liga_entrega_status_service import LigaEntregaStatusService
 
 LINHAS = [
     {"codigo_promax": "7302", "nome": "ADRIANO  DINIZ PAULO", "funcao": "MOTORISTA", "filial": "3", "ativo": True},
@@ -46,6 +48,17 @@ class LigaRosterTests(unittest.TestCase):
         a = liga_entrega_roster.assinatura(*liga_entrega_roster.montar_equipe(LINHAS))
         b = liga_entrega_roster.assinatura(*liga_entrega_roster.montar_equipe(LINHAS[:2]))
         self.assertNotEqual(a, b)
+
+    def test_equipe_mensal_persistida_nao_e_substituida_pelo_cadastro_dinamico(self) -> None:
+        with TemporaryDirectory() as temp:
+            status = LigaEntregaStatusService(f"{temp}/liga.json")
+            status.set_roster(competencia="2026-12", cod="7302", nome="ADRIANO", filial="PATOS", funcao="MOTORISTA")
+            liga_entrega_roster.definir_fonte(lambda: LINHAS[1:2])
+
+            motoristas, ajudantes = equipe_da_liga(competencia="2026-12", status_service=status)
+
+            self.assertEqual(motoristas, {"7302": ("ADRIANO", "PATOS")})
+            self.assertEqual(ajudantes, {})
 
 
 if __name__ == "__main__":

@@ -8,6 +8,8 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
+from bot_api.services.filial_labels import operacao
+
 
 MONTHLY_MAP_CITIES_ROUTINE = "03114902_MENSAL_LIGA"
 CURRENT_MAP_CITIES_ROUTINE = "03114902_BOT"
@@ -44,7 +46,7 @@ class MonthlyMapCitiesService:
             candidate_maps: dict[tuple[str, str], dict[str, str]] = {}
             for item in candidate.get("files") or []:
                 path = Path(str(item.get("path") or ""))
-                filial = "SUME" if "SUME" in path.name.upper() else "PATOS" if "PATOS" in path.name.upper() else ""
+                filial = operacao(path.name)
                 try:
                     for row in self._rows(path):
                         mapa = self._mapa(self._pick(row, "Mapa"))
@@ -99,7 +101,7 @@ class MonthlyMapCitiesService:
         for source_key, batch_rows in batches.items():
             candidate_maps: dict[tuple[str, str], dict[str, str]] = {}
             filename = filenames.get(source_key, "")
-            filial = "SUME" if "SUME" in filename.upper() else "PATOS" if "PATOS" in filename.upper() else ""
+            filial = operacao(Path(str(filename or "")).name)
             for record in batch_rows:
                 row = record.get("payload") if isinstance(record.get("payload"), Mapping) else {}
                 mapa = self._mapa(self._pick(row, "Mapa"))

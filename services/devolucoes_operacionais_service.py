@@ -13,7 +13,10 @@ from psycopg.rows import dict_row
 
 # Contingência para quando a dRevendas ainda não tiver sido importada no SQL.
 # São os mesmos códigos operacionais usados nos relatórios de entrega.
-DEFAULT_OPERATION_LABELS = {"1": "SOUSA", "2": "ITAPORANGA", "3": "PATOS", "4": "SUME"}
+DEFAULT_OPERATION_LABELS = {
+    "1": "SOUSA", "2": "ITAPORANGA", "3": "PATOS", "4": "SUME",
+    "5": "GUARABIRA", "6": "BRUMADO", "7": "BARRA", "8": "CACULE",
+}
 
 
 class DevolucoesCadastrosService:

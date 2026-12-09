@@ -4,7 +4,10 @@ from collections.abc import Mapping
 from datetime import datetime
 import re
 import unicodedata
+from pathlib import Path
 from typing import Any
+
+from bot_api.services.filial_labels import operacao
 
 
 ROUTINE_031120 = "031120_BOT"
@@ -187,12 +190,7 @@ class LigaEntregaOperationalMapsService:
 
     @staticmethod
     def _filial(filename: str) -> str:
-        text = str(filename or "").upper()
-        if "SUME" in text:
-            return "SUME"
-        if "PATOS" in text:
-            return "PATOS"
-        return ""
+        return operacao(Path(str(filename or "")).name)
 
     @classmethod
     def _phase(cls, value: str) -> str:

@@ -28,6 +28,8 @@ from .promax_runner import (
 LOGGER = logging.getLogger("promax-worker")
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 PROMAX_LOCAL_TIMEZONE = timezone(timedelta(hours=-3), name="America/Fortaleza")
+# Pasta (dentro de RELATORIOS) onde o driver grava a 17.06 higienizada.
+LIGA_BI_MES_FOLDER = "17.06/17.06 - BI - MES"
 _ENV_NAME_PATTERN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 _SENSITIVE_LOG_PATTERN = re.compile(
     r"(?i)\b(password|senha|token|authorization|api[_-]?key|secret)"
@@ -1655,10 +1657,10 @@ class PromaxWorker:
 
         specs = (
             ("030805_LIGA", "03.08.05"),
-            # O 17.06 é exportado pelo Promax como .inf; a API de relatórios
-            # recebe o conteúdo tabular com extensão .csv após a normalização
-            # do nome no bloco de envio abaixo.
-            ("1706_BI_INDICADORES", "17.06"),
+            # O driver grava a 17.06 já higienizada em 17.06/17.06 - BI - MES
+            # (<OPERACAO>_<MES>.csv). Drivers antigos deixam o .inf na pasta
+            # 17.06; esse caso continua aceito pelo fallback abaixo.
+            ("1706_BI_INDICADORES", LIGA_BI_MES_FOLDER),
             ("030224_RESUMO_LIGA", "03.02.24/Resumo"),
             ("030224_MOTORISTA_LIGA", "03.02.24/Motorista"),
             ("030224_AJUDANTE_LIGA", "03.02.24/Ajudante"),
@@ -1686,6 +1688,10 @@ class PromaxWorker:
 
         for routine_id, relative_folder in selected_specs:
             source_dir = _promax_liga_entrega_publication_dir(result.details, relative_folder)
+            if routine_id == "1706_BI_INDICADORES" and not _tem_arquivo_novo_17_06(source_dir, result):
+                legado = _promax_liga_entrega_publication_dir(result.details, "17.06")
+                if legado is not None and _tem_arquivo_novo_17_06(legado, result):
+                    source_dir = legado
             if source_dir is None:
                 self._send_log(
                     job_id,
@@ -2494,10 +2500,27 @@ def _arquivo_pertence_execucao_atual(path: Path, min_mtime_epoch: float | None) 
         return False
 
 
+def _tem_arquivo_novo_17_06(source_dir: Path | None, result: PromaxRunResult) -> bool:
+    """A pasta tem .inf/.csv da 17.06 gravado nesta execução?"""
+    if source_dir is None or not source_dir.is_dir():
+        return False
+    details = result.details if isinstance(result.details, Mapping) else {}
+    try:
+        inicio = float(details.get("run_started_at_epoch") or 0)
+    except (TypeError, ValueError):
+        inicio = 0.0
+    return any(
+        path.is_file()
+        and path.suffix.lower() in {".csv", ".inf"}
+        and _arquivo_pertence_execucao_atual(path, inicio or None)
+        for path in source_dir.iterdir()
+    )
+
+
 def _normalize_liga_bi_filename(name: str) -> str:
     """Map the Promax 17.06 .inf export to the API's accepted CSV name."""
     raw_name = Path(str(name or "")).name
-    match = re.fullmatch(r"17\.06_(PATOS|SUME)_(\d{4})_(\d{2})\.inf", raw_name, re.IGNORECASE)
+    match = re.fullmatch(r"17\.06_([A-Z]+)_(\d{4})_(\d{2})\.inf", raw_name, re.IGNORECASE)
     if match:
         return f"{match.group(1).upper()}_{match.group(2)}_{match.group(3)}.csv"
     if re.fullmatch(r"(PATOS|SUME)_SET\.csv", raw_name, re.IGNORECASE):

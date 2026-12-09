@@ -259,6 +259,7 @@
     .pill { display: inline-flex; align-items: center; gap: 0.35rem; padding: 0.34rem 0.62rem; border: 1px solid var(--line); border-radius: var(--radius-pill); color: var(--ink-700); background: var(--surface); font-size: var(--fs-sm); font-weight: 700; }
     .pill.ok { color: var(--success); background: var(--tone-ok-bg); border-color: rgba(4, 120, 87, 0.28); }
     .pill.warn { color: var(--warning); background: var(--tone-warn-bg); border-color: rgba(180, 83, 9, 0.28); }
+    .pill.danger { color: var(--danger); background: var(--surface); border-color: var(--danger); }
     .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
     .table-scroll { max-height: 420px; overflow: auto; }
     /* Jornada por mapa / Ocupação por veículo: tabela densa no modelo da planilha. */

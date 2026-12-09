@@ -1,5 +1,5 @@
     function setArmazemRoutine(routine) {
-      const selected = ["020304", "020105", "auditoria"].includes(String(routine)) ? String(routine) : "020304";
+      const selected = ["020304", "020105", "emitir_notas", "auditoria"].includes(String(routine)) ? String(routine) : "020304";
       state.promax.armazemRoutine = selected;
       document.querySelectorAll("[data-armazem-routine]").forEach(button => {
         const active = button.dataset.armazemRoutine === selected;
@@ -10,6 +10,69 @@
       document.querySelectorAll("[data-armazem-section]").forEach(section => {
         section.hidden = section.dataset.armazemSection !== selected;
       });
+      if (selected === "emitir_notas" && !state.promax.notasDiversasLoaded) syncArmazemNotasDiversas({ silent: true });
+    }
+
+    function renderArmazemNotasDiversas(notas) {
+      if (!E.armazemNotasBody) return;
+      const statusInfo = {
+        aguardando: { label: "Aguardando", kind: "warn" },
+        emitindo: { label: "Emitindo", kind: "warn" },
+        cancelando: { label: "Cancelando", kind: "warn" },
+        emitida: { label: "Emitida", kind: "ok" },
+        falha: { label: "Falha", kind: "danger" },
+        cancelada: { label: "Cancelada", kind: "" }
+      };
+      const rows = Array.isArray(notas) ? notas : [];
+      const revisar = rows.filter(nota => nota && nota.revisao_humana).length;
+      if (E.armazemNotasCount) {
+        E.armazemNotasCount.textContent = rows.length
+          ? `${rows.length} solicitação(ões)${revisar ? ` · ${revisar} para revisar` : ""}`
+          : "Sem solicitações";
+        E.armazemNotasCount.className = `pill ${revisar ? "warn" : ""}`.trim();
+      }
+      if (!rows.length) {
+        E.armazemNotasBody.innerHTML = '<tr><td colspan="9" class="text-secondary small py-3">Nenhuma solicitação recebida.</td></tr>';
+        return;
+      }
+      E.armazemNotasBody.innerHTML = rows.map(nota => {
+        const pedido = nota && nota.solicitacao && typeof nota.solicitacao === "object" ? nota.solicitacao : {};
+        const fiscal = nota && nota.nota_fiscal && typeof nota.nota_fiscal === "object" ? nota.nota_fiscal : null;
+        const info = statusInfo[String(nota && nota.status || "")] || { label: String(nota && nota.status || "-"), kind: "" };
+        const review = nota && nota.revisao_humana ? ' <span class="pill danger" title="Confira no Promax antes de qualquer nova solicitação">Revisar no Promax</span>' : "";
+        const quando = nota && (nota.finalizado_em || nota.iniciado_em || nota.criado_em);
+        const valor = fiscal ? fiscal.valor_total : (nota && nota.valor_total);
+        const mensagem = String(nota && nota.mensagem || "");
+        const titulo = [mensagem, nota && nota.rastro ? `Rastro: ${nota.rastro}` : "", nota && nota.consumidor ? `Origem: ${nota.consumidor}` : "", nota && nota.job_id ? `Job: ${nota.job_id}` : ""].filter(Boolean).join("\n");
+        return `<tr>
+          <td class="small text-nowrap">${escapeHtml(quando ? formatDateTime(quando) : "-")}</td>
+          <td class="text-nowrap"><span class="pill ${info.kind}">${escapeHtml(info.label)}</span>${review}</td>
+          <td class="mono">${escapeHtml(pedido.operacao || "-")}</td>
+          <td class="mono">${escapeHtml(pedido.cliente || "-")}</td>
+          <td class="mono">${escapeHtml(pedido.item || "-")}${pedido.quantidade ? ` <span class="text-secondary">× ${escapeHtml(pedido.quantidade)}</span>` : ""}</td>
+          <td class="text-end mono">${valor ? `R$ ${escapeHtml(valor)}` : "-"}</td>
+          <td class="mono">${fiscal ? escapeHtml(`${fiscal.numero} / ${fiscal.serie}`) : "-"}</td>
+          <td class="mono">${fiscal ? escapeHtml(fiscal.mapa) : "-"}</td>
+          <td class="small" title="${escapeHtml(titulo)}">${escapeHtml(mensagem.length > 140 ? `${mensagem.slice(0, 137)}...` : (mensagem || "-"))}</td>
+        </tr>`;
+      }).join("");
+    }
+
+    async function syncArmazemNotasDiversas({ silent = true } = {}) {
+      if (!(state.panel && state.panel.canArmazem) || !E.armazemNotasBody) return false;
+      try {
+        const payload = await req(`${CONFIG.endpoints.promax.notasDiversas}?limit=50`, { timeoutMs: 20000 });
+        state.promax.notasDiversasLoaded = true;
+        renderArmazemNotasDiversas(payload && payload.notas);
+        return true;
+      } catch (error) {
+        if (E.armazemNotasCount) {
+          E.armazemNotasCount.textContent = "Falha ao consultar";
+          E.armazemNotasCount.className = "pill danger";
+        }
+        if (!silent) addLog(`Não consegui carregar as notas emitidas: ${error.message}`, "err");
+        return false;
+      }
     }
 
     function renderArmazemQueueSummary(jobs) {
@@ -38,6 +101,7 @@
         if (!silent) addLog(`Não consegui carregar os bots para grade: ${error.message}`, "err");
         return false;
       }
+      if (state.promax.armazemRoutine === "emitir_notas") syncArmazemNotasDiversas({ silent: true });
       return syncArmazemGradeAudit({ silent });
     }
 

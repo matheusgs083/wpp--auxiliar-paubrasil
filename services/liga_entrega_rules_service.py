@@ -8,6 +8,8 @@ from pathlib import Path
 from threading import RLock
 from typing import Any
 
+from bot_api.services.filial_labels import operacao, operacoes_da_liga
+
 
 DEFAULT_LIGA_RULES: dict[str, Any] = {
     "metas": {"devol": 1.4, "devolucao_base": "entregas", "saida": "07:30", "saida_pct": 90.0, "tempo": 110.0, "tempo_pern": 100.0, "km": 10.0, "min_rotas": 3, "min_clientes": 30},
@@ -22,7 +24,12 @@ DEFAULT_REMUNERACAO: dict[str, dict[str, float]] = {
     "ajudante": {"nivel_1": 0.0, "nivel_2": 75.0, "nivel_3": 125.0},
     "funcao_extra": {"nivel_1": 100.0, "nivel_2": 200.0, "nivel_3": 280.0},
 }
-OPERATIONS = ("PATOS", "SUME")
+# Fallback quando a dRevendas ainda não carregou; a lista real vem de operacoes_da_liga().
+OPERATIONS = ("SOUSA", "ITAPORANGA", "PATOS", "SUME", "GUARABIRA", "BRUMADO", "BARRA", "CACULE")
+
+
+def liga_operations() -> tuple[str, ...]:
+    return tuple(operacoes_da_liga()) or OPERATIONS
 
 
 class LigaEntregaRulesService:
@@ -36,7 +43,7 @@ class LigaEntregaRulesService:
         clean_competencia = _competencia(competencia)
         with self._lock:
             stored = (self._read().get("competencias", {}).get(clean_competencia) or {})
-            return {operation: _merge_rules(stored.get(operation)) for operation in OPERATIONS}
+            return {operation: _merge_rules(stored.get(operation)) for operation in liga_operations()}
 
     def rules_for(self, operation: str, *, competencia: str | None = None) -> dict[str, Any]:
         return self.all_rules(competencia=competencia).get(_operation(operation), deepcopy(DEFAULT_LIGA_RULES))
@@ -44,8 +51,8 @@ class LigaEntregaRulesService:
     def set_rules(self, *, competencia: str, operation: str, payload: dict[str, Any], actor: str = "") -> dict[str, Any]:
         clean_competencia = _competencia(competencia)
         clean_operation = _operation(operation)
-        if clean_operation not in OPERATIONS:
-            raise ValueError("Operação da Liga inválida. Use PATOS ou SUME.")
+        if clean_operation not in liga_operations():
+            raise ValueError(f"Operação da Liga inválida. Use uma de: {', '.join(liga_operations())}.")
         rules = _validate_rules(payload)
         with self._lock:
             document = self._read()
@@ -102,7 +109,7 @@ class LigaEntregaRulesService:
 
 
 def _operation(value: Any) -> str:
-    return str(value or "").strip().upper()
+    return operacao(value) or str(value or "").strip().upper()
 
 
 def _competencia(value: Any) -> str:

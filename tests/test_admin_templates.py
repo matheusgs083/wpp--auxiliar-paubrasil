@@ -20,6 +20,23 @@ def test_painel_montado_tem_todas_as_abas_e_nenhum_include_pendente() -> None:
     assert html.rstrip().endswith("</html>")
 
 
+def test_armazem_exibe_aba_emitir_notas_somente_com_status_da_fila() -> None:
+    html = montar_template(TEMPLATES / "admin_import_panel.html")
+
+    assert 'id="armazemRoutineEmitirNotasTab"' in html
+    assert 'data-armazem-routine="emitir_notas"' in html
+    assert 'id="armazemEmitirNotasPane"' in html
+    assert 'id="armazemNotasBody"' in html
+    assert 'id="armazemNotasRefreshBtn"' in html
+    assert "/api/admin/promax/notas-diversas" in html
+    pane = html.split('id="armazemEmitirNotasPane"', 1)[1].split("</section>", 1)[0]
+    # A emissão vem só da API externa: a aba não tem formulário nem botão de emitir.
+    assert "<form" not in pane
+    assert "Emitir nota" not in pane
+    for coluna in ("NF / Série", "Mapa", "Valor", "Mensagem"):
+        assert coluna in pane
+
+
 def test_loader_entrega_o_painel_montado(tmp_path: Path) -> None:
     loader = AdminTemplateLoader(
         import_panel_template=TEMPLATES / "admin_import_panel.html",

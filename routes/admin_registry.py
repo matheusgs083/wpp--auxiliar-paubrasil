@@ -36,6 +36,9 @@ from bot_api.routes.admin_promax import create_admin_promax_router
 from bot_api.routes.admin_protestos import create_admin_protestos_router
 from bot_api.routes.admin_recolhas import create_admin_recolhas_router
 from bot_api.routes.admin_usage import create_admin_usage_router
+from bot_api.routes.external_notas_diversas import create_external_notas_diversas_router
+from bot_api.services.notas_diversas_service import NotasLimites
+from bot_api.services.notas_diversas_service import parse_api_keys as parse_notas_api_keys
 
 RouteRegistrar = Callable[[FastAPI], None]
 
@@ -79,6 +82,7 @@ def build_admin_route_registrars(deps: dict[str, Any]) -> tuple[RouteRegistrar, 
         lambda app: _register_admin_usage_routes(app, deps=deps),
         lambda app: _register_admin_broadcast_routes(app, deps=deps),
         lambda app: _register_admin_promax_routes(app, deps=deps),
+        lambda app: _register_external_notas_diversas_routes(app, deps=deps),
         lambda app: _register_admin_liga_entrega_routes(app, deps=deps),
     )
 
@@ -432,6 +436,19 @@ def _register_admin_liga_entrega_routes(app: FastAPI, *, deps: dict[str, Any]) -
             liga_entrega_raw_sql_import_service=deps.get("liga_entrega_raw_sql_import_service"),
             record_security_event=deps["record_security_event"],
             record_admin_panel_action=deps["record_admin_panel_action"],
+        )
+    )
+
+
+def _register_external_notas_diversas_routes(app: FastAPI, *, deps: dict[str, Any]) -> None:
+    app.include_router(
+        create_external_notas_diversas_router(
+            service=deps["promax_jobs_service"],
+            api_keys=parse_notas_api_keys(getattr(deps["settings"], "promax_notas_api_keys", "")),
+            record_security_event=deps["record_security_event"],
+            require_admin_panel_auth=deps["require_admin_panel_auth"],
+            require_admin_panel_feature=deps["require_admin_panel_feature"],
+            limites=NotasLimites.from_settings(deps["settings"]),
         )
     )
 
