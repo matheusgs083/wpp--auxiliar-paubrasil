@@ -118,42 +118,55 @@
       if (!cobranca) return "";
       const nf = escapeHtml(cobranca.nota_fiscal || cobranca.payment_id || "");
       const base = `payip-${++clientesPayipSeq}`;
+      const temCliente = cliente && cliente.filial && cliente.cliente && cobranca.payment_id;
+      const urlBase = temCliente ? `${CONFIG.endpoints.clientes.ficha}/${encodeURIComponent(cliente.filial)}/${encodeURIComponent(cliente.cliente)}/payip/${encodeURIComponent(cobranca.payment_id)}` : "";
       const botoes = [];
       const paineis = [];
-      if (cobranca.pix_copia_cola) {
-        botoes.push(`<button class="btn btn-outline-success btn-sm" type="button" data-payip-abrir="${base}-pix" aria-expanded="false" aria-controls="${base}-pix" aria-label="Ver Pix da NF ${nf}"><i class="bi bi-qr-code me-1" aria-hidden="true"></i>Pix</button>`);
-        const imagem = cobranca.pix_qr_imagem
-          ? `<img class="payip-qr" src="${escapeHtml(cobranca.pix_qr_imagem)}" alt="QR code Pix da NF ${nf}" width="200" height="200" style="background:#fff;padding:6px;border-radius:8px">`
-          : (cobranca.qr_code_url ? `<a class="btn btn-outline-primary btn-sm" href="${escapeHtml(cobranca.qr_code_url)}" target="_blank" rel="noopener noreferrer"><i class="bi bi-box-arrow-up-right me-1" aria-hidden="true"></i>Abrir QR code</a>` : "");
-        paineis.push(`<div class="payip-painel mt-2 p-2 border rounded" id="${base}-pix" hidden>
-            <div class="d-flex flex-wrap gap-3 align-items-start">${imagem}
-              <div class="flex-grow-1" style="min-width:220px">
-                <div class="small text-secondary mb-1">Pix copia e cola${cobranca.valor ? ` · R$ ${escapeHtml(cobranca.valor)}` : ""}${cobranca.vencimento ? ` · vence ${escapeHtml(cobranca.vencimento)}` : ""}</div>
-                <code class="d-block small mb-2" style="word-break:break-all;user-select:all">${escapeHtml(cobranca.pix_copia_cola)}</code>
-                <button class="btn btn-outline-secondary btn-sm cliente-copiar" type="button" data-linha="${escapeHtml(cobranca.pix_copia_cola)}" data-rotulo="Pix copia e cola" aria-label="Copiar Pix copia e cola da NF ${nf}"><i class="bi bi-clipboard me-1" aria-hidden="true"></i>Copiar Pix</button>
-              </div>
-            </div>
-          </div>`);
-      }
-      if (cobranca.linha_digitavel) {
+      // Linha digitável, Pix e QR code só são buscados no clique: a ficha abre com uma consulta só à PayIp.
+      const carregado = Boolean(cobranca.linha_digitavel || cobranca.pix_copia_cola);
+      const soPix = cobranca.so_pix || (carregado && !cobranca.linha_digitavel);
+      botoes.push(`<button class="btn btn-outline-success btn-sm" type="button" data-payip-abrir="${base}-pix" aria-expanded="false" aria-controls="${base}-pix" aria-label="Ver Pix da NF ${nf}"><i class="bi bi-qr-code me-1" aria-hidden="true"></i>Pix</button>`);
+      paineis.push(`<div class="payip-painel mt-2 p-2 border rounded" id="${base}-pix" data-payip-tipo="pix" hidden>${carregado ? clientesPayipPainelPix(cobranca) : ""}</div>`);
+      if (!soPix) {
         botoes.push(`<button class="btn btn-outline-primary btn-sm" type="button" data-payip-abrir="${base}-boleto" aria-expanded="false" aria-controls="${base}-boleto" aria-label="Ver boleto da NF ${nf}"><i class="bi bi-upc me-1" aria-hidden="true"></i>Boleto</button>`);
-        paineis.push(`<div class="payip-painel mt-2 p-2 border rounded" id="${base}-boleto" hidden>
-            ${clientesCodigoBarrasSvg(cobranca.codigo_barras, `Código de barras do boleto da NF ${nf}`)}
-            <div class="small text-secondary mt-2 mb-1">Linha digitável${cobranca.valor ? ` · R$ ${escapeHtml(cobranca.valor)}` : ""}${cobranca.vencimento ? ` · vence ${escapeHtml(cobranca.vencimento)}` : ""}</div>
-            <code class="d-block mb-2" style="word-break:break-all;user-select:all">${escapeHtml(clientesLinhaFormatada(cobranca.linha_digitavel))}</code>
-            <button class="btn btn-outline-secondary btn-sm cliente-copiar" type="button" data-linha="${escapeHtml(cobranca.linha_digitavel)}" data-rotulo="Linha digitável" aria-label="Copiar linha digitável do boleto PayIp da NF ${nf}"><i class="bi bi-clipboard me-1" aria-hidden="true"></i>Copiar linha digitável</button>
-          </div>`);
+        paineis.push(`<div class="payip-painel mt-2 p-2 border rounded" id="${base}-boleto" data-payip-tipo="boleto" hidden>${carregado ? clientesPayipPainelBoleto(cobranca) : ""}</div>`);
       }
-      if (cliente && cliente.filial && cliente.cliente && cobranca.payment_id) {
-        const url = `${CONFIG.endpoints.clientes.ficha}/${encodeURIComponent(cliente.filial)}/${encodeURIComponent(cliente.cliente)}/payip/${encodeURIComponent(cobranca.payment_id)}/pdf`;
-        botoes.push(`<a class="btn btn-outline-primary btn-sm" href="${escapeHtml(url)}" target="_blank" rel="noopener" aria-label="Abrir documento de cobrança em PDF da NF ${nf} em nova aba"><i class="bi bi-file-earmark-pdf me-1" aria-hidden="true"></i>PDF</a>`);
-      }
-      const tipo = cobranca.tem_boleto && cobranca.pix_copia_cola ? "Boleto + Pix PayIp" : cobranca.tem_boleto ? "Boleto PayIp" : "Pix PayIp";
-      return `<div class="cliente-payip w-100"><div class="cliente-acoes"><span class="cliente-tag" data-tom="info"><i class="bi bi-lightning-charge" aria-hidden="true"></i>${tipo}</span>${botoes.join("")}</div>${paineis.join("")}</div>`;
+      if (urlBase) botoes.push(`<a class="btn btn-outline-primary btn-sm" href="${escapeHtml(urlBase)}/pdf" target="_blank" rel="noopener" aria-label="Abrir documento de cobrança em PDF da NF ${nf} em nova aba"><i class="bi bi-file-earmark-pdf me-1" aria-hidden="true"></i>PDF</a>`);
+      const tipo = soPix ? "Pix PayIp" : "Boleto PayIp";
+      const extra = [cobranca.vencimento ? `vence ${cobranca.vencimento}` : "", cobranca.valor ? `R$ ${cobranca.valor}` : ""].filter(Boolean).join(" · ");
+      return `<div class="cliente-payip w-100" data-payip-url="${escapeHtml(urlBase)}" data-payip-carregado="${carregado ? "1" : ""}"><div class="cliente-acoes"><span class="cliente-tag" data-tom="info" title="${escapeHtml(extra)}"><i class="bi bi-lightning-charge" aria-hidden="true"></i>${tipo}</span>${botoes.join("")}</div>${paineis.join("")}</div>`;
     }
 
-    // Abre um painel (Pix ou boleto) e fecha o outro da mesma cobrança.
-    function alternarPayipPainel(botao) {
+    function clientesPayipResumo(cobranca) {
+      return `${cobranca.valor ? ` · R$ ${escapeHtml(cobranca.valor)}` : ""}${cobranca.vencimento ? ` · vence ${escapeHtml(cobranca.vencimento)}` : ""}`;
+    }
+
+    function clientesPayipPainelPix(cobranca) {
+      const nf = escapeHtml(cobranca.nota_fiscal || "");
+      if (!cobranca.pix_copia_cola) return '<div class="small text-secondary">Esta cobrança não tem Pix na PayIp.</div>';
+      const imagem = cobranca.pix_qr_imagem
+        ? `<img class="payip-qr" src="${escapeHtml(cobranca.pix_qr_imagem)}" alt="QR code Pix da NF ${nf}" width="200" height="200" style="background:#fff;padding:6px;border-radius:8px">`
+        : (cobranca.qr_code_url ? `<a class="btn btn-outline-primary btn-sm" href="${escapeHtml(cobranca.qr_code_url)}" target="_blank" rel="noopener noreferrer"><i class="bi bi-box-arrow-up-right me-1" aria-hidden="true"></i>Abrir QR code</a>` : "");
+      return `<div class="d-flex flex-wrap gap-3 align-items-start">${imagem}
+          <div class="flex-grow-1" style="min-width:220px">
+            <div class="small text-secondary mb-1">Pix copia e cola${clientesPayipResumo(cobranca)}</div>
+            <code class="d-block small mb-2" style="word-break:break-all;user-select:all">${escapeHtml(cobranca.pix_copia_cola)}</code>
+            <button class="btn btn-outline-secondary btn-sm cliente-copiar" type="button" data-linha="${escapeHtml(cobranca.pix_copia_cola)}" data-rotulo="Pix copia e cola" aria-label="Copiar Pix copia e cola da NF ${nf}"><i class="bi bi-clipboard me-1" aria-hidden="true"></i>Copiar Pix</button>
+          </div>
+        </div>`;
+    }
+
+    function clientesPayipPainelBoleto(cobranca) {
+      const nf = escapeHtml(cobranca.nota_fiscal || "");
+      if (!cobranca.linha_digitavel) return '<div class="small text-secondary">Esta cobrança está sem boleto na PayIp agora. Use o Pix.</div>';
+      return `${clientesCodigoBarrasSvg(cobranca.codigo_barras, `Código de barras do boleto da NF ${nf}`)}
+        <div class="small text-secondary mt-2 mb-1">Linha digitável${clientesPayipResumo(cobranca)}</div>
+        <code class="d-block mb-2" style="word-break:break-all;user-select:all">${escapeHtml(clientesLinhaFormatada(cobranca.linha_digitavel))}</code>
+        <button class="btn btn-outline-secondary btn-sm cliente-copiar" type="button" data-linha="${escapeHtml(cobranca.linha_digitavel)}" data-rotulo="Linha digitável" aria-label="Copiar linha digitável do boleto PayIp da NF ${nf}"><i class="bi bi-clipboard me-1" aria-hidden="true"></i>Copiar linha digitável</button>`;
+    }
+
+    // Abre um painel (Pix ou boleto) e fecha o outro da mesma cobrança. No primeiro clique busca o detalhe na PayIp.
+    async function alternarPayipPainel(botao) {
       const grupo = botao.closest(".cliente-payip");
       const alvo = document.getElementById(botao.dataset.payipAbrir);
       if (!grupo || !alvo) return;
@@ -164,6 +177,22 @@
         if (painel) painel.hidden = !este;
         outro.setAttribute("aria-expanded", String(este));
       });
+      if (!abrir || grupo.dataset.payipCarregado === "1" || grupo.dataset.payipCarregando === "1") return;
+      const url = grupo.dataset.payipUrl;
+      const paineis = grupo.querySelectorAll("[data-payip-tipo]");
+      if (!url) { paineis.forEach(p => { p.innerHTML = '<div class="small text-secondary">Abra pela ficha do cliente para ver o detalhe.</div>'; }); return; }
+      grupo.dataset.payipCarregando = "1";
+      paineis.forEach(p => { p.innerHTML = '<div class="small text-secondary"><span class="spinner-border spinner-border-sm me-1" aria-hidden="true"></span>Buscando na PayIp...</div>'; });
+      try {
+        const resposta = await req(url, { timeoutMs: 20000 });
+        const cobranca = resposta.cobranca || {};
+        paineis.forEach(p => { p.innerHTML = p.dataset.payipTipo === "pix" ? clientesPayipPainelPix(cobranca) : clientesPayipPainelBoleto(cobranca); });
+        grupo.dataset.payipCarregado = "1";
+      } catch (err) {
+        paineis.forEach(p => { p.innerHTML = `<div class="small text-warning-emphasis">Não consegui buscar na PayIp: ${escapeHtml(err.message)}. Clique de novo para tentar.</div>`; });
+      } finally {
+        grupo.dataset.payipCarregando = "";
+      }
     }
 
     function clientesLinhaFormatada(linha) {

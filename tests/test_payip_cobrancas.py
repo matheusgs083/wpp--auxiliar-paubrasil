@@ -174,10 +174,10 @@ class AplicarPayipNaFichaTest(unittest.TestCase):
         fonte = _aplicar_cobrancas_payip(servico, "3", "3491", titulos)
         self.assertTrue(fonte["disponivel"])
         self.assertEqual(titulos[0]["boleto"]["origem"], "payip")  # boleto da PayIp no lugar
-        self.assertTrue(titulos[0]["boleto"]["linha_digitavel"])
-        self.assertEqual(titulos[0]["boleto"]["pix_copia_cola"], "000201br.gov.bcb.pix-boleto")  # boleto e Pix juntos
+        self.assertEqual(titulos[0]["boleto"]["payment_id"], COB_BOLETO)
+        self.assertTrue(titulos[0]["boleto"]["tem_boleto"])
         self.assertEqual(titulos[1]["boleto"]["origem"], "painel")  # cobrança só Pix: painel continua
-        self.assertEqual(titulos[1]["pix_payip"]["pix_copia_cola"], "000201br.gov.bcb.pix-qr")
+        self.assertEqual(titulos[1]["pix_payip"]["payment_id"], COB_PIX)
         self.assertEqual(titulos[2]["boleto"]["origem"], "painel")  # sem cobrança na PayIp
         self.assertNotIn("pix_payip", titulos[2])
 
@@ -187,8 +187,10 @@ class AplicarPayipNaFichaTest(unittest.TestCase):
         servico = PayipCobrancasService(_cliente(_PayipFalsa()), relogio=lambda: 0.0)
         _aplicar_cobrancas_payip(servico, "3", "3491", titulos)
         self.assertIsNone(titulos[1]["boleto"])
-        self.assertEqual(titulos[1]["pix_payip"]["pix_copia_cola"], "000201br.gov.bcb.pix-qr")
-        self.assertTrue(titulos[1]["pix_payip"]["qr_code_url"].startswith("https://"))
+        self.assertTrue(titulos[1]["pix_payip"]["so_pix"])
+        completa = servico.completa("3", COB_PIX)  # o que o clique busca
+        self.assertEqual(completa["pix_copia_cola"], "000201br.gov.bcb.pix-qr")
+        self.assertTrue(completa["qr_code_url"].startswith("https://"))
 
     def test_busca_pela_janela_de_vencimento_dos_titulos(self):
         titulos = self._titulos()
@@ -201,31 +203,15 @@ class AplicarPayipNaFichaTest(unittest.TestCase):
         self.assertEqual(lista[0]["code"], "3491")
         self.assertEqual((lista[0]["dueDateStart"], lista[0]["dueDateEnd"]), ("2026-12-06", "2027-01-29"))
 
-    def test_detalhes_saem_ao_mesmo_tempo(self):
-        import threading
-        import time as _time
-
+    def test_ficha_abre_com_uma_consulta_so(self):
         falsa = _PayipFalsa()
-        juntos = {"agora": 0, "max": 0}
-        trava = threading.Lock()
-
-        def transporte(*args):
-            if "/payments/" in args[1]:
-                with trava:
-                    juntos["agora"] += 1
-                    juntos["max"] = max(juntos["max"], juntos["agora"])
-                _time.sleep(0.05)
-                with trava:
-                    juntos["agora"] -= 1
-            return falsa(*args)
-
         titulos = self._titulos()
         _cruzar_titulos_boletos(titulos, self._painel())
-        servico = PayipCobrancasService(_cliente(transporte), relogio=lambda: 0.0)
+        servico = PayipCobrancasService(_cliente(falsa), relogio=lambda: 0.0)
         _aplicar_cobrancas_payip(servico, "3", "3491", titulos)
-        self.assertEqual(juntos["max"], 2)  # os 2 títulos com cobrança aberta detalhados juntos
-        self.assertEqual(titulos[0]["boleto"]["origem"], "payip")
-        self.assertEqual(falsa.tokens, 1)  # um token só, mesmo com consultas simultâneas
+        urls = [c[1] for c in falsa.chamadas if not c[1].endswith("/openid-connect/token")]
+        self.assertEqual(len(urls), 1)  # só a lista; o detalhe é buscado no clique
+        self.assertTrue(urls[0].endswith("/v1/integrations/payments"))
 
     def test_sem_titulos_nao_consulta_a_payip(self):
         falsa = _PayipFalsa()

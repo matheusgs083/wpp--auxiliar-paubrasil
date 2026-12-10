@@ -8,7 +8,6 @@ e falha sozinho, devolvendo ``fonte.disponivel = False`` em vez de exceção.
 from __future__ import annotations
 
 import re
-from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
 from typing import Any
@@ -16,8 +15,6 @@ from typing import Any
 from bot_api.commercial_scope import normalize_numeric_code
 from bot_api.services.clientes_escopo import EscopoClientes
 
-MAX_DETALHES_PAYIP = 8
-DETALHES_PAYIP_JUNTOS = 2  # a PayIp pede consultas em sequência; 2 juntas é o máximo que ela aceita em outras rotas
 
 
 def _fonte(disponivel: bool, mensagem: str = "") -> dict[str, Any]:
@@ -165,8 +162,6 @@ def _aplicar_cobrancas_payip(service: Any | None, filial: str, cliente: str, tit
         motivo = f" ({'HTTP ' + str(codigo) + ': ' if codigo else ''}{exc})" if str(exc) else ""
         return {"configurada": True, **_fonte(False, f"PayIp indisponível agora{motivo}: mostrando os boletos do painel.")}
     livres = list(cobrancas)
-    mensagem = ""
-    pendentes: list[tuple[dict[str, Any], dict[str, Any]]] = []
     for titulo in titulos:
         cobranca = _cobranca_do_titulo(titulo, livres)
         if cobranca is None:
@@ -175,25 +170,13 @@ def _aplicar_cobrancas_payip(service: Any | None, filial: str, cliente: str, tit
         if cobranca.get("pago"):
             # A 12.06.01 chega com atraso: a PayIp já sabe que foi pago. Não há boleto a mandar.
             titulo["pago_payip"] = {"pago_em": cobranca.get("pago_em", ""), "valor": cobranca.get("valor", "")}
-            continue
-        if len(pendentes) >= MAX_DETALHES_PAYIP:
-            mensagem = "Alguns títulos ficaram sem o detalhe da PayIp; abra a ficha de novo em instantes."
-            continue
-        pendentes.append((titulo, cobranca))
-    # Os detalhes saem juntos (cada um é uma consulta): a ficha espera o mais lento, não a soma.
-    with ThreadPoolExecutor(max_workers=max(1, min(DETALHES_PAYIP_JUNTOS, len(pendentes)))) as pool:
-        futuros = [(titulo, pool.submit(service.detalhar, filial, cobranca)) for titulo, cobranca in pendentes]
-    for titulo, futuro in futuros:
-        try:
-            completa = futuro.result()
-        except Exception:
-            mensagem = "Parte do detalhe da PayIp não carregou agora: mostrando o boleto do painel."
-            continue
-        if completa.get("tem_boleto"):
-            titulo["boleto"] = completa
-        elif completa.get("pix_copia_cola"):
-            titulo["pix_payip"] = completa
-    return {"configurada": True, **_fonte(True, mensagem)}
+        elif cobranca.get("so_pix"):
+            titulo["pix_payip"] = cobranca
+        else:
+            # Linha digitável, Pix e QR code só são buscados quando alguém clica (uma consulta por clique),
+            # para a ficha abrir com uma consulta só à PayIp.
+            titulo["boleto"] = {**cobranca, "tem_boleto": True}
+    return {"configurada": True, **_fonte(True, "")}
 
 
 def _cobranca_do_titulo(titulo: dict[str, Any], cobrancas: list[dict[str, Any]]) -> dict[str, Any] | None:

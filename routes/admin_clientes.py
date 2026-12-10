@@ -258,6 +258,37 @@ def create_admin_clientes_router(
             headers={"Content-Disposition": f'inline; filename="{nome}"', "Cache-Control": "private, no-store"},
         )
 
+    @router.get("/api/admin/clientes/{filial}/{cliente}/payip/{payment_id}")
+    def payip_cobranca(
+        request: Request,
+        filial: str,
+        cliente: str,
+        payment_id: str,
+        authorization: str | None = Header(default=None),
+        x_api_token: str | None = Header(default=None),
+        x_admin_token: str | None = Header(default=None),
+    ) -> dict[str, Any]:
+        """Linha digitável, Pix e QR code de uma cobrança da PayIp (buscado só no clique)."""
+        context, escopo = autenticar(request, authorization, x_api_token, x_admin_token, aceita_rota_financeira=True)
+        registro = cliente_autorizado(request, escopo, filial, cliente, "admin_clientes_payip_cobranca")
+        filial_code = normalize_numeric_code(str(registro.filial))
+        cliente_code = normalize_numeric_code(str(registro.cod_pdv))
+        if payip_cobrancas_service is None:
+            raise HTTPException(status_code=404, detail="PayIp não configurada.")
+        try:
+            cobranca = payip_cobrancas_service.completa(filial_code, payment_id)
+        except Exception as exc:
+            codigo = getattr(exc, "status_code", 0)
+            if codigo in (400, 404):
+                raise HTTPException(status_code=404, detail="Cobrança não encontrada na PayIp.") from exc
+            raise HTTPException(status_code=503, detail=f"PayIp indisponível agora: {exc}") from exc
+        if normalize_numeric_code(str(cobranca.get("cliente_codigo") or "")) != cliente_code:
+            negar(request, "admin_clientes_payip_cobranca", filial_code, cliente_code)
+        from bot_api.services.payip_cobrancas_service import qr_imagem
+
+        campos = ("payment_id", "nota_fiscal", "vencimento", "valor", "linha_digitavel", "codigo_barras", "pix_copia_cola", "qr_code_url", "tem_boleto")
+        return {"ok": True, "cobranca": {**{c: cobranca.get(c) for c in campos}, "pix_qr_imagem": qr_imagem(cobranca.get("pix_copia_cola", ""))}}
+
     @router.get("/api/admin/clientes/{filial}/{cliente}/payip/{payment_id}/pdf")
     def payip_documento_pdf(
         request: Request,

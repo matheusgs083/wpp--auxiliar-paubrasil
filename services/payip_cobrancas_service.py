@@ -194,7 +194,6 @@ def _com_detalhe(cobranca: dict[str, Any], detalhe: dict[str, Any]) -> dict[str,
         "codigo_barras": _digitos(boleto.get("barCode")),
         "boleto_status": str(boleto.get("billetStatus") or boleto.get("status") or ""),
         "pix_copia_cola": pix,
-        "pix_qr_imagem": _qr_imagem(pix),
         "qr_code_url": _url_https(qr.get("url")),
         "tem_boleto": bool(linha),
         "detalhado": True,
@@ -243,6 +242,8 @@ def _cobranca(item: dict[str, Any]) -> dict[str, Any]:
         "valor": _dinheiro(valor),
         "valor_centavos": int((valor * 100).to_integral_value()),
         "forma": str(forma.get("name") or ""),
+        # Pela lista já dá para saber o tipo; linha digitável e Pix só vêm no detalhe.
+        "so_pix": _so_pix(forma),
         "metodo": str(metodo.get("name") or ""),
         "nosso_numero": "",
         "num_documento": str(item.get("externalId") or ""),
@@ -288,6 +289,15 @@ def _dinheiro(valor: Decimal) -> str:
         grupos.insert(0, inteiro[-3:])
         inteiro = inteiro[:-3]
     return f"{'.'.join(grupos) or '0'},{centavos}"
+
+
+def _so_pix(forma: dict[str, Any]) -> bool:
+    texto = f"{forma.get('slug') or ''} {forma.get('name') or ''}".upper()
+    return "PIX" in texto and "BOLETO" not in texto
+
+
+def qr_imagem(texto: str) -> str:
+    return _qr_imagem(texto)
 
 
 def _valor_detalhe(detalhes: dict[str, Any], *chaves: str) -> str:

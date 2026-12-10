@@ -57,11 +57,35 @@ class BoletosComPayipTest(unittest.TestCase):
         self.assertEqual(saida[1].pdf_bytes, b"PDF-PAINEL-3")  # sem cobrança na PayIp
         self.assertEqual(saida[2].pdf_bytes, b"PDF-PAINEL-PAGO")  # paga na PayIp: não troca
 
-    def test_lista_sem_pdf_nao_consulta_a_payip(self):
+    def test_lista_ja_comeca_a_buscar_e_o_envio_aproveita(self):
         bot, falsa = self._bot()
         bot.search_by_registration(filial="3", cod_pdv="3491", include_pdf=False)
-        self.assertEqual(falsa.chamadas, [])
+        bot._preparos[("3", "3491")][1].result(timeout=5)  # a busca em segundo plano terminou
+        antes = len(falsa.chamadas)
+        self.assertGreater(antes, 0)
+        saida = bot.search_by_registration(filial="3", cod_pdv="3491", include_pdf=True)
+        self.assertEqual(len(falsa.chamadas), antes)  # o envio não consultou de novo
+        self.assertTrue(saida[0].pdf_bytes.startswith(b"%PDF"))
         self.assertEqual(bot.status(), {"ready": True})
+
+    def test_payip_lenta_manda_o_do_painel_sem_esperar(self):
+        import threading
+        import time as _time
+
+        liberar = threading.Event()
+        falsa = _PayipFalsa()
+
+        def lenta(*args):
+            liberar.wait(5)
+            return falsa(*args)
+
+        cobrancas = PayipCobrancasService(_cliente(lenta), relogio=lambda: 0.0)
+        bot = BoletosComPayip(_Painel(_registros()), cobrancas, ConfigDocumento(), espera_maxima=0.2)
+        inicio = _time.monotonic()
+        saida = bot.search_by_registration(filial="3", cod_pdv="3491", include_pdf=True)
+        self.assertLess(_time.monotonic() - inicio, 2)
+        self.assertEqual(saida[0].pdf_bytes, b"PDF-PAINEL-1")
+        liberar.set()
 
     def test_payip_fora_manda_o_do_painel(self):
         bot, _ = self._bot(_PayipFalsa(status_lista=503))
