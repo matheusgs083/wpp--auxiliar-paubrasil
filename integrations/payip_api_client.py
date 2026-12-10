@@ -46,7 +46,7 @@ class PayipApiConfig:
     client_id: str = ""
     client_secret: str = field(default="", repr=False)
     company_ids: Mapping[str, str] = field(default_factory=dict)  # filial ("3") -> companyId
-    timeout_seconds: float = 10.0
+    timeout_seconds: float = 6.0
 
     @property
     def enabled(self) -> bool:
@@ -57,15 +57,15 @@ class PayipApiConfig:
         env = os.environ if env is None else env
         empresas = _pares(env.get("PAYIP_API_COMPANY_IDS", "")) or _pares(env.get("PAYIP_COMPANY_IDS", ""))
         try:
-            timeout = float(env.get("PAYIP_API_TIMEOUT_SECONDS", "") or 10)
+            timeout = float(env.get("PAYIP_API_TIMEOUT_SECONDS", "") or 6)
         except ValueError:
-            timeout = 10.0
+            timeout = 6.0
         return cls(
             base_url=(env.get("PAYIP_API_BASE_URL", "") or DEFAULT_BASE_URL).strip().rstrip("/"),
             client_id=env.get("PAYIP_API_CLIENT_ID", "").strip(),
             client_secret=env.get("PAYIP_API_CLIENT_SECRET", "").strip(),
             company_ids=empresas,
-            timeout_seconds=max(2.0, min(timeout, 30.0)),
+            timeout_seconds=max(2.0, min(timeout, 15.0)),
         )
 
 
@@ -162,8 +162,8 @@ class PayipApiClient:
             return self._transporte(metodo, f"{self.config.base_url}{path}", headers, params, data, self.config.timeout_seconds)
         except PayipApiError:
             raise
-        except Exception as exc:  # rede, timeout, JSON inválido
-            raise PayipApiError(f"PayIp fora do ar: {type(exc).__name__}") from exc
+        except Exception as exc:  # rede, timeout, DNS, JSON inválido
+            raise PayipApiError(f"sem resposta da PayIp ({type(exc).__name__})") from exc
 
     @staticmethod
     def _resposta(status: int, headers: Mapping[str, str], corpo: Any) -> Any:

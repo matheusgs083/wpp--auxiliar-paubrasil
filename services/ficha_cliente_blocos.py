@@ -136,8 +136,13 @@ def bloco_titulos(cliente: ClienteAutorizado, fontes: Fontes, hoje: date) -> dic
     _cruzar_titulos_boletos(titulos, boletos["itens"])
     payip = _aplicar_cobrancas_payip(fontes.payip, cliente.filial, cliente.cliente, titulos)
     for item in titulos:
-        if item["boleto"] is not None and item["boleto"].get("origem") == "payip":
-            item["situacao_boleto"] = "Boleto PayIp"
+        if item.get("pago_payip"):
+            pago_em = item["pago_payip"].get("pago_em")
+            item["situacao_boleto"] = f"Pago na PayIp em {pago_em}" if pago_em else "Pago na PayIp"
+        elif item["boleto"] is not None and item["boleto"].get("origem") == "payip":
+            item["situacao_boleto"] = "Boleto + Pix PayIp" if item["boleto"].get("pix_copia_cola") else "Boleto PayIp"
+        elif item.get("pix_payip") and item["boleto"] is None:
+            item["situacao_boleto"] = "Pix PayIp"
         elif item["boleto"] is not None:
             item["situacao_boleto"] = "Boleto disponível"
         elif boletos["fonte"]["disponivel"]:

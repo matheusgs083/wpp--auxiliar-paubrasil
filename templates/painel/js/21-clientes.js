@@ -117,7 +117,7 @@
       if (cobranca.linha_digitavel) botoes.push(`<button class="btn btn-outline-secondary btn-sm cliente-copiar" type="button" data-linha="${escapeHtml(cobranca.linha_digitavel)}" data-rotulo="Linha digitável" aria-label="Copiar linha digitável do boleto PayIp da NF ${id}"><i class="bi bi-clipboard me-1" aria-hidden="true"></i>Copiar linha digitável</button>`);
       if (cobranca.pix_copia_cola) botoes.push(`<button class="btn btn-outline-secondary btn-sm cliente-copiar" type="button" data-linha="${escapeHtml(cobranca.pix_copia_cola)}" data-rotulo="Pix copia e cola" aria-label="Copiar Pix copia e cola da NF ${id}"><i class="bi bi-qr-code me-1" aria-hidden="true"></i>Copiar Pix</button>`);
       if (cobranca.qr_code_url) botoes.push(`<a class="btn btn-outline-primary btn-sm" href="${escapeHtml(cobranca.qr_code_url)}" target="_blank" rel="noopener noreferrer" aria-label="Abrir QR code Pix da NF ${id} em nova aba"><i class="bi bi-box-arrow-up-right me-1" aria-hidden="true"></i>QR code</a>`);
-      const tipo = cobranca.tem_boleto ? "Boleto PayIp" : "Pix PayIp";
+      const tipo = cobranca.tem_boleto && cobranca.pix_copia_cola ? "Boleto + Pix PayIp" : cobranca.tem_boleto ? "Boleto PayIp" : "Pix PayIp";
       const extra = [cobranca.vencimento ? `vence ${cobranca.vencimento}` : "", cobranca.valor ? `R$ ${cobranca.valor}` : ""].filter(Boolean).join(" · ");
       return `<div class="cliente-acoes"><span class="cliente-tag" data-tom="info" title="${escapeHtml(extra)}"><i class="bi bi-lightning-charge" aria-hidden="true"></i>${tipo}</span>${botoes.join("")}</div>`;
     }

@@ -153,10 +153,13 @@ def _aplicar_cobrancas_payip(service: Any | None, filial: str, cliente: str, tit
     if service is None:
         return {"configurada": False, **_fonte(False, "")}
     try:
-        abertas = service.abertas(filial, cliente)
-    except Exception:
-        return {"configurada": True, **_fonte(False, "PayIp indisponível agora: mostrando os boletos do painel.")}
-    livres = list(abertas)
+        cobrancas = service.cobrancas(filial, cliente)
+    except Exception as exc:
+        # O painel é interno: o código e o motivo ajudam a equipe a saber o que houve.
+        codigo = getattr(exc, "status_code", 0)
+        motivo = f" ({'HTTP ' + str(codigo) + ': ' if codigo else ''}{exc})" if str(exc) else ""
+        return {"configurada": True, **_fonte(False, f"PayIp indisponível agora{motivo}: mostrando os boletos do painel.")}
+    livres = list(cobrancas)
     detalhados = 0
     mensagem = ""
     for titulo in titulos:
@@ -164,6 +167,10 @@ def _aplicar_cobrancas_payip(service: Any | None, filial: str, cliente: str, tit
         if cobranca is None:
             continue
         livres.remove(cobranca)
+        if cobranca.get("pago"):
+            # A 12.06.01 chega com atraso: a PayIp já sabe que foi pago. Não há boleto a mandar.
+            titulo["pago_payip"] = {"pago_em": cobranca.get("pago_em", ""), "valor": cobranca.get("valor", "")}
+            continue
         if detalhados >= MAX_DETALHES_PAYIP:
             mensagem = "Alguns títulos ficaram sem o detalhe da PayIp; abra a ficha de novo em instantes."
             continue
@@ -181,17 +188,23 @@ def _aplicar_cobrancas_payip(service: Any | None, filial: str, cliente: str, tit
 
 
 def _cobranca_do_titulo(titulo: dict[str, Any], cobrancas: list[dict[str, Any]]) -> dict[str, Any] | None:
-    """Mesma regra do painel: pela NF; sem NF que bata, por vencimento + valor."""
+    """Mesma regra do painel: pela NF; sem NF que bata, por vencimento + valor.
+
+    Com a mesma NF aberta e paga (reemissão), vale a aberta.
+    """
     nf = normalize_numeric_code(titulo.get("nota_fiscal"))
     if nf:
-        achada = next((c for c in cobrancas if normalize_numeric_code(c.get("nota_fiscal")) == nf), None)
-        if achada is not None:
-            return achada
+        mesmas = [c for c in cobrancas if normalize_numeric_code(c.get("nota_fiscal")) == nf]
+        if mesmas:
+            return next((c for c in mesmas if not c.get("pago")), mesmas[0])
     valor = _decimal(titulo.get("valor_pendente"))
     if not valor:
         return None
     return next(
-        (c for c in cobrancas if c.get("vencimento") and c["vencimento"] == titulo.get("vencimento") and _decimal(c.get("valor")) == valor),
+        (
+            c for c in cobrancas
+            if not c.get("pago") and c.get("vencimento") and c["vencimento"] == titulo.get("vencimento") and _decimal(c.get("valor")) == valor
+        ),
         None,
     )
 

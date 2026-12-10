@@ -183,7 +183,13 @@
         const c = fichaUi.cliente || {};
         return `<div class="ficha-lista">${titulos.map(t => {
           const s = CLIENTES_SITUACAO[t.situacao] || CLIENTES_SITUACAO.sem_data;
-          const acoes = (t.boleto ? clientesAcoesBoleto(c, t.boleto) : clientesTag(t.situacao_boleto || "Sem boleto", "neutral", "bi-file-earmark-x")) + (t.pix_payip ? clientesAcoesPayip(t.pix_payip) : "");
+          // Pago na PayIp: a 12.06.01 ainda não baixou o título, então não mostra boleto para cobrar.
+          const acoes = t.pago_payip
+            ? clientesTag(t.situacao_boleto || "Pago na PayIp", "ok", "bi-check2-circle")
+            // Boleto e Pix da mesma cobrança PayIp aparecem juntos; só Pix na PayIp fica ao lado do boleto do painel.
+            : t.boleto ? clientesAcoesBoleto(c, t.boleto) + (t.pix_payip ? clientesAcoesPayip(t.pix_payip) : "")
+            : t.pix_payip ? clientesAcoesPayip(t.pix_payip)
+            : clientesTag(t.situacao_boleto || "Sem boleto", "neutral", "bi-file-earmark-x");
           return `<article class="ficha-item" data-situacao="${escapeHtml(t.situacao)}">
               <div class="ficha-item-topo"><strong class="mono">NF ${escapeHtml(t.nota_fiscal || "-")}</strong>${clientesTag(s.rotulo, s.tom, s.icone)}</div>
               ${fichaFatos([["Emissão", t.emissao], ["Vencimento", t.vencimento], ["Dias", t.dias === null || t.dias === undefined ? "-" : t.dias < 0 ? `${-t.dias} de atraso` : t.dias], ["Original", formatMoneyText(t.valor_original)], ["Pendente", formatMoneyText(t.valor_pendente)], ["Corrigido", formatMoneyText(t.valor_corrigido)]])}

@@ -134,6 +134,22 @@ class PayipCobrancasServiceTest(unittest.TestCase):
         self.assertEqual(pix["qr_code_url"], "https://qrcode.pix.celcoin.com.br/pixqrcode/v2/x")
 
 
+class PausaAposFalhaTest(unittest.TestCase):
+    def test_falha_pausa_as_proximas_consultas_por_um_minuto(self):
+        agora = [0.0]
+        falsa = _PayipFalsa(status_lista=503)
+        servico = PayipCobrancasService(_cliente(falsa, relogio=lambda: agora[0]), relogio=lambda: agora[0])
+        with self.assertRaises(PayipApiError):
+            servico.abertas("3", "3491")
+        chamadas = len(falsa.chamadas)
+        with self.assertRaises(PayipApiError):
+            servico.abertas("3", "9999")  # outra ficha: falha na hora, sem chamar a PayIp
+        self.assertEqual(len(falsa.chamadas), chamadas)
+        agora[0] = 61.0
+        falsa.status_lista = 200
+        self.assertEqual(len(servico.abertas("3", "3491")), 2)
+
+
 class AplicarPayipNaFichaTest(unittest.TestCase):
     def _titulos(self):
         return [
@@ -156,10 +172,31 @@ class AplicarPayipNaFichaTest(unittest.TestCase):
         fonte = _aplicar_cobrancas_payip(servico, "3", "3491", titulos)
         self.assertTrue(fonte["disponivel"])
         self.assertEqual(titulos[0]["boleto"]["origem"], "payip")  # boleto da PayIp no lugar
+        self.assertTrue(titulos[0]["boleto"]["linha_digitavel"])
+        self.assertEqual(titulos[0]["boleto"]["pix_copia_cola"], "000201br.gov.bcb.pix-boleto")  # boleto e Pix juntos
         self.assertEqual(titulos[1]["boleto"]["origem"], "painel")  # cobrança só Pix: painel continua
         self.assertEqual(titulos[1]["pix_payip"]["pix_copia_cola"], "000201br.gov.bcb.pix-qr")
         self.assertEqual(titulos[2]["boleto"]["origem"], "painel")  # sem cobrança na PayIp
         self.assertNotIn("pix_payip", titulos[2])
+
+    def test_so_pix_na_payip_sem_boleto_no_painel(self):
+        titulos = self._titulos()
+        _cruzar_titulos_boletos(titulos, [])
+        servico = PayipCobrancasService(_cliente(_PayipFalsa()), relogio=lambda: 0.0)
+        _aplicar_cobrancas_payip(servico, "3", "3491", titulos)
+        self.assertIsNone(titulos[1]["boleto"])
+        self.assertEqual(titulos[1]["pix_payip"]["pix_copia_cola"], "000201br.gov.bcb.pix-qr")
+        self.assertTrue(titulos[1]["pix_payip"]["qr_code_url"].startswith("https://"))
+
+    def test_titulo_pago_na_payip_aparece_como_pago_sem_boleto(self):
+        titulos = [{"nota_fiscal": "849100", "vencimento": "01/12/2026", "valor_pendente": "10,00", "boleto": None}]
+        _cruzar_titulos_boletos(titulos, [{"nosso_numero": "9", "nota_fiscal": "849100", "num_documento": "", "linha_digitavel": "9", "vencimento": "01/12/2026", "valor": "10,00", "origem": "painel"}])
+        falsa = _PayipFalsa()
+        servico = PayipCobrancasService(_cliente(falsa), relogio=lambda: 0.0)
+        _aplicar_cobrancas_payip(servico, "3", "3491", titulos)
+        self.assertEqual(titulos[0]["pago_payip"], {"pago_em": "01/12/2026", "valor": "10,00"})
+        self.assertFalse(any(c[1].endswith(COB_PAGA) for c in falsa.chamadas))  # sem detalhe para cobrança paga
+        self.assertEqual([c["nota_fiscal"] for c in servico.abertas("3", "3491")], ["849136", "849137"])
 
     def test_payip_fora_do_ar_mantem_o_painel(self):
         titulos = self._titulos()
@@ -168,6 +205,7 @@ class AplicarPayipNaFichaTest(unittest.TestCase):
         fonte = _aplicar_cobrancas_payip(servico, "3", "3491", titulos)
         self.assertFalse(fonte["disponivel"])
         self.assertIn("painel", fonte["mensagem"])
+        self.assertIn("HTTP 503", fonte["mensagem"])
         self.assertEqual([t["boleto"]["origem"] for t in titulos], ["painel"] * 3)
 
     def test_sem_payip_configurada_nada_muda(self):

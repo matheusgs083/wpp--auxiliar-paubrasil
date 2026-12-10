@@ -21,8 +21,12 @@ from bot_api.integrations.payip_api_client import PayipApiClient, PayipApiConfig
 logger = logging.getLogger(__name__)
 
 FUSO_LOCAL = timezone(timedelta(hours=-3))
-STATUS_FECHADOS = {"PAID", "CANCELED", "CANCELLED", "REFUNDED", "DELETED"}
+STATUS_CANCELADOS = {"CANCELED", "CANCELLED", "REFUNDED", "DELETED"}
 CACHE_LISTA_SEGUNDOS = 120
+# Depois de uma falha da PayIp (rede, timeout, credencial, limite), as fichas
+# seguintes nem tentam por este tempo: mostram o painel na hora em vez de
+# esperar o timeout de novo.
+PAUSA_APOS_FALHA_SEGUNDOS = 60
 CACHE_DETALHE_SEGUNDOS = 600
 MAX_DETALHES_POR_FICHA = 8
 
@@ -42,6 +46,8 @@ class PayipCobrancasService:
         self._ttl_detalhe = cache_detalhe
         self._cache: dict[tuple[str, ...], tuple[float, Any]] = {}
         self._lock = threading.Lock()
+        self._pausa_ate = 0.0
+        self._ultima_falha: PayipApiError | None = None
 
     @classmethod
     def from_env(cls) -> PayipCobrancasService | None:
@@ -53,6 +59,10 @@ class PayipCobrancasService:
 
     def abertas(self, filial: str, cliente: str) -> list[dict[str, Any]]:
         """Cobranças em aberto do cliente na filial. Erros da PayIp sobem como PayipApiError."""
+        return [c for c in self.cobrancas(filial, cliente) if not c["pago"]]
+
+    def cobrancas(self, filial: str, cliente: str) -> list[dict[str, Any]]:
+        """Cobranças do cliente (abertas e pagas; canceladas ficam de fora), uma consulta só."""
         empresa = self.client.company_id(filial)
         codigo = str(cliente or "").strip().lstrip("0")
         if not empresa or not codigo:
@@ -61,11 +71,11 @@ class PayipCobrancasService:
         guardado = self._do_cache(chave, self._ttl_lista)
         if guardado is not None:
             return guardado
-        resposta = self.client.list_payments(empresa, code=codigo, pageSize=100, page=1)
+        resposta = self._chamar(lambda: self.client.list_payments(empresa, code=codigo, pageSize=100, page=1))
         itens = [
             _cobranca(item)
             for item in resposta.get("data") or []
-            if isinstance(item, dict) and _em_aberto(item)
+            if isinstance(item, dict) and str(item.get("status") or "").upper() not in STATUS_CANCELADOS
         ]
         itens = [item for item in itens if item["payment_id"]]
         self._guardar(chave, itens)
@@ -77,7 +87,7 @@ class PayipCobrancasService:
         chave = ("detalhe", empresa, cobranca["payment_id"])
         detalhe = self._do_cache(chave, self._ttl_detalhe)
         if detalhe is None:
-            detalhe = self.client.get_payment(empresa, cobranca["payment_id"])
+            detalhe = self._chamar(lambda: self.client.get_payment(empresa, cobranca["payment_id"]))
             self._guardar(chave, detalhe)
         qr = detalhe.get("qrCode") if isinstance(detalhe.get("qrCode"), dict) else {}
         boleto = detalhe.get("billet") if isinstance(detalhe.get("billet"), dict) else {}
@@ -92,6 +102,24 @@ class PayipCobrancasService:
             "tem_boleto": bool(linha),
             "detalhado": True,
         }
+
+    # ---------------------------------------------------------------- falhas
+    def _chamar(self, chamada: Callable[[], Any]) -> Any:
+        with self._lock:
+            pausado = self._relogio() < self._pausa_ate
+            ultima = self._ultima_falha
+        if pausado and ultima is not None:
+            raise ultima
+        try:
+            return chamada()
+        except PayipApiError as exc:
+            if exc.status_code != 404:  # 404 é só aquela cobrança
+                pausa = max(PAUSA_APOS_FALHA_SEGUNDOS, int(exc.retry_after or 0))
+                with self._lock:
+                    self._pausa_ate = self._relogio() + pausa
+                    self._ultima_falha = exc
+                logger.warning("PayIp API falhou (HTTP %s): %s; pausando %ss", exc.status_code or "-", exc, pausa)
+            raise
 
     # ---------------------------------------------------------------- cache
     def _do_cache(self, chave: tuple[str, ...], ttl: int) -> Any | None:
@@ -108,10 +136,6 @@ class PayipCobrancasService:
             self._cache[chave] = (self._relogio(), valor)
 
 
-def _em_aberto(item: dict[str, Any]) -> bool:
-    return str(item.get("status") or "").upper() not in STATUS_FECHADOS and not item.get("paidDate")
-
-
 def _cobranca(item: dict[str, Any]) -> dict[str, Any]:
     valor = _decimal(item.get("amount"))
     forma = item.get("paymentShape") if isinstance(item.get("paymentShape"), dict) else {}
@@ -122,6 +146,8 @@ def _cobranca(item: dict[str, Any]) -> dict[str, Any]:
         "nota_fiscal": str(item.get("invoice") or item.get("externalId") or ""),
         "mapa": str(item.get("map") or ""),
         "status": str(item.get("status") or ""),
+        "pago": str(item.get("status") or "").upper() == "PAID" or bool(item.get("paidDate")),
+        "pago_em": _data_local(item.get("paidDate")),
         "vencimento": _data_local(item.get("dueDate")),
         "valor": _dinheiro(valor),
         "valor_centavos": int((valor * 100).to_integral_value()),
