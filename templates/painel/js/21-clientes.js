@@ -109,12 +109,12 @@
     }
 
     // Cobrança da PayIp (API oficial): linha digitável, Pix copia e cola e QR code.
-    // Não há PDF pela API, então o botão de PDF fica só para o boleto do painel.
+    // O PDF (Documento de Cobrança) é montado pelo servidor com esses dados.
     let clientesPayipSeq = 0;
 
     // Cobrança da PayIp: um botão para o Pix e outro para o boleto. Cada um abre,
     // logo abaixo, o QR code ou o código de barras com o código para copiar.
-    function clientesAcoesPayip(cobranca) {
+    function clientesAcoesPayip(cobranca, cliente) {
       if (!cobranca) return "";
       const nf = escapeHtml(cobranca.nota_fiscal || cobranca.payment_id || "");
       const base = `payip-${++clientesPayipSeq}`;
@@ -143,6 +143,10 @@
             <code class="d-block mb-2" style="word-break:break-all;user-select:all">${escapeHtml(clientesLinhaFormatada(cobranca.linha_digitavel))}</code>
             <button class="btn btn-outline-secondary btn-sm cliente-copiar" type="button" data-linha="${escapeHtml(cobranca.linha_digitavel)}" data-rotulo="Linha digitável" aria-label="Copiar linha digitável do boleto PayIp da NF ${nf}"><i class="bi bi-clipboard me-1" aria-hidden="true"></i>Copiar linha digitável</button>
           </div>`);
+      }
+      if (cliente && cliente.filial && cliente.cliente && cobranca.payment_id) {
+        const url = `${CONFIG.endpoints.clientes.ficha}/${encodeURIComponent(cliente.filial)}/${encodeURIComponent(cliente.cliente)}/payip/${encodeURIComponent(cobranca.payment_id)}/pdf`;
+        botoes.push(`<a class="btn btn-outline-primary btn-sm" href="${escapeHtml(url)}" target="_blank" rel="noopener" aria-label="Abrir documento de cobrança em PDF da NF ${nf} em nova aba"><i class="bi bi-file-earmark-pdf me-1" aria-hidden="true"></i>PDF</a>`);
       }
       const tipo = cobranca.tem_boleto && cobranca.pix_copia_cola ? "Boleto + Pix PayIp" : cobranca.tem_boleto ? "Boleto PayIp" : "Pix PayIp";
       return `<div class="cliente-payip w-100"><div class="cliente-acoes"><span class="cliente-tag" data-tom="info"><i class="bi bi-lightning-charge" aria-hidden="true"></i>${tipo}</span>${botoes.join("")}</div>${paineis.join("")}</div>`;
@@ -188,7 +192,7 @@
 
     function clientesAcoesBoleto(cliente, boleto) {
       if (!boleto) return '<span class="cliente-tag" data-tom="neutral"><i class="bi bi-file-earmark-x" aria-hidden="true"></i>Sem boleto</span>';
-      if (boleto.origem === "payip") return clientesAcoesPayip(boleto);
+      if (boleto.origem === "payip") return clientesAcoesPayip(boleto, cliente);
       const copiar = boleto.linha_digitavel
         ? `<button class="btn btn-outline-secondary btn-sm cliente-copiar" type="button" data-linha="${escapeHtml(boleto.linha_digitavel)}" aria-label="Copiar linha digitável do boleto ${escapeHtml(boleto.nosso_numero)}"><i class="bi bi-clipboard me-1" aria-hidden="true"></i>Copiar linha digitável</button>`
         : "";

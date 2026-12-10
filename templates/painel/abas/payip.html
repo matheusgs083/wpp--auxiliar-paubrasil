@@ -1,4 +1,59 @@
       <div class="tab-pane fade" id="payipPane" role="tabpanel" aria-labelledby="payipTab" tabindex="0">
+        <section class="panel-card p-3 mb-3" id="payipDocPanel">
+          <div class="d-flex flex-wrap gap-2 align-items-center justify-content-between mb-3">
+            <div>
+              <h2 class="h6 fw-bold mb-1"><i class="bi bi-file-earmark-pdf me-2 text-primary"></i>Documentos de cobrança em lote</h2>
+              <div class="form-text">Gera um PDF com um Documento de Cobrança por página (boleto, Pix e canhoto), direto da API da PayIp. Sem MFA e sem esperar e-mail. Cobranças já pagas ficam de fora.</div>
+            </div>
+            <span class="pill" id="payipDocStatus">Pronto para gerar</span>
+          </div>
+          <form id="payipDocForm" class="row g-2 align-items-end" novalidate>
+            <div class="col-6 col-md-2">
+              <label class="form-label small fw-semibold mb-1" for="payipDocFilial">Revenda</label>
+              <select id="payipDocFilial" class="form-select form-select-sm" required>
+                <option value="3">Patos</option>
+                <option value="4">Sumé</option>
+                <option value="5">Guarabira</option>
+              </select>
+            </div>
+            <div class="col-6 col-md-2">
+              <label class="form-label small fw-semibold mb-1" for="payipDocMapa">Mapa</label>
+              <input id="payipDocMapa" class="form-control form-control-sm mono" inputmode="numeric" placeholder="97920">
+            </div>
+            <div class="col-6 col-md-2">
+              <label class="form-label small fw-semibold mb-1" for="payipDocCliente">Cliente (código)</label>
+              <input id="payipDocCliente" class="form-control form-control-sm mono" inputmode="numeric" placeholder="11613">
+            </div>
+            <div class="col-6 col-md-3">
+              <label class="form-label small fw-semibold mb-1" for="payipDocVencDe">Vencimento de / até</label>
+              <div class="input-group input-group-sm">
+                <input id="payipDocVencDe" type="date" class="form-control" aria-label="Vencimento de">
+                <input id="payipDocVencAte" type="date" class="form-control" aria-label="Vencimento até">
+              </div>
+            </div>
+            <div class="col-12 col-md-3">
+              <label class="form-label small fw-semibold mb-1" for="payipDocCriadoDe">Criadas de / até</label>
+              <div class="input-group input-group-sm">
+                <input id="payipDocCriadoDe" type="date" class="form-control" aria-label="Criadas de">
+                <input id="payipDocCriadoAte" type="date" class="form-control" aria-label="Criadas até">
+              </div>
+            </div>
+            <div class="col-12 col-md-9">
+              <label class="form-label small fw-semibold mb-1" for="payipDocNotas">Notas fiscais</label>
+              <textarea id="payipDocNotas" class="form-control form-control-sm mono" rows="2" placeholder="Uma ou mais NFs, separadas por espaço, vírgula ou linha (até 60)"></textarea>
+            </div>
+            <div class="col-12 col-md-3 d-flex gap-2">
+              <button type="submit" class="btn btn-primary btn-sm flex-grow-1" id="payipDocGerarBtn"><i class="bi bi-lightning-charge me-1"></i>Gerar PDF</button>
+              <button type="button" class="btn btn-outline-success btn-sm" id="payipDocBaixarBtn" hidden><i class="bi bi-download me-1"></i>Baixar</button>
+            </div>
+          </form>
+          <div class="form-text mt-2">Use pelo menos um filtro. Os filtros se somam (ex.: mapa + vencimento). Ritmo: cerca de 20 cobranças por minuto (limite da PayIp).</div>
+          <div class="mt-3" id="payipDocProgressoArea" hidden>
+            <div class="d-flex justify-content-between small mb-1"><span id="payipDocEtapa">-</span><span id="payipDocContagem" class="mono">-</span></div>
+            <div class="progress" role="progressbar" aria-label="Progresso do lote" aria-valuemin="0" aria-valuemax="100" id="payipDocBarra" style="height:8px"><div class="progress-bar" style="width:0%"></div></div>
+            <ul class="small text-warning-emphasis mt-2 mb-0 ps-3" id="payipDocPulados"></ul>
+          </div>
+        </section>
         <section class="panel-card p-3 mb-3" id="payipGeneratedBatchesPanel">
           <div class="d-flex flex-wrap gap-2 align-items-center justify-content-between mb-3">
             <div>

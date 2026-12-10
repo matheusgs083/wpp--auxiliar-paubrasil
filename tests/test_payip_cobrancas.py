@@ -53,7 +53,9 @@ class _PayipFalsa:
             if self.status_lista != 200:
                 return self.status_lista, {"Retry-After": "12"}, {"statusCode": self.status_lista}
             return 200, {}, _lista()
-        return 200, {}, _detalhe(url.rsplit("/", 1)[1])
+        pid = url.rsplit("/", 1)[1]
+        da_lista = next((item for item in _lista()["data"] if item["id"] == pid), {})
+        return 200, {}, {**da_lista, **_detalhe(pid)}  # o detalhe traz os campos da lista
 
 
 def _cliente(transporte, relogio=None, limite=25):

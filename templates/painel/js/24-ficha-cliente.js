@@ -187,8 +187,8 @@
           const acoes = t.pago_payip
             ? clientesTag(t.situacao_boleto || "Pago na PayIp", "ok", "bi-check2-circle")
             // Boleto e Pix da mesma cobrança PayIp aparecem juntos; só Pix na PayIp fica ao lado do boleto do painel.
-            : t.boleto ? clientesAcoesBoleto(c, t.boleto) + (t.pix_payip ? clientesAcoesPayip(t.pix_payip) : "")
-            : t.pix_payip ? clientesAcoesPayip(t.pix_payip)
+            : t.boleto ? clientesAcoesBoleto(c, t.boleto) + (t.pix_payip ? clientesAcoesPayip(t.pix_payip, c) : "")
+            : t.pix_payip ? clientesAcoesPayip(t.pix_payip, c)
             : clientesTag(t.situacao_boleto || "Sem boleto", "neutral", "bi-file-earmark-x");
           return `<article class="ficha-item" data-situacao="${escapeHtml(t.situacao)}">
               <div class="ficha-item-topo"><strong class="mono">NF ${escapeHtml(t.nota_fiscal || "-")}</strong>${clientesTag(s.rotulo, s.tom, s.icone)}</div>

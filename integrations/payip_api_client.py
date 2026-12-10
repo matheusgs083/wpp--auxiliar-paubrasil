@@ -157,6 +157,27 @@ class PayipApiClient:
             self._token_expira = self._relogio() + max(30, validade - 30)
         return token
 
+    def aguardar_vaga(self, *, reserva: int = 0, limite_espera: float = 70.0, dormir: Callable[[float], None] = time.sleep) -> None:
+        """Espera até sobrar vaga no limite por minuto, deixando ``reserva`` vagas livres.
+
+        Para trabalhos em lote: em vez de falhar com 429, esperam a vez e deixam
+        espaço para as fichas abertas no painel ao mesmo tempo.
+        """
+        teto = max(1, self._limite - max(0, reserva))
+        esperado = 0.0
+        while True:
+            with self._lock:
+                agora = self._relogio()
+                while self._chamadas and agora - self._chamadas[0] >= 60:
+                    self._chamadas.popleft()
+                if len(self._chamadas) < teto:
+                    return
+                espera = max(0.2, 60 - (agora - self._chamadas[0]) + 0.1)
+            if esperado + espera > limite_espera:
+                raise PayipApiError("Limite de consultas à PayIp atingido; tente em instantes.", status_code=429, retry_after=int(espera) + 1)
+            dormir(espera)
+            esperado += espera
+
     def _reservar_chamada(self) -> None:
         with self._lock:
             agora = self._relogio()

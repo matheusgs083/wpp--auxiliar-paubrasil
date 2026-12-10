@@ -97,26 +97,45 @@ class PayipCobrancasService:
     def detalhar(self, filial: str, cobranca: dict[str, Any]) -> dict[str, Any]:
         """Acrescenta linha digitável, código de barras, Pix e QR code à cobrança."""
         empresa = self.client.company_id(filial)
-        chave = ("detalhe", empresa, cobranca["payment_id"])
+        return _com_detalhe(cobranca, self._detalhe(empresa, cobranca["payment_id"]))
+
+    def completa(self, filial: str, payment_id: str) -> dict[str, Any]:
+        """Cobrança pelo id, já com o detalhe (para o PDF da ficha)."""
+        empresa = self.client.company_id(filial)
+        if not empresa:
+            raise PayipApiError("Revenda sem empresa PayIp configurada.", status_code=404)
+        detalhe = self._detalhe(empresa, payment_id)
+        return _com_detalhe(_cobranca(detalhe), detalhe)
+
+    def listar(self, filial: str, filtros: dict[str, Any], *, max_itens: int = 500, antes_de_cada: Callable[[], None] | None = None) -> list[dict[str, Any]]:
+        """Todas as páginas de uma consulta filtrada (lote de PDFs), sem cache e sem canceladas."""
+        empresa = self.client.company_id(filial)
+        if not empresa:
+            raise PayipApiError("Revenda sem empresa PayIp configurada.", status_code=404)
+        itens: list[dict[str, Any]] = []
+        pagina = 1
+        while len(itens) < max_itens:
+            if antes_de_cada:
+                antes_de_cada()
+            resposta = self._chamar(lambda: self.client.list_payments(empresa, **filtros, pageSize=100, page=pagina))
+            dados = [item for item in resposta.get("data") or [] if isinstance(item, dict)]
+            for item in dados:
+                if str(item.get("status") or "").upper() not in STATUS_CANCELADOS and item.get("id"):
+                    itens.append(_cobranca(item))
+            total = resposta.get("total")
+            if len(dados) < 100 or (isinstance(total, int) and pagina * 100 >= total):
+                break
+            pagina += 1
+        return itens[:max_itens]
+
+    def _detalhe(self, empresa: str, payment_id: str) -> dict[str, Any]:
+        chave = ("detalhe", empresa, payment_id)
         detalhe = self._do_cache(chave, self._ttl_detalhe)
         if detalhe is None:
-            detalhe = self._chamar(lambda: self.client.get_payment(empresa, cobranca["payment_id"]))
+            detalhe = self._chamar(lambda: self.client.get_payment(empresa, payment_id))
             self._guardar(chave, detalhe)
-        qr = detalhe.get("qrCode") if isinstance(detalhe.get("qrCode"), dict) else {}
-        boleto = detalhe.get("billet") if isinstance(detalhe.get("billet"), dict) else {}
-        linha = _digitos(boleto.get("bankLine"))
-        pix = str(qr.get("emv") or boleto.get("pixEmv") or "")
-        return {
-            **cobranca,
-            "linha_digitavel": linha,
-            "codigo_barras": _digitos(boleto.get("barCode")),
-            "boleto_status": str(boleto.get("billetStatus") or boleto.get("status") or ""),
-            "pix_copia_cola": pix,
-            "pix_qr_imagem": _qr_imagem(pix),
-            "qr_code_url": _url_https(qr.get("url")),
-            "tem_boleto": bool(linha),
-            "detalhado": True,
-        }
+        return detalhe
+
 
     # ---------------------------------------------------------------- falhas
     def _chamar(self, chamada: Callable[[], Any]) -> Any:
@@ -128,7 +147,7 @@ class PayipCobrancasService:
         try:
             return chamada()
         except PayipApiError as exc:
-            if exc.status_code != 404:  # 404 é só aquela cobrança
+            if exc.status_code not in (400, 404):  # 400/404 são só daquela consulta, não da PayIp
                 pausa = max(PAUSA_APOS_FALHA_SEGUNDOS, int(exc.retry_after or 0))
                 with self._lock:
                     self._pausa_ate = self._relogio() + pausa
@@ -149,6 +168,25 @@ class PayipCobrancasService:
             if len(self._cache) > 2000:
                 self._cache.clear()
             self._cache[chave] = (self._relogio(), valor)
+
+
+
+def _com_detalhe(cobranca: dict[str, Any], detalhe: dict[str, Any]) -> dict[str, Any]:
+    qr = detalhe.get("qrCode") if isinstance(detalhe.get("qrCode"), dict) else {}
+    boleto = detalhe.get("billet") if isinstance(detalhe.get("billet"), dict) else {}
+    linha = _digitos(boleto.get("bankLine"))
+    pix = str(qr.get("emv") or boleto.get("pixEmv") or "")
+    return {
+        **cobranca,
+        "linha_digitavel": linha,
+        "codigo_barras": _digitos(boleto.get("barCode")),
+        "boleto_status": str(boleto.get("billetStatus") or boleto.get("status") or ""),
+        "pix_copia_cola": pix,
+        "pix_qr_imagem": _qr_imagem(pix),
+        "qr_code_url": _url_https(qr.get("url")),
+        "tem_boleto": bool(linha),
+        "detalhado": True,
+    }
 
 
 def _qr_imagem(texto: str) -> str:
@@ -179,6 +217,8 @@ def _cobranca(item: dict[str, Any]) -> dict[str, Any]:
     valor = _decimal(item.get("amount"))
     forma = item.get("paymentShape") if isinstance(item.get("paymentShape"), dict) else {}
     metodo = item.get("paymentMethod") if isinstance(item.get("paymentMethod"), dict) else {}
+    cliente = item.get("client") if isinstance(item.get("client"), dict) else {}
+    detalhes = item.get("amountDetails") if isinstance(item.get("amountDetails"), dict) else {}
     return {
         "origem": "payip",
         "payment_id": str(item.get("id") or ""),
@@ -194,6 +234,12 @@ def _cobranca(item: dict[str, Any]) -> dict[str, Any]:
         "metodo": str(metodo.get("name") or ""),
         "nosso_numero": "",
         "num_documento": str(item.get("externalId") or ""),
+        "cliente_nome": str(cliente.get("name") or "").strip(),
+        "cliente_documento": _documento(cliente.get("taxPayerId")),
+        "cliente_codigo": str(cliente.get("code") or "").strip(),
+        "valor_original": _valor_detalhe(detalhes, "originalAmount", "original", "baseAmount", "principal"),
+        "multa": _valor_detalhe(detalhes, "fine", "fineAmount", "penalty", "penaltyAmount"),
+        "juros": _valor_detalhe(detalhes, "interest", "interestAmount"),
         "linha_digitavel": "",
         "pix_copia_cola": "",
         "qr_code_url": "",
@@ -230,6 +276,29 @@ def _dinheiro(valor: Decimal) -> str:
         grupos.insert(0, inteiro[-3:])
         inteiro = inteiro[:-3]
     return f"{'.'.join(grupos) or '0'},{centavos}"
+
+
+def _valor_detalhe(detalhes: dict[str, Any], *chaves: str) -> str:
+    """Valor de ``amountDetails`` quando a PayIp manda (o formato não está no contrato)."""
+    for chave in chaves:
+        valor = detalhes.get(chave)
+        if isinstance(valor, dict):
+            valor = valor.get("amount", valor.get("value"))
+        if isinstance(valor, (int, float, str)) and str(valor).strip():
+            try:
+                return _dinheiro(Decimal(str(valor)).quantize(Decimal("0.01")))
+            except (InvalidOperation, ValueError):
+                continue
+    return ""
+
+
+def _documento(valor: Any) -> str:
+    d = _digitos(valor)
+    if len(d) == 11:
+        return f"{d[:3]}.{d[3:6]}.{d[6:9]}-{d[9:]}"
+    if len(d) == 14:
+        return f"{d[:2]}.{d[2:5]}.{d[5:8]}/{d[8:12]}-{d[12:]}"
+    return str(valor or "").strip()
 
 
 def _digitos(valor: Any) -> str:

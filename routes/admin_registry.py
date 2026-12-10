@@ -25,6 +25,7 @@ from bot_api.routes.admin_liga_entrega import create_admin_liga_entrega_router
 from bot_api.routes.admin_panel import create_admin_panel_router
 from bot_api.routes.admin_panel_vendedores_lote import create_admin_panel_vendedores_lote_router
 from bot_api.routes.admin_payip import create_admin_payip_router
+from bot_api.routes.admin_payip_documentos import create_admin_payip_documentos_router
 from bot_api.routes.admin_clientes import create_admin_clientes_router
 from bot_api.routes.admin_alimentacao import create_admin_alimentacao_router
 from bot_api.routes.admin_colaboradores import create_admin_colaboradores_router
@@ -75,6 +76,7 @@ def build_admin_route_registrars(deps: dict[str, Any]) -> tuple[RouteRegistrar, 
         lambda app: _register_admin_conferencia_routes(app, deps=deps),
         lambda app: _register_admin_protestos_routes(app, deps=deps),
         lambda app: _register_admin_payip_routes(app, deps=deps),
+        lambda app: _register_admin_payip_documentos_routes(app, deps=deps),
         lambda app: _register_admin_pedidos_routes(app, deps=deps),
         lambda app: _register_admin_clientes_routes(app, deps=deps),
         lambda app: _register_admin_rota_financeira_routes(app, deps=deps),
@@ -321,6 +323,7 @@ def _register_admin_clientes_routes(app: FastAPI, *, deps: dict[str, Any]) -> No
             devolucoes_justificativas_service=deps.get("devolucoes_justificativas_service"),
             dcondicoes_import_service=deps.get("dcondicoes_import_service"),
             payip_cobrancas_service=_payip_cobrancas(deps),
+            payip_documentos_service=_payip_documentos(deps),
         )
     )
 
@@ -332,6 +335,42 @@ def _payip_cobrancas(deps: dict[str, Any]) -> Any | None:
 
         deps["payip_cobrancas_service"] = PayipCobrancasService.from_env()
     return deps["payip_cobrancas_service"]
+
+
+def _payip_documentos(deps: dict[str, Any]) -> Any | None:
+    """PDFs "Documento de Cobrança" da PayIp (um ou em lote), montados pela API oficial."""
+    if "payip_documentos_service" not in deps:
+        cobrancas = _payip_cobrancas(deps)
+        if cobrancas is None:
+            deps["payip_documentos_service"] = None
+        else:
+            from bot_api.services.payip_documentos_service import PayipDocumentosService
+
+            deps["payip_documentos_service"] = PayipDocumentosService(cobrancas)
+    return deps["payip_documentos_service"]
+
+
+def _register_admin_payip_documentos_routes(app: FastAPI, *, deps: dict[str, Any]) -> None:
+    service = _payip_documentos(deps)
+    if service is None:
+        return
+    # Mesmo escopo de revendas do restante da aba PayIp.
+    lotes_antigos = getattr(deps.get("list_payip_generated_batches"), "__self__", None)
+
+    def checar_filial(filial: str, context: dict[str, Any] | None) -> None:
+        if lotes_antigos is not None and hasattr(lotes_antigos, "_ensure_filial_allowed"):
+            lotes_antigos._ensure_filial_allowed(filial, context)
+
+    app.include_router(
+        create_admin_payip_documentos_router(
+            service=service,
+            require_admin_panel_auth=deps["require_admin_panel_auth"],
+            require_admin_panel_feature=deps["require_admin_panel_feature"],
+            checar_filial=checar_filial,
+            record_security_event=deps["record_security_event"],
+            record_admin_panel_action=deps.get("record_admin_panel_action"),
+        )
+    )
 
 
 def _register_admin_rota_financeira_routes(app: FastAPI, *, deps: dict[str, Any]) -> None:

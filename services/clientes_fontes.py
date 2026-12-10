@@ -17,7 +17,7 @@ from bot_api.commercial_scope import normalize_numeric_code
 from bot_api.services.clientes_escopo import EscopoClientes
 
 MAX_DETALHES_PAYIP = 8
-DETALHES_PAYIP_JUNTOS = 4
+DETALHES_PAYIP_JUNTOS = 2  # a PayIp pede consultas em sequência; 2 juntas é o máximo que ela aceita em outras rotas
 
 
 def _fonte(disponivel: bool, mensagem: str = "") -> dict[str, Any]:

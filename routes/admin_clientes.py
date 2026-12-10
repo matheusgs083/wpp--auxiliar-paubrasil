@@ -53,6 +53,7 @@ def create_admin_clientes_router(
     devolucoes_justificativas_service: Any | None = None,
     dcondicoes_import_service: Any | None = None,
     payip_cobrancas_service: Any | None = None,
+    payip_documentos_service: Any | None = None,
     hoje: Callable[[], date] = date.today,
 ) -> APIRouter:
     router = APIRouter()
@@ -255,6 +256,44 @@ def create_admin_clientes_router(
             content=record.pdf_bytes,
             media_type="application/pdf",
             headers={"Content-Disposition": f'inline; filename="{nome}"', "Cache-Control": "private, no-store"},
+        )
+
+    @router.get("/api/admin/clientes/{filial}/{cliente}/payip/{payment_id}/pdf")
+    def payip_documento_pdf(
+        request: Request,
+        filial: str,
+        cliente: str,
+        payment_id: str,
+        authorization: str | None = Header(default=None),
+        x_api_token: str | None = Header(default=None),
+        x_admin_token: str | None = Header(default=None),
+    ) -> Response:
+        """Documento de Cobrança (PDF) de uma cobrança da PayIp do cliente."""
+        context, escopo = autenticar(request, authorization, x_api_token, x_admin_token, aceita_rota_financeira=True)
+        registro = cliente_autorizado(request, escopo, filial, cliente, "admin_clientes_payip_pdf")
+        filial_code = normalize_numeric_code(str(registro.filial))
+        cliente_code = normalize_numeric_code(str(registro.cod_pdv))
+        if payip_documentos_service is None:
+            raise HTTPException(status_code=404, detail="PayIp não configurada.")
+        try:
+            cobranca, conteudo = payip_documentos_service.pdf_da_cobranca(filial_code, payment_id)
+        except ValueError as exc:  # id inválido ou cobrança sem boleto/Pix
+            raise HTTPException(status_code=404, detail=str(exc) or "Cobrança não encontrada.") from exc
+        except Exception as exc:
+            codigo = getattr(exc, "status_code", 0)
+            if codigo in (400, 404):
+                raise HTTPException(status_code=404, detail="Cobrança não encontrada na PayIp.") from exc
+            raise HTTPException(status_code=503, detail=f"PayIp indisponível agora: {exc}") from exc
+        # A cobrança precisa ser deste cliente: o id vem do navegador.
+        if normalize_numeric_code(str(cobranca.get("cliente_codigo") or "")) != cliente_code:
+            negar(request, "admin_clientes_payip_pdf", filial_code, cliente_code)
+        nf = _so_digitos(cobranca.get("nota_fiscal")) or "sem-nf"
+        record_security_event(request, channel="api", event_type="admin_clientes_payip_pdf", decision="allowed", reason=f"filial={filial_code};cliente={cliente_code};nf={nf}")
+        registrar_acao(request, context, "abrir_documento_payip", filial=filial_code, cliente=cliente_code, nota_fiscal=nf)
+        return Response(
+            content=conteudo,
+            media_type="application/pdf",
+            headers={"Content-Disposition": f'inline; filename="documento-cobranca-{filial_code}-{cliente_code}-{nf}.pdf"', "Cache-Control": "private, no-store"},
         )
 
     return router

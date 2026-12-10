@@ -1,6 +1,7 @@
     function setupPayipPane() {
       const pane = document.getElementById("payipPane");
       if (!pane) return;
+      setupPayipDocumentos();
       [
         document.getElementById("payipImportPanel"),
         document.getElementById("payipBatchPanel")
@@ -758,3 +759,124 @@
         addLog(`Falha ao exportar lote PayIP: ${err.message}`, "err");
       }
     }
+
+    // ---------------------------------------------------------------- Documentos de cobrança (API oficial)
+    const payipDoc = { loteId: "", consultando: false };
+
+    function setupPayipDocumentos() {
+      const form = document.getElementById("payipDocForm");
+      if (!form || form.dataset.pronto) return;
+      form.dataset.pronto = "1";
+      const filiais = state.panel && Array.isArray(state.panel.filiais) ? state.panel.filiais.map(String) : [];
+      const select = document.getElementById("payipDocFilial");
+      if (select && filiais.length === 1 && [...select.options].some(o => o.value === filiais[0].replace(/^0+/, ""))) select.value = filiais[0].replace(/^0+/, "");
+      form.addEventListener("submit", event => { event.preventDefault(); gerarPayipDocumentos(); });
+      document.getElementById("payipDocBaixarBtn")?.addEventListener("click", baixarPayipDocumentos);
+    }
+
+    function payipDocValor(id) {
+      const el = document.getElementById(id);
+      return el ? String(el.value || "").trim() : "";
+    }
+
+    async function gerarPayipDocumentos() {
+      updateTokens();
+      const pedido = {
+        filial: payipDocValor("payipDocFilial"),
+        mapa: payipDocValor("payipDocMapa"),
+        cliente: payipDocValor("payipDocCliente"),
+        notas: payipDocValor("payipDocNotas"),
+        vencimento_de: payipDocValor("payipDocVencDe"),
+        vencimento_ate: payipDocValor("payipDocVencAte"),
+        criado_de: payipDocValor("payipDocCriadoDe"),
+        criado_ate: payipDocValor("payipDocCriadoAte")
+      };
+      const botao = document.getElementById("payipDocGerarBtn");
+      if (botao) botao.disabled = true;
+      document.getElementById("payipDocBaixarBtn").hidden = true;
+      try {
+        const resposta = await req("/api/admin/payip/documentos/lote", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(pedido), timeoutMs: 30000 });
+        payipDoc.loteId = resposta.lote.id;
+        renderPayipDocumentos(resposta.lote);
+        await acompanharPayipDocumentos();
+      } catch (err) {
+        payipDocStatus(err.message, "danger");
+        addLog(`Documentos PayIp: ${err.message}`, "err");
+      } finally {
+        if (botao) botao.disabled = false;
+      }
+    }
+
+    async function acompanharPayipDocumentos() {
+      if (payipDoc.consultando) return;
+      payipDoc.consultando = true;
+      try {
+        while (payipDoc.loteId) {
+          await new Promise(resolve => setTimeout(resolve, 2000));
+          const resposta = await req(`/api/admin/payip/documentos/lote/${encodeURIComponent(payipDoc.loteId)}`, { timeoutMs: 20000 });
+          renderPayipDocumentos(resposta.lote);
+          if (resposta.lote.situacao !== "andamento") {
+            if (resposta.lote.tem_pdf) await baixarPayipDocumentos();
+            break;
+          }
+        }
+      } catch (err) {
+        payipDocStatus(`Não consegui acompanhar o lote: ${err.message}`, "danger");
+      } finally {
+        payipDoc.consultando = false;
+      }
+    }
+
+    function payipDocStatus(texto, tom) {
+      const pill = document.getElementById("payipDocStatus");
+      if (!pill) return;
+      pill.textContent = texto;
+      pill.className = `pill ${tom || ""}`.trim();
+    }
+
+    function renderPayipDocumentos(lote) {
+      const area = document.getElementById("payipDocProgressoArea");
+      if (area) area.hidden = false;
+      const total = Number(lote.total || 0), feitos = Number(lote.feitos || 0);
+      const pct = total ? Math.round((feitos / total) * 100) : (lote.situacao === "andamento" ? 0 : 100);
+      const barra = document.getElementById("payipDocBarra");
+      if (barra) { barra.setAttribute("aria-valuenow", String(pct)); barra.firstElementChild.style.width = `${pct}%`; }
+      const etapa = document.getElementById("payipDocEtapa");
+      if (etapa) etapa.textContent = lote.etapa || "-";
+      const contagem = document.getElementById("payipDocContagem");
+      if (contagem) contagem.textContent = total ? `${feitos}/${total}${lote.situacao === "andamento" && lote.minutos_restantes ? ` · ~${lote.minutos_restantes} min` : ""}` : "-";
+      const pulados = document.getElementById("payipDocPulados");
+      if (pulados) pulados.innerHTML = (lote.pulados || []).slice(0, 30).map(p => `<li>${escapeHtml(p)}</li>`).join("");
+      if (lote.situacao === "andamento") payipDocStatus("Gerando...", "warn");
+      else if (lote.situacao === "pronto") payipDocStatus(`${lote.gerados} documento${lote.gerados === 1 ? "" : "s"} pronto${lote.gerados === 1 ? "" : "s"}`, "ok");
+      else payipDocStatus(lote.erro || "Parou", "danger");
+      document.getElementById("payipDocBaixarBtn").hidden = !lote.tem_pdf;
+    }
+
+    async function baixarPayipDocumentos() {
+      if (!payipDoc.loteId) return;
+      const headers = {};
+      if (state.tokens.api) headers["x-api-token"] = state.tokens.api;
+      if (state.tokens.admin) headers["x-admin-token"] = state.tokens.admin;
+      try {
+        const response = await fetch(`${CONFIG.api}/api/admin/payip/documentos/lote/${encodeURIComponent(payipDoc.loteId)}/pdf`, { credentials: "same-origin", headers });
+        if (!response.ok) {
+          const erro = await response.json().catch(() => null);
+          throw new Error(erro && erro.detail ? erro.detail : `HTTP ${response.status}`);
+        }
+        const blob = await response.blob();
+        const nome = ((response.headers.get("content-disposition") || "").match(/filename="?([^";]+)"?/i) || [])[1] || "documentos-cobranca-payip.pdf";
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement("a");
+        link.href = url;
+        link.download = nome;
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        addLog("Documentos de cobrança PayIp baixados.", "ok");
+      } catch (err) {
+        addLog(`Falha ao baixar os documentos PayIp: ${err.message}`, "err");
+      }
+    }
+
