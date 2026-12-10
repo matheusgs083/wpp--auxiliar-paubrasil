@@ -183,13 +183,13 @@
         const c = fichaUi.cliente || {};
         return `<div class="ficha-lista">${titulos.map(t => {
           const s = CLIENTES_SITUACAO[t.situacao] || CLIENTES_SITUACAO.sem_data;
-          const acoes = t.boleto ? clientesAcoesBoleto(c, t.boleto) : clientesTag(t.situacao_boleto || "Sem boleto", "neutral", "bi-file-earmark-x");
+          const acoes = (t.boleto ? clientesAcoesBoleto(c, t.boleto) : clientesTag(t.situacao_boleto || "Sem boleto", "neutral", "bi-file-earmark-x")) + (t.pix_payip ? clientesAcoesPayip(t.pix_payip) : "");
           return `<article class="ficha-item" data-situacao="${escapeHtml(t.situacao)}">
               <div class="ficha-item-topo"><strong class="mono">NF ${escapeHtml(t.nota_fiscal || "-")}</strong>${clientesTag(s.rotulo, s.tom, s.icone)}</div>
               ${fichaFatos([["Emissão", t.emissao], ["Vencimento", t.vencimento], ["Dias", t.dias === null || t.dias === undefined ? "-" : t.dias < 0 ? `${-t.dias} de atraso` : t.dias], ["Original", formatMoneyText(t.valor_original)], ["Pendente", formatMoneyText(t.valor_pendente)], ["Corrigido", formatMoneyText(t.valor_corrigido)]])}
               <div class="ficha-item-acoes">${acoes}</div>
             </article>`;
-        }).join("")}</div>${bloco.dados && bloco.dados.boletos_disponivel === false ? '<div class="small text-warning-emphasis mt-2">Os boletos não puderam ser carregados agora.</div>' : ""}`;
+        }).join("")}</div>${bloco.dados && bloco.dados.boletos_disponivel === false ? '<div class="small text-warning-emphasis mt-2">Os boletos não puderam ser carregados agora.</div>' : ""}${bloco.dados && bloco.dados.payip && bloco.dados.payip.configurada && bloco.dados.payip.mensagem ? `<div class="small text-warning-emphasis mt-2">${escapeHtml(bloco.dados.payip.mensagem)}</div>` : ""}`;
       },
       credito(d) {
         const disponivel = d.limite_disponivel ? `${formatMoneyText(d.limite_disponivel)}${d.limite_disponivel_calculado ? " (calculado)" : ""}` : "-";

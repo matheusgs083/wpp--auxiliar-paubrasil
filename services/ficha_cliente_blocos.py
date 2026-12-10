@@ -24,6 +24,7 @@ from bot_api.services.clientes_fontes import (
     _cadastro_completo,
     _carregar_boletos,
     _carregar_comodatos,
+    _aplicar_cobrancas_payip,
     _carregar_titulos,
     _cruzar_titulos_boletos,
     _decimal,
@@ -77,6 +78,7 @@ class Fontes:
     giro_equipamentos: Any | None = None
     condicoes: Any | None = None
     coordenadas: Any | None = None
+    payip: Any | None = None  # PayipCobrancasService (API oficial); None = não configurada
 
 
 def montar_bloco(nome: str, cliente: ClienteAutorizado, fontes: Fontes, *, hoje: date) -> dict[str, Any]:
@@ -132,8 +134,11 @@ def bloco_titulos(cliente: ClienteAutorizado, fontes: Fontes, hoje: date) -> dic
     boletos = _carregar_boletos(fontes.boletos, cliente.filial, cliente.cliente, cliente.escopo)
     titulos = financeiro["titulos"]
     _cruzar_titulos_boletos(titulos, boletos["itens"])
+    payip = _aplicar_cobrancas_payip(fontes.payip, cliente.filial, cliente.cliente, titulos)
     for item in titulos:
-        if item["boleto"] is not None:
+        if item["boleto"] is not None and item["boleto"].get("origem") == "payip":
+            item["situacao_boleto"] = "Boleto PayIp"
+        elif item["boleto"] is not None:
             item["situacao_boleto"] = "Boleto disponível"
         elif boletos["fonte"]["disponivel"]:
             item["situacao_boleto"] = SITUACAO_BOLETO_SEM_VINCULO
@@ -146,8 +151,12 @@ def bloco_titulos(cliente: ClienteAutorizado, fontes: Fontes, hoje: date) -> dic
     resumo = f"R$ {_dinheiro(total)} em {len(titulos)} título{'s' if len(titulos) != 1 else ''}, {vencidos} vencido{'s' if vencidos != 1 else ''}"
     return _bloco(
         "titulos", titulo, estado="ok", resumo=resumo,
-        dados={"titulos": titulos, "total_pendente": _dinheiro(total), "vencidos": vencidos, "boletos_disponivel": boletos["fonte"]["disponivel"]},
-        fonte="12.06.01 + 03.02.06", atualizado_em=financeiro.get("atualizado_em"),
+        dados={
+            "titulos": titulos, "total_pendente": _dinheiro(total), "vencidos": vencidos,
+            "boletos_disponivel": boletos["fonte"]["disponivel"], "payip": payip,
+        },
+        fonte="12.06.01 + 03.02.06 + PayIp" if payip.get("disponivel") else "12.06.01 + 03.02.06",
+        atualizado_em=financeiro.get("atualizado_em"),
     )
 
 

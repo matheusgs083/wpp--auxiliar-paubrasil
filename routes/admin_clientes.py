@@ -52,6 +52,7 @@ def create_admin_clientes_router(
     compras_030237_service: Any | None = None,
     devolucoes_justificativas_service: Any | None = None,
     dcondicoes_import_service: Any | None = None,
+    payip_cobrancas_service: Any | None = None,
     hoje: Callable[[], date] = date.today,
 ) -> APIRouter:
     router = APIRouter()
@@ -68,6 +69,7 @@ def create_admin_clientes_router(
         compras=compras_030237_service,
         justificativas=devolucoes_justificativas_service,
         condicoes=dcondicoes_import_service,
+        payip=payip_cobrancas_service,
     )
 
     def autenticar(

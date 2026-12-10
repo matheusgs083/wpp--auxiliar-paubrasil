@@ -1,0 +1,182 @@
+"""Cobranças da PayIp (API oficial) para a ficha do cliente.
+
+``abertas`` lista as cobranças ainda não pagas de um cliente (uma chamada) e
+``detalhar`` busca, só para as que interessam, a linha digitável, o Pix copia e
+cola e o QR code (uma chamada cada). As duas respostas ficam em cache curto,
+porque a PayIp aceita 30 consultas por minuto somando todo o sistema.
+"""
+
+from __future__ import annotations
+
+import logging
+import threading
+import time
+from collections.abc import Callable
+from datetime import datetime, timedelta, timezone
+from decimal import Decimal, InvalidOperation
+from typing import Any
+
+from bot_api.integrations.payip_api_client import PayipApiClient, PayipApiConfig, PayipApiError
+
+logger = logging.getLogger(__name__)
+
+FUSO_LOCAL = timezone(timedelta(hours=-3))
+STATUS_FECHADOS = {"PAID", "CANCELED", "CANCELLED", "REFUNDED", "DELETED"}
+CACHE_LISTA_SEGUNDOS = 120
+CACHE_DETALHE_SEGUNDOS = 600
+MAX_DETALHES_POR_FICHA = 8
+
+
+class PayipCobrancasService:
+    def __init__(
+        self,
+        client: PayipApiClient,
+        *,
+        relogio: Callable[[], float] = time.monotonic,
+        cache_lista: int = CACHE_LISTA_SEGUNDOS,
+        cache_detalhe: int = CACHE_DETALHE_SEGUNDOS,
+    ) -> None:
+        self.client = client
+        self._relogio = relogio
+        self._ttl_lista = cache_lista
+        self._ttl_detalhe = cache_detalhe
+        self._cache: dict[tuple[str, ...], tuple[float, Any]] = {}
+        self._lock = threading.Lock()
+
+    @classmethod
+    def from_env(cls) -> PayipCobrancasService | None:
+        config = PayipApiConfig.from_env()
+        return cls(PayipApiClient(config)) if config.enabled else None
+
+    def status(self) -> dict[str, Any]:
+        return {"ready": self.client.config.enabled}
+
+    def abertas(self, filial: str, cliente: str) -> list[dict[str, Any]]:
+        """Cobranças em aberto do cliente na filial. Erros da PayIp sobem como PayipApiError."""
+        empresa = self.client.company_id(filial)
+        codigo = str(cliente or "").strip().lstrip("0")
+        if not empresa or not codigo:
+            return []
+        chave = ("lista", empresa, codigo)
+        guardado = self._do_cache(chave, self._ttl_lista)
+        if guardado is not None:
+            return guardado
+        resposta = self.client.list_payments(empresa, code=codigo, pageSize=100, page=1)
+        itens = [
+            _cobranca(item)
+            for item in resposta.get("data") or []
+            if isinstance(item, dict) and _em_aberto(item)
+        ]
+        itens = [item for item in itens if item["payment_id"]]
+        self._guardar(chave, itens)
+        return itens
+
+    def detalhar(self, filial: str, cobranca: dict[str, Any]) -> dict[str, Any]:
+        """Acrescenta linha digitável, código de barras, Pix e QR code à cobrança."""
+        empresa = self.client.company_id(filial)
+        chave = ("detalhe", empresa, cobranca["payment_id"])
+        detalhe = self._do_cache(chave, self._ttl_detalhe)
+        if detalhe is None:
+            detalhe = self.client.get_payment(empresa, cobranca["payment_id"])
+            self._guardar(chave, detalhe)
+        qr = detalhe.get("qrCode") if isinstance(detalhe.get("qrCode"), dict) else {}
+        boleto = detalhe.get("billet") if isinstance(detalhe.get("billet"), dict) else {}
+        linha = _digitos(boleto.get("bankLine"))
+        return {
+            **cobranca,
+            "linha_digitavel": linha,
+            "codigo_barras": _digitos(boleto.get("barCode")),
+            "boleto_status": str(boleto.get("billetStatus") or boleto.get("status") or ""),
+            "pix_copia_cola": str(qr.get("emv") or boleto.get("pixEmv") or ""),
+            "qr_code_url": _url_https(qr.get("url")),
+            "tem_boleto": bool(linha),
+            "detalhado": True,
+        }
+
+    # ---------------------------------------------------------------- cache
+    def _do_cache(self, chave: tuple[str, ...], ttl: int) -> Any | None:
+        with self._lock:
+            guardado = self._cache.get(chave)
+            if guardado and self._relogio() - guardado[0] < ttl:
+                return guardado[1]
+        return None
+
+    def _guardar(self, chave: tuple[str, ...], valor: Any) -> None:
+        with self._lock:
+            if len(self._cache) > 2000:
+                self._cache.clear()
+            self._cache[chave] = (self._relogio(), valor)
+
+
+def _em_aberto(item: dict[str, Any]) -> bool:
+    return str(item.get("status") or "").upper() not in STATUS_FECHADOS and not item.get("paidDate")
+
+
+def _cobranca(item: dict[str, Any]) -> dict[str, Any]:
+    valor = _decimal(item.get("amount"))
+    forma = item.get("paymentShape") if isinstance(item.get("paymentShape"), dict) else {}
+    metodo = item.get("paymentMethod") if isinstance(item.get("paymentMethod"), dict) else {}
+    return {
+        "origem": "payip",
+        "payment_id": str(item.get("id") or ""),
+        "nota_fiscal": str(item.get("invoice") or item.get("externalId") or ""),
+        "mapa": str(item.get("map") or ""),
+        "status": str(item.get("status") or ""),
+        "vencimento": _data_local(item.get("dueDate")),
+        "valor": _dinheiro(valor),
+        "valor_centavos": int((valor * 100).to_integral_value()),
+        "forma": str(forma.get("name") or ""),
+        "metodo": str(metodo.get("name") or ""),
+        "nosso_numero": "",
+        "num_documento": str(item.get("externalId") or ""),
+        "linha_digitavel": "",
+        "pix_copia_cola": "",
+        "qr_code_url": "",
+        "tem_boleto": False,
+        "detalhado": False,
+    }
+
+
+def _data_local(valor: Any) -> str:
+    """ISO UTC da PayIp -> dd/mm/aaaa no horário de Brasília (vencimento 03:00Z = o próprio dia)."""
+    texto = str(valor or "").strip()
+    if not texto:
+        return ""
+    try:
+        momento = datetime.fromisoformat(texto.replace("Z", "+00:00"))
+    except ValueError:
+        return ""
+    if momento.tzinfo is None:
+        momento = momento.replace(tzinfo=timezone.utc)
+    return momento.astimezone(FUSO_LOCAL).strftime("%d/%m/%Y")
+
+
+def _decimal(valor: Any) -> Decimal:
+    try:
+        return Decimal(str(valor if valor is not None else "0")).quantize(Decimal("0.01"))
+    except (InvalidOperation, ValueError):
+        return Decimal("0.00")
+
+
+def _dinheiro(valor: Decimal) -> str:
+    inteiro, _, centavos = f"{valor:.2f}".partition(".")
+    grupos = []
+    while inteiro:
+        grupos.insert(0, inteiro[-3:])
+        inteiro = inteiro[:-3]
+    return f"{'.'.join(grupos) or '0'},{centavos}"
+
+
+def _digitos(valor: Any) -> str:
+    return "".join(ch for ch in str(valor or "") if ch.isdigit())
+
+
+def _url_https(valor: Any) -> str:
+    texto = str(valor or "").strip()
+    if not texto:
+        return ""
+    if texto.startswith("https://"):
+        return texto
+    if "://" not in texto:
+        return f"https://{texto}"
+    return ""

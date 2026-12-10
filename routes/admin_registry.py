@@ -320,8 +320,18 @@ def _register_admin_clientes_routes(app: FastAPI, *, deps: dict[str, Any]) -> No
             compras_030237_service=deps.get("compras_030237_service"),
             devolucoes_justificativas_service=deps.get("devolucoes_justificativas_service"),
             dcondicoes_import_service=deps.get("dcondicoes_import_service"),
+            payip_cobrancas_service=_payip_cobrancas(deps),
         )
     )
+
+
+def _payip_cobrancas(deps: dict[str, Any]) -> Any | None:
+    """Cobranças pela API oficial da PayIp: só existe com PAYIP_API_CLIENT_ID/SECRET no .env."""
+    if "payip_cobrancas_service" not in deps:
+        from bot_api.services.payip_cobrancas_service import PayipCobrancasService
+
+        deps["payip_cobrancas_service"] = PayipCobrancasService.from_env()
+    return deps["payip_cobrancas_service"]
 
 
 def _register_admin_rota_financeira_routes(app: FastAPI, *, deps: dict[str, Any]) -> None:

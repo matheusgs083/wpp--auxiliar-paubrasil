@@ -108,8 +108,23 @@
       return `${CONFIG.endpoints.clientes.ficha}/${encodeURIComponent(cliente.filial)}/${encodeURIComponent(cliente.cliente)}/boletos/${encodeURIComponent(boleto.nosso_numero)}/pdf`;
     }
 
+    // Cobrança da PayIp (API oficial): linha digitável, Pix copia e cola e QR code.
+    // Não há PDF pela API, então o botão de PDF fica só para o boleto do painel.
+    function clientesAcoesPayip(cobranca) {
+      if (!cobranca) return "";
+      const id = escapeHtml(cobranca.nota_fiscal || cobranca.payment_id || "");
+      const botoes = [];
+      if (cobranca.linha_digitavel) botoes.push(`<button class="btn btn-outline-secondary btn-sm cliente-copiar" type="button" data-linha="${escapeHtml(cobranca.linha_digitavel)}" data-rotulo="Linha digitável" aria-label="Copiar linha digitável do boleto PayIp da NF ${id}"><i class="bi bi-clipboard me-1" aria-hidden="true"></i>Copiar linha digitável</button>`);
+      if (cobranca.pix_copia_cola) botoes.push(`<button class="btn btn-outline-secondary btn-sm cliente-copiar" type="button" data-linha="${escapeHtml(cobranca.pix_copia_cola)}" data-rotulo="Pix copia e cola" aria-label="Copiar Pix copia e cola da NF ${id}"><i class="bi bi-qr-code me-1" aria-hidden="true"></i>Copiar Pix</button>`);
+      if (cobranca.qr_code_url) botoes.push(`<a class="btn btn-outline-primary btn-sm" href="${escapeHtml(cobranca.qr_code_url)}" target="_blank" rel="noopener noreferrer" aria-label="Abrir QR code Pix da NF ${id} em nova aba"><i class="bi bi-box-arrow-up-right me-1" aria-hidden="true"></i>QR code</a>`);
+      const tipo = cobranca.tem_boleto ? "Boleto PayIp" : "Pix PayIp";
+      const extra = [cobranca.vencimento ? `vence ${cobranca.vencimento}` : "", cobranca.valor ? `R$ ${cobranca.valor}` : ""].filter(Boolean).join(" · ");
+      return `<div class="cliente-acoes"><span class="cliente-tag" data-tom="info" title="${escapeHtml(extra)}"><i class="bi bi-lightning-charge" aria-hidden="true"></i>${tipo}</span>${botoes.join("")}</div>`;
+    }
+
     function clientesAcoesBoleto(cliente, boleto) {
       if (!boleto) return '<span class="cliente-tag" data-tom="neutral"><i class="bi bi-file-earmark-x" aria-hidden="true"></i>Sem boleto</span>';
+      if (boleto.origem === "payip") return clientesAcoesPayip(boleto);
       const copiar = boleto.linha_digitavel
         ? `<button class="btn btn-outline-secondary btn-sm cliente-copiar" type="button" data-linha="${escapeHtml(boleto.linha_digitavel)}" aria-label="Copiar linha digitável do boleto ${escapeHtml(boleto.nosso_numero)}"><i class="bi bi-clipboard me-1" aria-hidden="true"></i>Copiar linha digitável</button>`
         : "";
@@ -143,11 +158,11 @@
           area.remove();
           if (!ok) throw new Error("copy");
         }
-        botao.innerHTML = '<i class="bi bi-clipboard-check me-1" aria-hidden="true"></i>Copiada!';
-        clientesSetStatus("Linha digitável copiada.", "ok");
+        botao.innerHTML = '<i class="bi bi-clipboard-check me-1" aria-hidden="true"></i>Copiado!';
+        clientesSetStatus(`${botao.dataset.rotulo || "Linha digitável"} copiado.`, "ok");
       } catch (_) {
         botao.innerHTML = '<i class="bi bi-x-circle me-1" aria-hidden="true"></i>Não copiou';
-        clientesSetStatus(`Não consegui copiar automaticamente. Linha digitável: ${linha}`, "err");
+        clientesSetStatus(`Não consegui copiar automaticamente. ${botao.dataset.rotulo || "Linha digitável"}: ${linha}`, "err");
       }
       setTimeout(() => { botao.innerHTML = original; }, 2500);
     }

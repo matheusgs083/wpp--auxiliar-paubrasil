@@ -15,6 +15,8 @@ from typing import Any
 from bot_api.commercial_scope import normalize_numeric_code
 from bot_api.services.clientes_escopo import EscopoClientes
 
+MAX_DETALHES_PAYIP = 8
+
 
 def _fonte(disponivel: bool, mensagem: str = "") -> dict[str, Any]:
     return {"disponivel": disponivel, "mensagem": mensagem}
@@ -71,6 +73,7 @@ def _carregar_boletos(service: Any | None, filial: str, cliente: str, escopo: Es
             "vencimento": _data_br(record.vencimento),
             "valor": _centavos_br(record.valor_centavos),
             "valor_centavos": int(record.valor_centavos or 0),
+            "origem": "painel",
         }
         for record in records
         if _so_digitos(record.nosso_numero)
@@ -138,6 +141,59 @@ def _cruzar_titulos_boletos(titulos: list[dict[str, Any]], boletos: list[dict[st
         if escolhido is not None:
             livres.remove(escolhido)
             titulo["boleto"] = escolhido
+
+
+def _aplicar_cobrancas_payip(service: Any | None, filial: str, cliente: str, titulos: list[dict[str, Any]]) -> dict[str, Any]:
+    """Põe a cobrança da PayIp em cada título (depois do cruzamento com o painel).
+
+    Título com boleto na PayIp passa a mostrar esse boleto no lugar do boleto do
+    painel (03.02.06). Cobrança só com Pix fica em ``pix_payip`` e o boleto do
+    painel continua. Sem PayIp (não configurada, fora do ar, limite) nada muda.
+    """
+    if service is None:
+        return {"configurada": False, **_fonte(False, "")}
+    try:
+        abertas = service.abertas(filial, cliente)
+    except Exception:
+        return {"configurada": True, **_fonte(False, "PayIp indisponível agora: mostrando os boletos do painel.")}
+    livres = list(abertas)
+    detalhados = 0
+    mensagem = ""
+    for titulo in titulos:
+        cobranca = _cobranca_do_titulo(titulo, livres)
+        if cobranca is None:
+            continue
+        livres.remove(cobranca)
+        if detalhados >= MAX_DETALHES_PAYIP:
+            mensagem = "Alguns títulos ficaram sem o detalhe da PayIp; abra a ficha de novo em instantes."
+            continue
+        try:
+            completa = service.detalhar(filial, cobranca)
+        except Exception:
+            mensagem = "Parte do detalhe da PayIp não carregou agora: mostrando o boleto do painel."
+            continue
+        detalhados += 1
+        if completa.get("tem_boleto"):
+            titulo["boleto"] = completa
+        elif completa.get("pix_copia_cola"):
+            titulo["pix_payip"] = completa
+    return {"configurada": True, **_fonte(True, mensagem)}
+
+
+def _cobranca_do_titulo(titulo: dict[str, Any], cobrancas: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """Mesma regra do painel: pela NF; sem NF que bata, por vencimento + valor."""
+    nf = normalize_numeric_code(titulo.get("nota_fiscal"))
+    if nf:
+        achada = next((c for c in cobrancas if normalize_numeric_code(c.get("nota_fiscal")) == nf), None)
+        if achada is not None:
+            return achada
+    valor = _decimal(titulo.get("valor_pendente"))
+    if not valor:
+        return None
+    return next(
+        (c for c in cobrancas if c.get("vencimento") and c["vencimento"] == titulo.get("vencimento") and _decimal(c.get("valor")) == valor),
+        None,
+    )
 
 
 # ---------- formatação ----------
