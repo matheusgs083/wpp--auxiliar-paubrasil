@@ -18,7 +18,7 @@ from secrets import compare_digest
 from typing import Any, Literal
 from uuid import uuid4
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
 JOB_TYPE = "emissao_nota_fiscal_diversas"
@@ -40,6 +40,8 @@ UNIDADES_PERMITIDAS = frozenset(
 _IDEMPOTENCY_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{7,127}$")
 _CONSUMER_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,39}$")
 _QUANTIDADE_MAX = Decimal("999999.99")
+# A PW02072C aceita até 200 linhas; 30 cobre os pedidos reais e cabe nos 4 KB.
+MAX_ITENS = 30
 
 
 class NotaDiversasError(ValueError):
@@ -81,6 +83,44 @@ class NotasLimites:
         )
 
 
+def _quantidade(value: Any) -> str:
+    """Aceita 20, 20.5, "20,50" ou "20.50" e devolve "20,50"."""
+    if isinstance(value, bool):
+        raise ValueError("quantidade inválida.")
+    text = str(value if value is not None else "").strip()
+    if not re.fullmatch(r"\d{1,6}([.,]\d{1,2})?", text):
+        raise ValueError("quantidade deve ser positiva, com até 2 casas decimais e sem separador de milhar.")
+    try:
+        number = Decimal(text.replace(",", "."))
+    except InvalidOperation as exc:
+        raise ValueError("quantidade inválida.") from exc
+    if number <= 0 or number > _QUANTIDADE_MAX:
+        raise ValueError("quantidade deve ser maior que zero e menor que 1.000.000.")
+    return f"{number:.2f}".replace(".", ",")
+
+
+_PLACA_RE = re.compile(r"[A-Z]{3}\d[A-Z0-9]\d{2}")  # ABC1234 ou Mercosul ABC1D23
+REFERENCIA_MAX = 80
+
+
+def _placa(value: Any) -> str:
+    texto = re.sub(r"[\s-]", "", str(value or "")).upper()
+    if not _PLACA_RE.fullmatch(texto):
+        raise ValueError("placa deve ter 7 caracteres, como ABC1234 ou ABC1D23.")
+    return texto
+
+
+def _referencia(value: Any) -> str:
+    texto = " ".join(str(value or "").split())
+    if not texto:
+        raise ValueError("referencia vazia: omita o campo.")
+    if len(texto) > REFERENCIA_MAX:
+        raise ValueError(f"referencia deve ter até {REFERENCIA_MAX} caracteres.")
+    if any(not caractere.isprintable() for caractere in texto):
+        raise ValueError("referencia tem caractere inválido.")
+    return texto
+
+
 def _digits(value: Any, *, field: str, max_length: int) -> str:
     text = str(value if value is not None else "").strip()
     if not text.isdigit() or not 1 <= len(text) <= max_length:
@@ -88,8 +128,32 @@ def _digits(value: Any, *, field: str, max_length: int) -> str:
     return text
 
 
+class ItemNota(BaseModel):
+    """Uma mercadoria da nota."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    item: str = Field(min_length=1, max_length=7)
+    quantidade: str = Field(min_length=1, max_length=12)
+
+    @field_validator("item", mode="before")
+    @classmethod
+    def _item(cls, value: Any) -> str:
+        return _digits(value, field="item", max_length=7)
+
+    @field_validator("quantidade", mode="before")
+    @classmethod
+    def _quantidade(cls, value: Any) -> str:
+        return _quantidade(value)
+
+
 class NotaDiversasRequest(BaseModel):
-    """Payload do POST externo. Campos extras são recusados."""
+    """Payload do POST externo. Campos extras são recusados.
+
+    A nota pode ter uma mercadoria (``item`` + ``quantidade``, formato
+    original) ou várias (``itens``). Depois da validação ``itens`` sempre
+    vem preenchido; ``item``/``quantidade`` só quando há uma mercadoria.
+    """
 
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
@@ -98,10 +162,25 @@ class NotaDiversasRequest(BaseModel):
     finalidade_emissao: Literal["1"]
     cliente: str = Field(min_length=1, max_length=9)
     perfil_vendas: str = Field(min_length=1, max_length=3)
-    item: str = Field(min_length=1, max_length=7)
-    quantidade: str = Field(min_length=1, max_length=12)
+    item: str | None = Field(default=None, min_length=1, max_length=7)
+    quantidade: str | None = Field(default=None, min_length=1, max_length=12)
+    itens: list[ItemNota] | None = Field(default=None, min_length=1, max_length=MAX_ITENS)
     impressora: str = Field(min_length=1, max_length=4)
     confirmacao: Literal["EMITIR"]
+    # Identificam a carga (conferência no painel e trava de duplicidade).
+    # Ainda não são digitados no Promax.
+    placa: str | None = None
+    referencia: str | None = None
+
+    @field_validator("placa", mode="before")
+    @classmethod
+    def _valida_placa(cls, value: Any) -> str | None:
+        return None if value is None else _placa(value)
+
+    @field_validator("referencia", mode="before")
+    @classmethod
+    def _valida_referencia(cls, value: Any) -> str | None:
+        return None if value is None else _referencia(value)
 
     @field_validator("unidade", mode="before")
     @classmethod
@@ -129,8 +208,8 @@ class NotaDiversasRequest(BaseModel):
 
     @field_validator("item", mode="before")
     @classmethod
-    def _item(cls, value: Any) -> str:
-        return _digits(value, field="item", max_length=7)
+    def _item(cls, value: Any) -> str | None:
+        return None if value is None else _digits(value, field="item", max_length=7)
 
     @field_validator("impressora", mode="before")
     @classmethod
@@ -144,20 +223,47 @@ class NotaDiversasRequest(BaseModel):
 
     @field_validator("quantidade", mode="before")
     @classmethod
-    def _quantidade(cls, value: Any) -> str:
-        """Aceita 20, 20.5, "20,50" ou "20.50" e devolve "20,50"."""
-        if isinstance(value, bool):
-            raise ValueError("quantidade inválida.")
-        text = str(value if value is not None else "").strip()
-        if not re.fullmatch(r"\d{1,6}([.,]\d{1,2})?", text):
-            raise ValueError("quantidade deve ser positiva, com até 2 casas decimais e sem separador de milhar.")
-        try:
-            number = Decimal(text.replace(",", "."))
-        except InvalidOperation as exc:
-            raise ValueError("quantidade inválida.") from exc
-        if number <= 0 or number > _QUANTIDADE_MAX:
-            raise ValueError("quantidade deve ser maior que zero e menor que 1.000.000.")
-        return f"{number:.2f}".replace(".", ",")
+    def _quantidade(cls, value: Any) -> str | None:
+        return None if value is None else _quantidade(value)
+
+    @model_validator(mode="after")
+    def _mercadorias(self) -> NotaDiversasRequest:
+        if self.itens is not None:
+            if self.item is not None or self.quantidade is not None:
+                raise ValueError("Use itens ou item/quantidade, não os dois.")
+        elif self.item is None or self.quantidade is None:
+            raise ValueError("Informe item e quantidade, ou a lista itens.")
+        else:
+            self.itens = [ItemNota(item=self.item, quantidade=self.quantidade)]
+        codigos = [linha.item for linha in self.itens]
+        if len(set(codigos)) != len(codigos):
+            raise ValueError("Item repetido na lista: some as quantidades em uma linha só.")
+        if len(self.itens) == 1:
+            self.item, self.quantidade = self.itens[0].item, self.itens[0].quantidade
+        else:
+            self.item = self.quantidade = None
+        return self
+
+    def nota(self) -> dict[str, Any]:
+        """Conteúdo canônico da nota.
+
+        Com uma mercadoria fica idêntico ao formato antigo (sem ``itens``):
+        a impressão digital não muda e reenvios de pedidos já feitos
+        continuam batendo. Com várias, ``item``/``quantidade`` ficam de fora
+        de propósito: um driver antigo, que só conhece um item, recusa o
+        pedido em vez de emitir a nota só com a primeira mercadoria.
+        """
+        dados = self.model_dump(mode="json")
+        # Sem placa/referência o conteúdo fica igual ao de antes desses campos.
+        for opcional in ("placa", "referencia"):
+            if dados.get(opcional) is None:
+                dados.pop(opcional, None)
+        if len(self.itens or []) > 1:
+            dados.pop("item", None)
+            dados.pop("quantidade", None)
+        else:
+            dados.pop("itens", None)
+        return dados
 
 
 def parse_api_keys(raw: str | None) -> dict[str, str]:
@@ -225,7 +331,7 @@ def parse_request_body(raw_body: bytes) -> NotaDiversasRequest:
 
 
 def request_fingerprint(request: NotaDiversasRequest) -> str:
-    canonical = json.dumps(request.model_dump(mode="json"), sort_keys=True, separators=(",", ":"))
+    canonical = json.dumps(request.nota(), sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
@@ -237,7 +343,7 @@ def build_job_payload(
     validade_minutos: int = NotasLimites.validade_minutos,
     agora: datetime | None = None,
 ) -> dict[str, Any]:
-    nota = request.model_dump(mode="json")
+    nota = request.nota()
     # O driver recusa o pedido depois disso: fila parada ou robô desligado
     # não podem emitir horas depois, com outra data, sem o solicitante saber.
     nota["expira_em"] = ((agora or datetime.now(UTC)) + timedelta(minutes=validade_minutos)).isoformat()
@@ -448,6 +554,20 @@ def _needs_review(job: Mapping[str, Any], fiscal: Mapping[str, Any]) -> bool:
     return bool(fiscal.get("revisao_humana") or fiscal.get("opcao_50_enviada") or status == "success")
 
 
+def _itens_da_nota(nota: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """Lista de mercadorias, também para jobs antigos (só item/quantidade)."""
+    itens = nota.get("itens")
+    if isinstance(itens, list):
+        return [
+            {"item": linha.get("item"), "quantidade": linha.get("quantidade")}
+            for linha in itens
+            if isinstance(linha, Mapping)
+        ]
+    if nota.get("item"):
+        return [{"item": nota.get("item"), "quantidade": nota.get("quantidade")}]
+    return []
+
+
 def public_view(job: Mapping[str, Any]) -> dict[str, Any]:
     """Resposta da API externa: sem rastro local, worker ou credenciais."""
     payload = job.get("payload") if isinstance(job.get("payload"), Mapping) else {}
@@ -461,8 +581,14 @@ def public_view(job: Mapping[str, Any]) -> dict[str, Any]:
         "concluida": confirmed,
         "revisao_humana": _needs_review(job, fiscal),
         "solicitacao": {
-            key: nota.get(key)
-            for key in ("unidade", "operacao", "cliente", "perfil_vendas", "item", "quantidade", "impressora")
+            **{
+                key: nota.get(key)
+                for key in (
+                    "unidade", "operacao", "cliente", "perfil_vendas", "item", "quantidade", "impressora",
+                    "placa", "referencia",
+                )
+            },
+            "itens": _itens_da_nota(nota),
         },
         "nota_fiscal": (
             {

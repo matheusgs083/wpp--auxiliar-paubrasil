@@ -48,8 +48,8 @@
           <td class="small text-nowrap">${escapeHtml(quando ? formatDateTime(quando) : "-")}</td>
           <td class="text-nowrap"><span class="pill ${info.kind}">${escapeHtml(info.label)}</span>${review}</td>
           <td class="mono">${escapeHtml(pedido.operacao || "-")}</td>
-          <td class="mono">${escapeHtml(pedido.cliente || "-")}</td>
-          <td class="mono">${escapeHtml(pedido.item || "-")}${pedido.quantidade ? ` <span class="text-secondary">× ${escapeHtml(pedido.quantidade)}</span>` : ""}</td>
+          <td class="mono">${escapeHtml(pedido.cliente || "-")}${pedido.referencia || pedido.placa ? `<div class="small text-secondary text-wrap" style="font-family:inherit">${escapeHtml([pedido.referencia, pedido.placa].filter(Boolean).join(" · "))}</div>` : ""}</td>
+          <td class="mono">${(Array.isArray(pedido.itens) && pedido.itens.length ? pedido.itens : [{ item: pedido.item, quantidade: pedido.quantidade }]).map(linha => `${escapeHtml(linha.item || "-")}${linha.quantidade ? ` <span class="text-secondary">× ${escapeHtml(linha.quantidade)}</span>` : ""}`).join("<br>")}</td>
           <td class="text-end mono">${valor ? `R$ ${escapeHtml(valor)}` : "-"}</td>
           <td class="mono">${fiscal ? escapeHtml(`${fiscal.numero} / ${fiscal.serie}`) : "-"}</td>
           <td class="mono">${fiscal ? escapeHtml(fiscal.mapa) : "-"}</td>

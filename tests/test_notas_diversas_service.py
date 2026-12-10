@@ -109,6 +109,81 @@ class PayloadTests(unittest.TestCase):
         with self.assertRaises(ValidationError):
             notas.NotaDiversasRequest.model_validate({k: v for k, v in PEDIDO.items() if k != "confirmacao"})
 
+    def test_varios_itens_na_mesma_nota(self) -> None:
+        base = {k: v for k, v in PEDIDO.items() if k not in ("item", "quantidade")}
+        pedido = notas.NotaDiversasRequest.model_validate(
+            {**base, "itens": [{"item": "104195", "quantidade": "20"}, {"item": "9092", "quantidade": 5.5}]}
+        )
+        self.assertEqual(
+            [(linha.item, linha.quantidade) for linha in pedido.itens], [("104195", "20,00"), ("9092", "5,50")]
+        )
+        nota = pedido.nota()
+        # Driver antigo não pode emitir só o primeiro item: item/quantidade ficam de fora.
+        self.assertNotIn("item", nota)
+        self.assertNotIn("quantidade", nota)
+        self.assertEqual(len(nota["itens"]), 2)
+
+    def test_um_item_na_lista_equivale_ao_formato_antigo(self) -> None:
+        base = {k: v for k, v in PEDIDO.items() if k not in ("item", "quantidade")}
+        lista = notas.NotaDiversasRequest.model_validate({**base, "itens": [{"item": "104195", "quantidade": "20"}]})
+        antigo = notas.NotaDiversasRequest.model_validate(PEDIDO)
+        self.assertEqual(lista.nota(), antigo.nota())
+        self.assertNotIn("itens", antigo.nota())
+        self.assertEqual(notas.request_fingerprint(lista), notas.request_fingerprint(antigo))
+
+    def test_lista_de_itens_invalida(self) -> None:
+        base = {k: v for k, v in PEDIDO.items() if k not in ("item", "quantidade")}
+        invalidos = {
+            "vazia": {"itens": []},
+            "repetido": {"itens": [{"item": "1", "quantidade": "1"}, {"item": "1", "quantidade": "2"}]},
+            "item e itens": {"itens": [{"item": "1", "quantidade": "1"}], "item": "2", "quantidade": "1"},
+            "sem mercadoria": {},
+            "quantidade zero": {"itens": [{"item": "1", "quantidade": "0"}]},
+            "campo extra": {"itens": [{"item": "1", "quantidade": "1", "preco": "9"}]},
+            "acima do limite": {"itens": [{"item": str(n), "quantidade": "1"} for n in range(1, notas.MAX_ITENS + 2)]},
+        }
+        for nome, alteracao in invalidos.items():
+            with self.subTest(nome), self.assertRaises(ValidationError):
+                notas.NotaDiversasRequest.model_validate({**base, **alteracao})
+
+    def test_consulta_lista_itens_inclusive_de_job_antigo(self) -> None:
+        antigo = notas.public_view(job_com_resultado("pending", None))
+        self.assertEqual(antigo["solicitacao"]["itens"], [{"item": "104195", "quantidade": "20,00"}])
+        nota = {k: v for k, v in PEDIDO.items() if k not in ("item", "quantidade")}
+        nota["itens"] = [{"item": "104195", "quantidade": "20,00"}, {"item": "9092", "quantidade": "5,00"}]
+        job = {**job_com_resultado("pending", None), "payload": {"nota": nota, "external_client": "erp"}}
+        visto = notas.public_view(job)["solicitacao"]
+        self.assertEqual(len(visto["itens"]), 2)
+        self.assertIsNone(visto["item"])
+
+    def test_placa_e_referencia_entram_na_trava_de_duplicidade(self) -> None:
+        sem = notas.NotaDiversasRequest.model_validate(PEDIDO)
+        carreta_1 = notas.NotaDiversasRequest.model_validate({**PEDIDO, "placa": "rlr-0b95", "referencia": " Patos nº 84 ·  remessa 12 v1 "})
+        carreta_2 = notas.NotaDiversasRequest.model_validate({**PEDIDO, "placa": "ABC1234", "referencia": "Patos nº 85 · remessa 13 v1"})
+        self.assertEqual((carreta_1.placa, carreta_1.referencia), ("RLR0B95", "Patos nº 84 · remessa 12 v1"))
+        # Sem os campos novos o conteúdo (e a impressão digital) não muda.
+        self.assertNotIn("placa", sem.nota())
+        self.assertNotIn("referencia", sem.nota())
+        impressoes = {notas.request_fingerprint(p) for p in (sem, carreta_1, carreta_2)}
+        self.assertEqual(len(impressoes), 3)
+
+    def test_placa_e_referencia_invalidas(self) -> None:
+        for nome, alteracao in {
+            "placa curta": {"placa": "ABC123"},
+            "placa com simbolo": {"placa": "ABC*234"},
+            "referencia vazia": {"referencia": "   "},
+            "referencia longa": {"referencia": "x" * (notas.REFERENCIA_MAX + 1)},
+            "referencia com controle": {"referencia": "remessa\x0012"},
+        }.items():
+            with self.subTest(nome), self.assertRaises(ValidationError):
+                notas.NotaDiversasRequest.model_validate({**PEDIDO, **alteracao})
+
+    def test_consulta_mostra_placa_e_referencia(self) -> None:
+        nota = {**PEDIDO, "placa": "RLR0B95", "referencia": "Patos nº 84 · remessa 12 v1"}
+        job = {**job_com_resultado("pending", None), "payload": {"nota": nota, "external_client": "portal"}}
+        visto = notas.public_view(job)["solicitacao"]
+        self.assertEqual((visto["placa"], visto["referencia"]), ("RLR0B95", "Patos nº 84 · remessa 12 v1"))
+
     def test_corpo_grande_ou_nao_objeto_e_recusado(self) -> None:
         with self.assertRaises(notas.NotaDiversasError) as grande:
             notas.parse_request_body(b"{" + b" " * 5000 + b"}")

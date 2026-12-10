@@ -26,12 +26,14 @@ Travas (opcionais, valores padrão entre parênteses):
 |---|---|
 | `PROMAX_NOTAS_POR_HORA` (30) | Pedidos novos por sistema na última hora; acima disso `429` |
 | `PROMAX_NOTAS_POR_DIA` (200, máx. 499) | Pedidos novos por sistema nas últimas 24 h; acima disso `429` |
-| `PROMAX_NOTAS_JANELA_DUPLICADO_MINUTOS` (10) | Mesmo conteúdo com outra chave nesse intervalo recebe `409`. `0` desliga |
+| `PROMAX_NOTAS_JANELA_DUPLICADO_MINUTOS` (10) | Mesmo conteúdo com outra chave nesse intervalo recebe `409`; `placa` e `referencia` contam como conteúdo. `0` desliga |
 | `PROMAX_NOTAS_VALIDADE_MINUTOS` (120) | Pedido que ficar mais que isso na fila é recusado pelo robô sem abrir o Promax |
 
 No PC do worker, o `promax-web-driver` precisa ter o comando
 `nota-fiscal-diversas` (já incluído) e o worker residente precisa ser
-reiniciado depois da atualização.
+reiniciado depois da atualização. Nota com vários itens exige o driver
+atualizado: um driver antigo recusa o pedido (falha sem nota), nunca emite só
+o primeiro item.
 
 ## Solicitar emissão
 
@@ -47,12 +49,18 @@ Content-Type: application/json
   "finalidade_emissao": "1",
   "cliente": "3007",
   "perfil_vendas": "05",
-  "item": "104195",
-  "quantidade": "20,00",
+  "itens": [
+    {"item": "104195", "quantidade": "20,00"},
+    {"item": "9092", "quantidade": "5"}
+  ],
   "impressora": "302",
   "confirmacao": "EMITIR"
 }
 ```
+
+Para uma mercadoria só, continua valendo o formato antigo, no lugar de
+`itens`: `"item": "104195", "quantidade": "20,00"`. Os dois formatos
+descrevem a mesma nota (mesma impressão digital para a idempotência).
 
 | Campo | Regra |
 |---|---|
@@ -61,7 +69,10 @@ Content-Type: application/json
 | `finalidade_emissao` | somente `"1"` (Normal) |
 | `cliente` | 1 a 9 dígitos |
 | `perfil_vendas` | 1 a 3 dígitos (ex.: `05` Segmentada); `5` vira `05` |
-| `item` | 1 a 7 dígitos; **uma mercadoria por nota** |
+| `itens` | lista de 1 a 30 mercadorias, cada uma com só `item` e `quantidade`; o mesmo `item` não pode repetir (some as quantidades). Não use junto com `item`/`quantidade` |
+| `item` | 1 a 7 dígitos (em cada linha de `itens`, ou sozinho no formato de uma mercadoria) |
+| `placa` | opcional; `ABC1234` ou Mercosul `ABC1D23` (hífen/espaço ignorados). Só identifica a carga: ainda não é digitada no Promax |
+| `referencia` | opcional; até 80 caracteres (ex.: `Patos nº 84 · remessa 12 v1`). Aparece na aba Emitir Notas; ainda não vai para a nota |
 | `quantidade` | maior que zero, até 2 casas (`20`, `20,5`, `"20.50"`), sem separador de milhar |
 | `impressora` | 1 a 4 dígitos |
 | `confirmacao` | literal `"EMITIR"` |
@@ -99,12 +110,15 @@ Authorization: Bearer <token>
   "status": "emitida",
   "concluida": true,
   "revisao_humana": false,
-  "solicitacao": {"unidade": "2210003", "operacao": "9", "cliente": "3007", "perfil_vendas": "05", "item": "104195", "quantidade": "20,00", "impressora": "302"},
+  "solicitacao": {"unidade": "2210003", "operacao": "9", "cliente": "3007", "perfil_vendas": "05", "item": null, "quantidade": null, "itens": [{"item": "104195", "quantidade": "20,00"}, {"item": "9092", "quantidade": "5,00"}], "placa": "RLR0B95", "referencia": "Patos nº 84 · remessa 12 v1", "impressora": "302"},
   "nota_fiscal": {"nota_fiscal": "244601/003", "numero": "244601", "serie": "003", "mapa": "097760", "valor_total": "440,00"},
   "mensagem": "",
   "criado_em": "…", "iniciado_em": "…", "finalizado_em": "…"
 }
 ```
+
+`solicitacao.itens` sempre traz a lista de mercadorias; `item` e
+`quantidade` só vêm preenchidos em nota de uma mercadoria.
 
 `status`: `aguardando`, `emitindo`, `emitida`, `falha`, `cancelando`,
 `cancelada`. `nota_fiscal` só vem preenchido em `emitida`. Job de outro
