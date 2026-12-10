@@ -188,6 +188,50 @@ class AplicarPayipNaFichaTest(unittest.TestCase):
         self.assertEqual(titulos[1]["pix_payip"]["pix_copia_cola"], "000201br.gov.bcb.pix-qr")
         self.assertTrue(titulos[1]["pix_payip"]["qr_code_url"].startswith("https://"))
 
+    def test_busca_pela_janela_de_vencimento_dos_titulos(self):
+        titulos = self._titulos()
+        _cruzar_titulos_boletos(titulos, self._painel())
+        falsa = _PayipFalsa()
+        servico = PayipCobrancasService(_cliente(falsa), relogio=lambda: 0.0)
+        _aplicar_cobrancas_payip(servico, "3", "3491", titulos)
+        lista = [c[2] for c in falsa.chamadas if c[1].endswith("/v1/integrations/payments")]
+        self.assertEqual(len(lista), 1)
+        self.assertEqual(lista[0]["code"], "3491")
+        self.assertEqual((lista[0]["dueDateStart"], lista[0]["dueDateEnd"]), ("2026-12-06", "2027-01-29"))
+
+    def test_detalhes_saem_ao_mesmo_tempo(self):
+        import threading
+        import time as _time
+
+        falsa = _PayipFalsa()
+        juntos = {"agora": 0, "max": 0}
+        trava = threading.Lock()
+
+        def transporte(*args):
+            if "/payments/" in args[1]:
+                with trava:
+                    juntos["agora"] += 1
+                    juntos["max"] = max(juntos["max"], juntos["agora"])
+                _time.sleep(0.05)
+                with trava:
+                    juntos["agora"] -= 1
+            return falsa(*args)
+
+        titulos = self._titulos()
+        _cruzar_titulos_boletos(titulos, self._painel())
+        servico = PayipCobrancasService(_cliente(transporte), relogio=lambda: 0.0)
+        _aplicar_cobrancas_payip(servico, "3", "3491", titulos)
+        self.assertEqual(juntos["max"], 2)  # os 2 títulos com cobrança aberta detalhados juntos
+        self.assertEqual(titulos[0]["boleto"]["origem"], "payip")
+        self.assertEqual(falsa.tokens, 1)  # um token só, mesmo com consultas simultâneas
+
+    def test_sem_titulos_nao_consulta_a_payip(self):
+        falsa = _PayipFalsa()
+        servico = PayipCobrancasService(_cliente(falsa), relogio=lambda: 0.0)
+        fonte = _aplicar_cobrancas_payip(servico, "3", "3491", [])
+        self.assertTrue(fonte["disponivel"])
+        self.assertEqual(falsa.chamadas, [])
+
     def test_titulo_pago_na_payip_aparece_como_pago_sem_boleto(self):
         titulos = [{"nota_fiscal": "849100", "vencimento": "01/12/2026", "valor_pendente": "10,00", "boleto": None}]
         _cruzar_titulos_boletos(titulos, [{"nosso_numero": "9", "nota_fiscal": "849100", "num_documento": "", "linha_digitavel": "9", "vencimento": "01/12/2026", "valor": "10,00", "origem": "painel"}])

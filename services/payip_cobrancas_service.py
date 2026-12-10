@@ -11,8 +11,8 @@ from __future__ import annotations
 import logging
 import threading
 import time
-from collections.abc import Callable
-from datetime import datetime, timedelta, timezone
+from collections.abc import Callable, Iterable
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
@@ -29,6 +29,9 @@ CACHE_LISTA_SEGUNDOS = 120
 PAUSA_APOS_FALHA_SEGUNDOS = 60
 CACHE_DETALHE_SEGUNDOS = 600
 MAX_DETALHES_POR_FICHA = 8
+# Janela de vencimento em volta dos títulos: boleto reemitido pode vencer depois.
+JANELA_ANTES_DIAS = 3
+JANELA_DEPOIS_DIAS = 45
 
 
 class PayipCobrancasService:
@@ -57,21 +60,31 @@ class PayipCobrancasService:
     def status(self) -> dict[str, Any]:
         return {"ready": self.client.config.enabled}
 
-    def abertas(self, filial: str, cliente: str) -> list[dict[str, Any]]:
+    def abertas(self, filial: str, cliente: str, vencimentos: Iterable[date] = ()) -> list[dict[str, Any]]:
         """Cobranças em aberto do cliente na filial. Erros da PayIp sobem como PayipApiError."""
-        return [c for c in self.cobrancas(filial, cliente) if not c["pago"]]
+        return [c for c in self.cobrancas(filial, cliente, vencimentos) if not c["pago"]]
 
-    def cobrancas(self, filial: str, cliente: str) -> list[dict[str, Any]]:
-        """Cobranças do cliente (abertas e pagas; canceladas ficam de fora), uma consulta só."""
+    def cobrancas(self, filial: str, cliente: str, vencimentos: Iterable[date] = ()) -> list[dict[str, Any]]:
+        """Cobranças do cliente (abertas e pagas; canceladas ficam de fora), uma consulta só.
+
+        Com ``vencimentos`` (os dos títulos da ficha), a busca vai só pela janela
+        de vencimento deles: a busca só pelo código varre o histórico inteiro do
+        cliente na PayIp e passa do tempo limite em cliente grande.
+        """
         empresa = self.client.company_id(filial)
         codigo = str(cliente or "").strip().lstrip("0")
         if not empresa or not codigo:
             return []
-        chave = ("lista", empresa, codigo)
+        filtros: dict[str, Any] = {"code": codigo, "pageSize": 100, "page": 1}
+        datas = sorted(set(vencimentos))
+        if datas:
+            filtros["dueDateStart"] = (datas[0] - timedelta(days=JANELA_ANTES_DIAS)).isoformat()
+            filtros["dueDateEnd"] = (datas[-1] + timedelta(days=JANELA_DEPOIS_DIAS)).isoformat()
+        chave = ("lista", empresa, codigo, filtros.get("dueDateStart", ""), filtros.get("dueDateEnd", ""))
         guardado = self._do_cache(chave, self._ttl_lista)
         if guardado is not None:
             return guardado
-        resposta = self._chamar(lambda: self.client.list_payments(empresa, code=codigo, pageSize=100, page=1))
+        resposta = self._chamar(lambda: self.client.list_payments(empresa, **filtros))
         itens = [
             _cobranca(item)
             for item in resposta.get("data") or []
@@ -92,12 +105,14 @@ class PayipCobrancasService:
         qr = detalhe.get("qrCode") if isinstance(detalhe.get("qrCode"), dict) else {}
         boleto = detalhe.get("billet") if isinstance(detalhe.get("billet"), dict) else {}
         linha = _digitos(boleto.get("bankLine"))
+        pix = str(qr.get("emv") or boleto.get("pixEmv") or "")
         return {
             **cobranca,
             "linha_digitavel": linha,
             "codigo_barras": _digitos(boleto.get("barCode")),
             "boleto_status": str(boleto.get("billetStatus") or boleto.get("status") or ""),
-            "pix_copia_cola": str(qr.get("emv") or boleto.get("pixEmv") or ""),
+            "pix_copia_cola": pix,
+            "pix_qr_imagem": _qr_imagem(pix),
             "qr_code_url": _url_https(qr.get("url")),
             "tem_boleto": bool(linha),
             "detalhado": True,
@@ -134,6 +149,30 @@ class PayipCobrancasService:
             if len(self._cache) > 2000:
                 self._cache.clear()
             self._cache[chave] = (self._relogio(), valor)
+
+
+def _qr_imagem(texto: str) -> str:
+    """QR code do Pix copia e cola como imagem SVG (data URI) para a ficha mostrar.
+
+    Feito aqui a partir do próprio código, sem depender de site de terceiros.
+    Sem a biblioteca ``qrcode`` ou com erro, a ficha fica só com o copia e cola.
+    """
+    if not texto:
+        return ""
+    try:
+        import base64
+
+        import qrcode
+        import qrcode.image.svg
+
+        imagem = qrcode.make(texto, image_factory=qrcode.image.svg.SvgPathFillImage, box_size=10, border=2)
+        svg = imagem.to_string()
+        if isinstance(svg, str):
+            svg = svg.encode("utf-8")
+        return "data:image/svg+xml;base64," + base64.b64encode(svg).decode("ascii")
+    except Exception as exc:  # biblioteca ausente ou texto que não cabe num QR
+        logger.warning("QR code do Pix não gerado: %s", type(exc).__name__)
+        return ""
 
 
 def _cobranca(item: dict[str, Any]) -> dict[str, Any]:

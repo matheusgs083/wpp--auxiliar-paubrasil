@@ -358,6 +358,8 @@
         }
         const cab = event.target.closest("[data-ficha-bloco]");
         if (cab) { alternarFichaBloco(cab.dataset.fichaBloco); return; }
+        const payip = event.target.closest("[data-payip-abrir]");
+        if (payip) { alternarPayipPainel(payip); return; }
         const copiar = event.target.closest(".cliente-copiar");
         if (copiar) copiarLinhaDigitavel(copiar);
       });

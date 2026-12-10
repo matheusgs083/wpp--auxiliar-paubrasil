@@ -8,6 +8,7 @@ e falha sozinho, devolvendo ``fonte.disponivel = False`` em vez de exceção.
 from __future__ import annotations
 
 import re
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
 from typing import Any
@@ -16,6 +17,7 @@ from bot_api.commercial_scope import normalize_numeric_code
 from bot_api.services.clientes_escopo import EscopoClientes
 
 MAX_DETALHES_PAYIP = 8
+DETALHES_PAYIP_JUNTOS = 4
 
 
 def _fonte(disponivel: bool, mensagem: str = "") -> dict[str, Any]:
@@ -152,16 +154,19 @@ def _aplicar_cobrancas_payip(service: Any | None, filial: str, cliente: str, tit
     """
     if service is None:
         return {"configurada": False, **_fonte(False, "")}
+    if not titulos:
+        return {"configurada": True, **_fonte(True, "")}  # nada a cruzar: nem consulta
+    vencimentos = [d for d in (_data_dmy(t.get("vencimento")) for t in titulos) if d is not None]
     try:
-        cobrancas = service.cobrancas(filial, cliente)
+        cobrancas = service.cobrancas(filial, cliente, vencimentos)
     except Exception as exc:
         # O painel é interno: o código e o motivo ajudam a equipe a saber o que houve.
         codigo = getattr(exc, "status_code", 0)
         motivo = f" ({'HTTP ' + str(codigo) + ': ' if codigo else ''}{exc})" if str(exc) else ""
         return {"configurada": True, **_fonte(False, f"PayIp indisponível agora{motivo}: mostrando os boletos do painel.")}
     livres = list(cobrancas)
-    detalhados = 0
     mensagem = ""
+    pendentes: list[tuple[dict[str, Any], dict[str, Any]]] = []
     for titulo in titulos:
         cobranca = _cobranca_do_titulo(titulo, livres)
         if cobranca is None:
@@ -171,15 +176,19 @@ def _aplicar_cobrancas_payip(service: Any | None, filial: str, cliente: str, tit
             # A 12.06.01 chega com atraso: a PayIp já sabe que foi pago. Não há boleto a mandar.
             titulo["pago_payip"] = {"pago_em": cobranca.get("pago_em", ""), "valor": cobranca.get("valor", "")}
             continue
-        if detalhados >= MAX_DETALHES_PAYIP:
+        if len(pendentes) >= MAX_DETALHES_PAYIP:
             mensagem = "Alguns títulos ficaram sem o detalhe da PayIp; abra a ficha de novo em instantes."
             continue
+        pendentes.append((titulo, cobranca))
+    # Os detalhes saem juntos (cada um é uma consulta): a ficha espera o mais lento, não a soma.
+    with ThreadPoolExecutor(max_workers=max(1, min(DETALHES_PAYIP_JUNTOS, len(pendentes)))) as pool:
+        futuros = [(titulo, pool.submit(service.detalhar, filial, cobranca)) for titulo, cobranca in pendentes]
+    for titulo, futuro in futuros:
         try:
-            completa = service.detalhar(filial, cobranca)
+            completa = futuro.result()
         except Exception:
             mensagem = "Parte do detalhe da PayIp não carregou agora: mostrando o boleto do painel."
             continue
-        detalhados += 1
         if completa.get("tem_boleto"):
             titulo["boleto"] = completa
         elif completa.get("pix_copia_cola"):
@@ -266,6 +275,17 @@ def _centavos_br(centavos: Any) -> str:
 def _quantidade(value: Decimal) -> str:
     texto = f"{value.normalize():f}" if value else "0"
     return texto.replace(".", ",")
+
+
+def _data_dmy(value: Any) -> date | None:
+    if isinstance(value, datetime):
+        return value.date()
+    if isinstance(value, date):
+        return value
+    try:
+        return datetime.strptime(str(value or "").strip()[:10], "%d/%m/%Y").date()
+    except ValueError:
+        return None
 
 
 def _data_br(value: Any) -> str:

@@ -86,6 +86,7 @@ class PayipApiClient:
         self._token = ""
         self._token_expira = 0.0
         self._lock = threading.Lock()
+        self._lock_token = threading.Lock()
 
     # ---------------------------------------------------------------- empresas
     def company_id(self, filial: str) -> str:
@@ -126,6 +127,15 @@ class PayipApiClient:
         with self._lock:
             if not forcar and self._token and self._relogio() < self._token_expira:
                 return self._token
+            antigo = self._token
+        with self._lock_token:
+            with self._lock:
+                # Outra consulta pode ter renovado enquanto esta esperava.
+                if self._token and self._token != antigo and self._relogio() < self._token_expira:
+                    return self._token
+            return self._novo_token()
+
+    def _novo_token(self) -> str:
         self._reservar_chamada()
         status, headers, corpo = self._chamar(
             "POST",
@@ -183,10 +193,24 @@ class PayipApiClient:
         raise PayipApiError(mensagens.get(status, "PayIp indisponível agora."), status_code=status, retry_after=retry)
 
 
-def _transporte_httpx(metodo: str, url: str, headers: Mapping[str, str], params: Mapping[str, Any] | None, data: Mapping[str, str] | None, timeout: float) -> tuple[int, Mapping[str, str], Any]:
-    import httpx
+_HTTP: Any = None
+_HTTP_LOCK = threading.Lock()
 
-    resposta = httpx.request(metodo, url, headers=dict(headers), params=dict(params or {}) or None, data=dict(data or {}) or None, timeout=timeout)
+
+def _http() -> Any:
+    """Um cliente HTTP só para o processo: mantém a conexão com a PayIp aberta
+    (sem novo aperto de mão TLS a cada consulta)."""
+    global _HTTP
+    with _HTTP_LOCK:
+        if _HTTP is None:
+            import httpx
+
+            _HTTP = httpx.Client(limits=httpx.Limits(max_connections=8, max_keepalive_connections=4, keepalive_expiry=60))
+        return _HTTP
+
+
+def _transporte_httpx(metodo: str, url: str, headers: Mapping[str, str], params: Mapping[str, Any] | None, data: Mapping[str, str] | None, timeout: float) -> tuple[int, Mapping[str, str], Any]:
+    resposta = _http().request(metodo, url, headers=dict(headers), params=dict(params or {}) or None, data=dict(data or {}) or None, timeout=timeout)
     try:
         corpo = resposta.json()
     except ValueError:
