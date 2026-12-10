@@ -331,9 +331,10 @@ def _register_admin_clientes_routes(app: FastAPI, *, deps: dict[str, Any]) -> No
 def _payip_cobrancas(deps: dict[str, Any]) -> Any | None:
     """Cobranças pela API oficial da PayIp: só existe com PAYIP_API_CLIENT_ID/SECRET no .env."""
     if "payip_cobrancas_service" not in deps:
-        from bot_api.services.payip_cobrancas_service import PayipCobrancasService
+        from bot_api.services.payip_cobrancas_service import servico_compartilhado
 
-        deps["payip_cobrancas_service"] = PayipCobrancasService.from_env()
+        # A mesma instância do bot do WhatsApp: limite de consultas e cache são da credencial.
+        deps["payip_cobrancas_service"] = servico_compartilhado()
     return deps["payip_cobrancas_service"]
 
 

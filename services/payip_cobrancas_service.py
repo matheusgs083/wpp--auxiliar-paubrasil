@@ -171,6 +171,18 @@ class PayipCobrancasService:
 
 
 
+_COMPARTILHADO: list[PayipCobrancasService | None] = []
+_COMPARTILHADO_LOCK = threading.Lock()
+
+
+def servico_compartilhado() -> PayipCobrancasService | None:
+    """Uma instância só no processo (painel e bot): o limite de consultas e o cache são da credencial."""
+    with _COMPARTILHADO_LOCK:
+        if not _COMPARTILHADO:
+            _COMPARTILHADO.append(PayipCobrancasService.from_env())
+        return _COMPARTILHADO[0]
+
+
 def _com_detalhe(cobranca: dict[str, Any], detalhe: dict[str, Any]) -> dict[str, Any]:
     qr = detalhe.get("qrCode") if isinstance(detalhe.get("qrCode"), dict) else {}
     boleto = detalhe.get("billet") if isinstance(detalhe.get("billet"), dict) else {}

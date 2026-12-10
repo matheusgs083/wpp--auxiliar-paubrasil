@@ -12,6 +12,7 @@ from bot_api.security.security_monitor import SecurityMonitor
 from bot_api.services.admin_import_job_service import AdminImportJobService
 from bot_api.services.admin_panel_audit_service import AdminPanelAuditService
 from bot_api.services.boletos_pdf_import_service import BoletosPdfImportService
+from bot_api.services.boletos_payip import boletos_com_payip
 from bot_api.services.boletos_query_service import BoletosQueryService
 from bot_api.services.comodatos_import_service import ComodatosImportService
 from bot_api.services.comodatos_query_service import ComodatosQueryService
@@ -397,7 +398,8 @@ def build_app_services(settings: Any, *, project_root: Path, logger: logging.Log
         critica_rn_service=critica_rn_query_service,
         documentacao_pendente_service=documentacao_pendente_query_service,
         prazo_limite_service=prazo_limite_query_service,
-        boletos_service=boletos_query_service,
+        # No bot, o título com cobrança aberta na PayIp vai com o Documento de Cobrança dela.
+        boletos_service=boletos_com_payip(boletos_query_service),
         estoque_020304_service=estoque_020304_query_service,
         payip_payments_service=payip_payments_service,
         recolha_request_service=recolha_request_service,
