@@ -1513,6 +1513,15 @@
           routines: ["030104"]
         });
       }
+      // Notas da API de Nota Fiscal Diversas viram jobs "emissao_nota_fiscal_diversas".
+      // Só o bot escolhido aqui emite (o login dele precisa poder emitir nota no Promax).
+      if (!categories.some(category => category.id === "emissao_nota_fiscal_diversas")) {
+        categories.push({
+          id: "emissao_nota_fiscal_diversas",
+          name: "Emissão de Nota Fiscal Diversas (API)",
+          routines: ["emissao_nota_fiscal_diversas"]
+        });
+      }
       return categories;
     }
 
