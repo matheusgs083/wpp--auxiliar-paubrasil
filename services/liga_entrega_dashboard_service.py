@@ -118,14 +118,18 @@ def equipe_da_liga(
 ) -> tuple[dict[str, tuple[str, str]], dict[str, tuple[str, str]]]:
     """Equipe da competência; cadastro dinâmico só é a fonte antes do primeiro salvamento."""
     if status_service is not None and competencia and hasattr(status_service, "ensure_roster"):
+        motoristas_base, ajudantes_base = liga_entrega_roster.equipe(
+            CANONICAL_MOTORISTAS,
+            CANONICAL_AJUDANTES,
+        )
         membros = {
             **{
                 code: {"cod": code, "nome": name, "filial": filial, "funcao": "MOTORISTA"}
-                for code, (name, filial) in CANONICAL_MOTORISTAS.items()
+                for code, (name, filial) in motoristas_base.items()
             },
             **{
                 code: {"cod": code, "nome": name, "filial": filial, "funcao": "AJUDANTE"}
-                for code, (name, filial) in CANONICAL_AJUDANTES.items()
+                for code, (name, filial) in ajudantes_base.items()
             },
         }
         saved = status_service.ensure_roster(competencia=competencia, membros=membros)

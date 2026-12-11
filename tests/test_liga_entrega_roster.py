@@ -60,6 +60,23 @@ class LigaRosterTests(unittest.TestCase):
             self.assertEqual(motoristas, {"7302": ("ADRIANO", "PATOS")})
             self.assertEqual(ajudantes, {})
 
+    def test_equipe_mensal_nova_parte_do_cadastro_principal(self) -> None:
+        with TemporaryDirectory() as temp:
+            status = LigaEntregaStatusService(f"{temp}/liga.json")
+            liga_entrega_roster.definir_fonte(lambda: LINHAS[:2])
+
+            motoristas, ajudantes = equipe_da_liga(competencia="2026-12", status_service=status)
+
+            self.assertEqual(motoristas, {"7302": ("ADRIANO DINIZ PAULO", "PATOS")})
+            self.assertEqual(ajudantes, {"9093": ("CASSIO CAUE", "SUME")})
+            self.assertEqual(
+                status.roster("2026-12"),
+                {
+                    "7302": {"cod": "7302", "nome": "ADRIANO DINIZ PAULO", "filial": "PATOS", "funcao": "MOTORISTA", "active": True},
+                    "9093": {"cod": "9093", "nome": "CASSIO CAUE", "filial": "SUME", "funcao": "AJUDANTE", "active": True},
+                },
+            )
+
 
 if __name__ == "__main__":
     unittest.main()
