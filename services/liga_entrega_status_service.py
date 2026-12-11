@@ -77,6 +77,33 @@ class LigaEntregaStatusService:
                 self._write(payload)
             return {str(code): dict(item) for code, item in rows.items() if isinstance(item, dict) and item.get("active", True)}
 
+    def sync_roster(self, *, competencia: str, membros: dict[str, dict[str, str]], actor: str = "sistema") -> dict[str, dict[str, str]]:
+        """Faz o elenco mensal refletir o cadastro principal, sem tocar nos status."""
+        self._validate_competencia(competencia)
+        clean_members: dict[str, dict[str, str | bool]] = {}
+        for code, item in membros.items():
+            clean_code = re.sub(r"\D", "", str(code or ""))
+            clean_name = str(item.get("nome") or "").strip()[:160]
+            clean_role = str(item.get("funcao") or "").strip().upper()
+            if clean_code and clean_name and clean_role in {"MOTORISTA", "AJUDANTE"}:
+                clean_members[clean_code] = {
+                    "cod": clean_code,
+                    "nome": clean_name,
+                    "filial": str(item.get("filial") or "").strip().upper()[:80],
+                    "funcao": clean_role,
+                    "active": True,
+                }
+        with self._lock:
+            payload = self._read()
+            roster = payload.setdefault("roster", {})
+            rows = roster.setdefault(competencia, {})
+            if rows != clean_members:
+                roster[competencia] = clean_members
+                payload["updated_at"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
+                payload["updated_by"] = actor
+                self._write(payload)
+            return {str(code): dict(item) for code, item in clean_members.items()}
+
     def set_roster(self, *, competencia: str, cod: str, nome: str, filial: str, funcao: str, actor: str = "") -> dict[str, str]:
         self._validate_competencia(competencia)
         code = re.sub(r"\D", "", str(cod or ""))

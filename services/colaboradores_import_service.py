@@ -15,6 +15,7 @@ from typing import Any
 from bot_api.services.caju_planilha_parser import ler_planilha_caju
 from bot_api.services.colaboradores_service import ColaboradoresService
 from bot_api.services.filial_labels import FILIAL_LABELS, filial_do_nome_arquivo
+from bot_api.services import liga_entrega_roster
 from bot_api.services.promax_colaboradores_parser import AJUDANTE, MOTORISTA, ler_lista_promax, tipo_da_lista
 
 ROTULO_TIPO = {MOTORISTA: "motoristas (01.20.01.47)", AJUDANTE: "ajudantes (01.20.01.48)"}
@@ -89,6 +90,7 @@ def importar_arquivos(
         lista = ler_lista_promax(conteudo)
         filial = filial_do_nome_arquivo(nome, rotulos)
         resultados.append(service.importar_promax(filial=filial, lista=lista, origem=nome, actor=actor))
+    liga_entrega_roster.esquecer()
     return {
         "arquivos": len(resultados),
         "rows": sum(r["rows"] for r in resultados),

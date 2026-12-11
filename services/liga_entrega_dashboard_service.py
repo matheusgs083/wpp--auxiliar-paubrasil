@@ -132,7 +132,7 @@ def equipe_da_liga(
                 for code, (name, filial) in ajudantes_base.items()
             },
         }
-        saved = status_service.ensure_roster(competencia=competencia, membros=membros)
+        saved = status_service.sync_roster(competencia=competencia, membros=membros)
         motoristas: dict[str, tuple[str, str]] = {}
         ajudantes: dict[str, tuple[str, str]] = {}
         for code, item in saved.items():

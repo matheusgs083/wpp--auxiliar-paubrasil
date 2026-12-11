@@ -167,6 +167,19 @@ class _CadastroFalso:
 
 
 class ImportacaoTests(unittest.TestCase):
+    def test_importacao_invalida_cache_da_liga(self) -> None:
+        from unittest.mock import patch
+
+        cadastro = _CadastroFalso()
+        with patch("bot_api.services.liga_entrega_roster.esquecer") as esquecer:
+            importar_arquivos(
+                cadastro,
+                {"Motoristas_PATOS.csv": MOTORISTAS},
+                rotulos=DEFAULT_FILIAL_LABELS,
+            )
+
+        esquecer.assert_called_once_with()
+
     def test_arquivo_sem_operacao_no_nome_e_recusado(self) -> None:
         motivo = problema_do_arquivo("ajudantes.csv", AJUDANTES, tipo_esperado=AJUDANTE, rotulos=DEFAULT_FILIAL_LABELS)
         self.assertIn("Motoristas_PATOS.csv", motivo)

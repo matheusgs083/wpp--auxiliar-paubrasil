@@ -49,16 +49,18 @@ class LigaRosterTests(unittest.TestCase):
         b = liga_entrega_roster.assinatura(*liga_entrega_roster.montar_equipe(LINHAS[:2]))
         self.assertNotEqual(a, b)
 
-    def test_equipe_mensal_persistida_nao_e_substituida_pelo_cadastro_dinamico(self) -> None:
+    def test_equipe_mensal_sincroniza_com_cadastro_principal_preservando_status(self) -> None:
         with TemporaryDirectory() as temp:
             status = LigaEntregaStatusService(f"{temp}/liga.json")
             status.set_roster(competencia="2026-12", cod="7302", nome="ADRIANO", filial="PATOS", funcao="MOTORISTA")
+            status.set_status(competencia="2026-12", cod="7302", status="ferias")
             liga_entrega_roster.definir_fonte(lambda: LINHAS[1:2])
 
             motoristas, ajudantes = equipe_da_liga(competencia="2026-12", status_service=status)
 
-            self.assertEqual(motoristas, {"7302": ("ADRIANO", "PATOS")})
-            self.assertEqual(ajudantes, {})
+            self.assertEqual(motoristas, {})
+            self.assertEqual(ajudantes, {"9093": ("CASSIO CAUE", "SUME")})
+            self.assertEqual(status.statuses("2026-12"), {"7302": "ferias"})
 
     def test_equipe_mensal_nova_parte_do_cadastro_principal(self) -> None:
         with TemporaryDirectory() as temp:
