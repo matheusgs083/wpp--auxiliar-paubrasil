@@ -512,6 +512,7 @@
       [E.entregaIndicadoresFilial, E.entregaIndicadoresSituacao].forEach(input => input?.addEventListener("change", () => renderIndicadores(state.ligaIndicadores || {})));
       if (E.entregaIndicadoresLimparFiltrosBtn) E.entregaIndicadoresLimparFiltrosBtn.addEventListener("click", () => {
         if (E.entregaIndicadoresFilial) E.entregaIndicadoresFilial.value = "";
+        entregaLimparGrupo("entregaIndicadoresGrupo");
         if (E.entregaIndicadoresSituacao) E.entregaIndicadoresSituacao.value = "";
         renderIndicadores(state.ligaIndicadores || {});
       });
@@ -521,12 +522,14 @@
       if (E.entregaJornadaMapasLimparFiltrosBtn) E.entregaJornadaMapasLimparFiltrosBtn.addEventListener("click", () => {
         [E.entregaJornadaMapasFilial, E.entregaJornadaMapasJustificativa, E.entregaJornadaMapasDevolucao, E.entregaJornadaMapasBusca, E.entregaJornadaMapasDe, E.entregaJornadaMapasAte].forEach(input => { if (input) input.value = ""; });
         if (E.entregaJornadaMapasOrdem) E.entregaJornadaMapasOrdem.value = "data";
+        entregaLimparGrupo("entregaJornadaMapasGrupo");
         renderJornadaMapas(state.ligaJornadaMapas || {});
       });
       [E.entregaOcupacaoVeiculosFilial, E.entregaOcupacaoVeiculosComparacao, E.entregaOcupacaoVeiculosValor, E.entregaOcupacaoVeiculosJustificativa, E.entregaOcupacaoVeiculosDe, E.entregaOcupacaoVeiculosAte, E.entregaOcupacaoVeiculosOrdem].forEach(input => input?.addEventListener("change", () => renderOcupacaoVeiculos(state.ligaJornadaMapas || {})));
       if (E.entregaOcupacaoVeiculosBusca) E.entregaOcupacaoVeiculosBusca.addEventListener("input", () => renderOcupacaoVeiculos(state.ligaJornadaMapas || {}));
       if (E.entregaOcupacaoVeiculosLimparFiltrosBtn) E.entregaOcupacaoVeiculosLimparFiltrosBtn.addEventListener("click", () => {
         if (E.entregaOcupacaoVeiculosFilial) E.entregaOcupacaoVeiculosFilial.value = "";
+        entregaLimparGrupo("entregaOcupacaoVeiculosGrupo");
         if (E.entregaOcupacaoVeiculosComparacao) E.entregaOcupacaoVeiculosComparacao.value = "maior_igual";
         if (E.entregaOcupacaoVeiculosValor) E.entregaOcupacaoVeiculosValor.value = "0";
         if (E.entregaOcupacaoVeiculosBusca) E.entregaOcupacaoVeiculosBusca.value = "";
@@ -565,8 +568,17 @@
       });
       if (E.entregaMapasOperacionaisLimparFiltrosBtn) E.entregaMapasOperacionaisLimparFiltrosBtn.addEventListener("click", () => {
         [E.entregaMapasOperacionaisDataInicio, E.entregaMapasOperacionaisDataFim, E.entregaMapasOperacionaisFilial, E.entregaMapasOperacionaisSituacao, E.entregaMapasOperacionaisAlertas, E.entregaMapasOperacionaisBusca].forEach(input => { if (input) input.value = ""; });
+        entregaLimparGrupo("entregaMapasOperacionaisGrupo");
         renderMapasOperacionais(state.ligaMapasOperacionais || {});
       });
+      // Filtro por grupo: restringe o select de operação ao grupo e redesenha o bloco
+      // pelo próprio evento de mudança da operação, que cada bloco já escuta.
+      document.querySelectorAll(".entrega-grupo-filtro").forEach(select => select.addEventListener("change", () => {
+        const operacao = document.getElementById(select.dataset.entregaGrupoPara || "");
+        if (!operacao) return;
+        entregaAplicarGrupoNoSelect(operacao, select.value);
+        operacao.dispatchEvent(new Event("change"));
+      }));
       if (E.entregaMapasOperacionaisDias) E.entregaMapasOperacionaisDias.addEventListener("click", event => {
         const button = event.target.closest("[data-fechamento-dia]");
         if (!button) return;
@@ -813,6 +825,14 @@
           renderLigaEntregaDashboard((state.ligaEntregaReports || {}).items || [], (state.ligaEntregaReports || {}).summary || {});
           return;
         }
+        if (event.target.matches(".liga-filter-group")) {
+          const grupo = event.target.value || "";
+          const atual = state.ligaEntregaFilters || {};
+          const filial = atual.filial && entregaOperacaoNoGrupo(atual.filial, grupo) ? atual.filial : "";
+          state.ligaEntregaFilters = { ...atual, grupo, filial };
+          renderLigaEntregaDashboard((state.ligaEntregaReports || {}).items || [], (state.ligaEntregaReports || {}).summary || {});
+          return;
+        }
         if (!event.target.matches(".liga-filter-branch")) return;
         state.ligaEntregaFilters = { ...(state.ligaEntregaFilters || {}), filial: event.target.value || "" };
         renderLigaEntregaDashboard((state.ligaEntregaReports || {}).items || [], (state.ligaEntregaReports || {}).summary || {});
@@ -839,6 +859,11 @@
       });
       if (E.entregaDevolucoesDetails) E.entregaDevolucoesDetails.addEventListener("change", event => {
         if (!event.target.matches(".entrega-devolucoes-control")) return;
+        if (event.target.id === "entregaDevolucoesGroup") {
+          state.entregaDevolucoesGroup = event.target.value || "";
+          if (state.entregaDevolucoesBranch && !entregaOperacaoNoGrupo(state.entregaDevolucoesBranch, state.entregaDevolucoesGroup)) state.entregaDevolucoesBranch = "";
+          state.entregaDevolucoesResponsibility = "";
+        }
         if (event.target.id === "entregaDevolucoesBranch") {
           state.entregaDevolucoesBranch = event.target.value || "";
           state.entregaDevolucoesResponsibility = "";

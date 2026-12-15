@@ -20,6 +20,53 @@
       const key = entregaOperacaoChave(selected);
       return ENTREGA_OPERACOES.map(([code, name]) => `<option value="${code}" ${key === code ? "selected" : ""}>${name}</option>`).join("");
     }
+    // Grupos de operação dos filtros da Entrega (mesma divisão do financeiro).
+    const ENTREGA_GRUPOS = [
+      ["SOUSA_ITAPORANGA", "Sousa + Itaporanga", ["SOUSA", "ITAPORANGA"]],
+      ["PATOS_SUME", "Patos + Sumé", ["PATOS", "SUME"]],
+      ["BREJO", "Brejo (Guarabira)", ["GUARABIRA"]],
+      ["BAHIA", "Bahia (Brumado, Barra e Caculé)", ["BRUMADO", "BARRA", "CACULE"]]
+    ];
+    function entregaGrupoMembros(grupo) {
+      const found = ENTREGA_GRUPOS.find(([code]) => code === String(grupo || ""));
+      return found ? found[2] : null;
+    }
+    function entregaGrupoOptions(selected = "") {
+      return ENTREGA_GRUPOS.map(([code, name]) => `<option value="${code}" ${selected === code ? "selected" : ""}>${name}</option>`).join("");
+    }
+    // Aceita o código da operação (PATOS), o nome (Sumé) ou o número da filial (3).
+    function entregaOperacaoNoGrupo(filial, grupo) {
+      const membros = entregaGrupoMembros(grupo);
+      if (!membros) return true;
+      const raw = String(filial ?? "").trim();
+      const key = /^\d+$/.test(raw) ? (ENTREGA_OPERACOES[Number(raw) - 1] || [""])[0] : entregaOperacaoChave(raw);
+      return Boolean(key) && membros.some(code => key === code || key.includes(code));
+    }
+    // Lista só as operações do grupo escolhido (todas, se não houver grupo).
+    function entregaOperacaoOptionsDoGrupo(selected = "", grupo = "") {
+      const membros = entregaGrupoMembros(grupo);
+      const key = entregaOperacaoChave(selected);
+      return ENTREGA_OPERACOES.filter(([code]) => !membros || membros.includes(code))
+        .map(([code, name]) => `<option value="${code}" ${key === code ? "selected" : ""}>${name}</option>`).join("");
+    }
+    // Esconde no select de operação as que ficam fora do grupo e limpa a escolha se ela saiu.
+    function entregaAplicarGrupoNoSelect(select, grupo) {
+      if (!select) return;
+      const membros = entregaGrupoMembros(grupo);
+      Array.from(select.options).forEach(option => {
+        option.hidden = Boolean(membros && option.value && !membros.includes(option.value));
+      });
+      if (select.value && membros && !membros.includes(select.value)) select.value = "";
+    }
+    function entregaLimparGrupo(grupoId) {
+      const grupo = document.getElementById(grupoId);
+      if (!grupo) return;
+      grupo.value = "";
+      entregaAplicarGrupoNoSelect(document.getElementById(grupo.dataset.entregaGrupoPara || ""), "");
+    }
+    function entregaGrupoSelecionado(grupoId) {
+      return String(document.getElementById(grupoId)?.value || "");
+    }
     const CONFIG = {
       api: "",
       endpoints: {

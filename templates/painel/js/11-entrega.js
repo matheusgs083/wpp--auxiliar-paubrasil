@@ -385,7 +385,8 @@
       const filters = state.ligaEntregaFilters || {};
       const q = String(filters.q || "").trim().toLowerCase();
       const branch = String(filters.filial || "");
-      const filter = rows => rows.filter(row => (!branch || String(row.filial || "") === branch) && (!q || JSON.stringify(row).toLowerCase().includes(q)));
+      const group = String(filters.grupo || "");
+      const filter = rows => rows.filter(row => (!branch || String(row.filial || "") === branch) && entregaOperacaoNoGrupo(row.filial, group) && (!q || JSON.stringify(row).toLowerCase().includes(q)));
       const fmt = value => Number(value || 0).toLocaleString("pt-BR", { maximumFractionDigits: 2 });
       const pct = value => value === null || value === undefined ? "-" : `${fmt(value)}%`;
       const table = (head, body) => `<div class="table-scroll"><table class="table table-sm table-hover align-middle mb-0"><thead><tr>${head}</tr></thead><tbody>${body || '<tr><td colspan="12" class="text-center text-secondary py-3">Nenhum registro para este filtro.</td></tr>'}</tbody></table></div>`;
@@ -423,7 +424,7 @@
       if (view === "regras") content = renderLigaRulesEditor(dashboard.regras_operacao || state.ligaEntregaRules || {});
       const tabs = [["motoristas","Motoristas"],["ajudantes","Ajudantes"],["devolucoes","Devoluções"],["rotas","Rotas"],["equipe","Equipe"],["cobertura","Cobertura"],["regras","Regras"]].map(([key,label]) => `<button class="btn btn-sm ${view === key ? "btn-primary" : "btn-outline-secondary"} liga-view" data-liga-view="${key}" type="button">${label}</button>`).join(" ");
       const warnings = Array.isArray(dashboard.warnings) ? dashboard.warnings : [];
-      E.entregaLigaDashboardDetails.innerHTML = `<section class="liga-dash-shell"><div class="liga-dash-controls"><div class="liga-dash-context"><b>${escapeHtml(dashboard.competencia || "Liga Entrega")}</b>${fmt(routes.length)} rotas processadas</div><div class="liga-dash-tools"><div class="liga-view-tabs" role="tablist">${tabs}</div><div class="liga-filters"><select class="form-select form-select-sm liga-filter-branch" aria-label="Filial"><option value="">Todas filiais</option>${entregaOperacaoOptions(branch)}</select><div class="input-group input-group-sm"><span class="input-group-text"><i class="bi bi-search"></i></span><input class="form-control liga-filter-search" value="${escapeHtml(filters.q || "")}" placeholder="Buscar pessoa, mapa ou cliente"></div><div class="liga-pdf-actions"><button type="button" class="btn btn-sm btn-outline-primary liga-dashboard-pdf" data-liga-pdf="motoristas"><i class="bi bi-file-earmark-pdf me-1"></i>PDF motoristas</button><button type="button" class="btn btn-sm btn-outline-primary liga-dashboard-print" data-liga-print="motoristas"><i class="bi bi-printer me-1"></i>Imprimir motoristas</button><button type="button" class="btn btn-sm btn-outline-primary liga-dashboard-pdf" data-liga-pdf="ajudantes"><i class="bi bi-file-earmark-pdf me-1"></i>PDF ajudantes</button><button type="button" class="btn btn-sm btn-outline-primary liga-dashboard-print" data-liga-print="ajudantes"><i class="bi bi-printer me-1"></i>Imprimir ajudantes</button></div></div></div></div><div id="ligaOperationalView" class="liga-operational-view">${content}</div>${warnings.length ? `<div class="alert alert-warning small m-3"><b>Leitura parcial:</b> ${warnings.slice(0, 3).map(w => escapeHtml(w)).join(" · ")}</div>` : ""}</section>`;
+      E.entregaLigaDashboardDetails.innerHTML = `<section class="liga-dash-shell"><div class="liga-dash-controls"><div class="liga-dash-context"><b>${escapeHtml(dashboard.competencia || "Liga Entrega")}</b>${fmt(routes.length)} rotas processadas</div><div class="liga-dash-tools"><div class="liga-view-tabs" role="tablist">${tabs}</div><div class="liga-filters"><select class="form-select form-select-sm liga-filter-group" aria-label="Grupo"><option value="">Todos os grupos</option>${entregaGrupoOptions(group)}</select><select class="form-select form-select-sm liga-filter-branch" aria-label="Filial"><option value="">Todas filiais</option>${entregaOperacaoOptionsDoGrupo(branch, group)}</select><div class="input-group input-group-sm"><span class="input-group-text"><i class="bi bi-search"></i></span><input class="form-control liga-filter-search" value="${escapeHtml(filters.q || "")}" placeholder="Buscar pessoa, mapa ou cliente"></div><div class="liga-pdf-actions"><button type="button" class="btn btn-sm btn-outline-primary liga-dashboard-pdf" data-liga-pdf="motoristas"><i class="bi bi-file-earmark-pdf me-1"></i>PDF motoristas</button><button type="button" class="btn btn-sm btn-outline-primary liga-dashboard-print" data-liga-print="motoristas"><i class="bi bi-printer me-1"></i>Imprimir motoristas</button><button type="button" class="btn btn-sm btn-outline-primary liga-dashboard-pdf" data-liga-pdf="ajudantes"><i class="bi bi-file-earmark-pdf me-1"></i>PDF ajudantes</button><button type="button" class="btn btn-sm btn-outline-primary liga-dashboard-print" data-liga-print="ajudantes"><i class="bi bi-printer me-1"></i>Imprimir ajudantes</button></div></div></div></div><div id="ligaOperationalView" class="liga-operational-view">${content}</div>${warnings.length ? `<div class="alert alert-warning small m-3"><b>Leitura parcial:</b> ${warnings.slice(0, 3).map(w => escapeHtml(w)).join(" · ")}</div>` : ""}</section>`;
     }
 
     function renderEntregaDevolucaoChart(title, rows, field, limit = 8, featured = false, metric = "volume_hl") {
@@ -506,9 +507,10 @@
         };
       });
       const branch = String(state.entregaDevolucoesBranch || "").toUpperCase();
+      const group = String(state.entregaDevolucoesGroup || "");
       const responsibility = String(state.entregaDevolucoesResponsibility || "").trim();
       const responsibilityOf = row => String(row.motivo_responsabilidade || row.resp || "Não informado").trim() || "Não informado";
-      const branchRows = allRows.filter(row => !branch || String(row.filial || "").trim().toUpperCase() === branch);
+      const branchRows = allRows.filter(row => (!branch || String(row.filial || "").trim().toUpperCase() === branch) && entregaOperacaoNoGrupo(row.filial, group));
       const responsibilityOptions = [...new Set(branchRows.map(responsibilityOf))].sort((a, b) => a.localeCompare(b, "pt-BR"));
       const rows = branchRows.filter(row => !responsibility || responsibilityOf(row) === responsibility);
       const fmt = value => Number(value || 0).toLocaleString("pt-BR", { maximumFractionDigits: 2 });
@@ -530,7 +532,16 @@
       const totalValue = activeRows.reduce((sum, row) => sum + Number(row.valor || 0), 0);
       const unique = field => new Set(activeRows.map(row => String(row[field] || "").trim()).filter(Boolean)).size;
       const bases = dashboard.bases_entrega && typeof dashboard.bases_entrega === "object" ? dashboard.bases_entrega : {};
-      const base = branch && bases.filiais && bases.filiais[branch] ? bases.filiais[branch] : (bases.geral || {});
+      // Com grupo (e sem filial), a base é a soma das bases das filiais do grupo.
+      const baseDoGrupo = () => {
+        const membros = entregaGrupoMembros(group) || [];
+        const somada = {};
+        membros.forEach(code => Object.entries((bases.filiais || {})[code] || {}).forEach(([key, value]) => {
+          if (typeof value === "number" && Number.isFinite(value)) somada[key] = (somada[key] || 0) + value;
+        }));
+        return Object.keys(somada).length ? somada : null;
+      };
+      const base = branch && bases.filiais && bases.filiais[branch] ? bases.filiais[branch] : (!branch && group ? (baseDoGrupo() || {}) : (bases.geral || {}));
       const pct = (value, denominator) => Number(denominator || 0) > 0 ? value / Number(denominator) * 100 : null;
       const fmtPct = value => value === null || !Number.isFinite(value) ? "-" : `${fmt(value)}%`;
       const pdvs = unique("cliente_cod") || unique("cliente");
@@ -567,7 +578,7 @@
         renderEntregaDevolucaoChart("Devolução por setor", chartRows, "setor_nome", topN, false, metric),
         renderEntregaDevolucaoChart("Devolução por responsabilidade", chartRows, "motivo_responsabilidade", topN, false, metric)
       ].join("");
-      E.entregaDevolucoesDetails.innerHTML = `<div class="devolucao-insight-head d-flex flex-wrap gap-3 align-items-center justify-content-between mb-3"><div><div class="small text-secondary">Análise operacional independente</div><div class="source-path">Todos os totais, gráficos e tabela seguem os filtros abaixo e usam somente os registros importados.</div></div><div class="input-group input-group-sm" style="max-width:320px"><span class="input-group-text"><i class="bi bi-search"></i></span><input class="form-control entrega-devolucoes-filter" value="${escapeHtml(state.entregaDevolucoesFilter || "")}" placeholder="Filtrar registros"></div></div><div class="devolucao-analysis-toolbar mb-3"><div><label class="form-label" for="entregaDevolucoesBranch">Filial</label><select id="entregaDevolucoesBranch" class="form-select form-select-sm entrega-devolucoes-control"><option value="" ${!branch ? "selected" : ""}>Todas as filiais</option>${entregaOperacaoOptions(branch)}</select></div><div><label class="form-label" for="entregaDevolucoesDate">Dia da devolução</label><input type="date" id="entregaDevolucoesDate" class="form-control form-control-sm entrega-devolucoes-control" value="${escapeHtml(returnDate)}"></div><div><label class="form-label" for="entregaDevolucoesMetric">Métrica dos gráficos</label><select id="entregaDevolucoesMetric" class="form-select form-select-sm entrega-devolucoes-control"><option value="volume_hl" ${metric === "volume_hl" ? "selected" : ""}>Volume (HL)</option><option value="valor" ${metric === "valor" ? "selected" : ""}>Valor (R$)</option><option value="registros" ${metric === "registros" ? "selected" : ""}>Registros</option></select></div><div><label class="form-label" for="entregaDevolucoesPeriod">Período</label><select id="entregaDevolucoesPeriod" class="form-select form-select-sm entrega-devolucoes-control"><option value="all" ${period === "all" ? "selected" : ""}>Todo o período</option><option value="7" ${period === "7" ? "selected" : ""}>Últimos 7 dias</option><option value="30" ${period === "30" ? "selected" : ""}>Últimos 30 dias</option></select></div><div><label class="form-label" for="entregaDevolucoesTopN">Categorias exibidas</label><select id="entregaDevolucoesTopN" class="form-select form-select-sm entrega-devolucoes-control"><option value="5" ${topN === 5 ? "selected" : ""}>Top 5</option><option value="8" ${topN === 8 ? "selected" : ""}>Top 8</option><option value="10" ${topN === 10 ? "selected" : ""}>Top 10</option><option value="15" ${topN === 15 ? "selected" : ""}>Top 15</option></select></div><button type="button" class="btn btn-outline-primary btn-sm entrega-devolucoes-print"><i class="bi bi-file-earmark-pdf me-1"></i>Gerar PDF</button><div class="devolucao-analysis-note flex-grow-1">${chartRows.length} registro(s) no recorte visual.</div></div><div class="devolucao-dashboard-grid mb-3">${charts}</div><details class="devolucao-table-wrap"><summary><i class="bi bi-table me-2"></i>Ver registros detalhados (${filtered.length})</summary><div class="table-scroll"><table class="table table-sm table-hover align-middle mb-0"><thead><tr><th>Data</th><th>Data devolução</th><th>Revenda</th><th>Motorista</th><th>Nota</th><th>Código do cliente</th><th>Cliente</th><th>Setor</th><th>Gerente</th><th>Motivo</th><th>Responsabilidade</th><th class="text-end">Volume (HL)</th><th class="text-end">Valor</th></tr></thead><tbody>${body || '<tr><td colspan="13" class="text-center text-secondary py-4">Nenhum registro para este filtro.</td></tr>'}</tbody></table></div></details>`;
+      E.entregaDevolucoesDetails.innerHTML = `<div class="devolucao-insight-head d-flex flex-wrap gap-3 align-items-center justify-content-between mb-3"><div><div class="small text-secondary">Análise operacional independente</div><div class="source-path">Todos os totais, gráficos e tabela seguem os filtros abaixo e usam somente os registros importados.</div></div><div class="input-group input-group-sm" style="max-width:320px"><span class="input-group-text"><i class="bi bi-search"></i></span><input class="form-control entrega-devolucoes-filter" value="${escapeHtml(state.entregaDevolucoesFilter || "")}" placeholder="Filtrar registros"></div></div><div class="devolucao-analysis-toolbar mb-3"><div><label class="form-label" for="entregaDevolucoesGroup">Grupo</label><select id="entregaDevolucoesGroup" class="form-select form-select-sm entrega-devolucoes-control"><option value="" ${!group ? "selected" : ""}>Todos os grupos</option>${entregaGrupoOptions(group)}</select></div><div><label class="form-label" for="entregaDevolucoesBranch">Filial</label><select id="entregaDevolucoesBranch" class="form-select form-select-sm entrega-devolucoes-control"><option value="" ${!branch ? "selected" : ""}>Todas as filiais</option>${entregaOperacaoOptionsDoGrupo(branch, group)}</select></div><div><label class="form-label" for="entregaDevolucoesDate">Dia da devolução</label><input type="date" id="entregaDevolucoesDate" class="form-control form-control-sm entrega-devolucoes-control" value="${escapeHtml(returnDate)}"></div><div><label class="form-label" for="entregaDevolucoesMetric">Métrica dos gráficos</label><select id="entregaDevolucoesMetric" class="form-select form-select-sm entrega-devolucoes-control"><option value="volume_hl" ${metric === "volume_hl" ? "selected" : ""}>Volume (HL)</option><option value="valor" ${metric === "valor" ? "selected" : ""}>Valor (R$)</option><option value="registros" ${metric === "registros" ? "selected" : ""}>Registros</option></select></div><div><label class="form-label" for="entregaDevolucoesPeriod">Período</label><select id="entregaDevolucoesPeriod" class="form-select form-select-sm entrega-devolucoes-control"><option value="all" ${period === "all" ? "selected" : ""}>Todo o período</option><option value="7" ${period === "7" ? "selected" : ""}>Últimos 7 dias</option><option value="30" ${period === "30" ? "selected" : ""}>Últimos 30 dias</option></select></div><div><label class="form-label" for="entregaDevolucoesTopN">Categorias exibidas</label><select id="entregaDevolucoesTopN" class="form-select form-select-sm entrega-devolucoes-control"><option value="5" ${topN === 5 ? "selected" : ""}>Top 5</option><option value="8" ${topN === 8 ? "selected" : ""}>Top 8</option><option value="10" ${topN === 10 ? "selected" : ""}>Top 10</option><option value="15" ${topN === 15 ? "selected" : ""}>Top 15</option></select></div><button type="button" class="btn btn-outline-primary btn-sm entrega-devolucoes-print"><i class="bi bi-file-earmark-pdf me-1"></i>Gerar PDF</button><div class="devolucao-analysis-note flex-grow-1">${chartRows.length} registro(s) no recorte visual.</div></div><div class="devolucao-dashboard-grid mb-3">${charts}</div><details class="devolucao-table-wrap"><summary><i class="bi bi-table me-2"></i>Ver registros detalhados (${filtered.length})</summary><div class="table-scroll"><table class="table table-sm table-hover align-middle mb-0"><thead><tr><th>Data</th><th>Data devolução</th><th>Revenda</th><th>Motorista</th><th>Nota</th><th>Código do cliente</th><th>Cliente</th><th>Setor</th><th>Gerente</th><th>Motivo</th><th>Responsabilidade</th><th class="text-end">Volume (HL)</th><th class="text-end">Valor</th></tr></thead><tbody>${body || '<tr><td colspan="13" class="text-center text-secondary py-4">Nenhum registro para este filtro.</td></tr>'}</tbody></table></div></details>`;
       const toolbar = E.entregaDevolucoesDetails.querySelector(".devolucao-analysis-toolbar");
       if (toolbar) {
         const control = document.createElement("div");
@@ -587,14 +598,16 @@
       };
       const selectedBranch = String(E.entregaIndicadoresFilial?.value || "").toUpperCase();
       const selectedSituation = String(E.entregaIndicadoresSituacao?.value || "");
-      const matchesBranch = item => !selectedBranch || entregaOperacaoChave(item.filial).includes(entregaOperacaoChave(selectedBranch));
+      const selectedGroup = entregaGrupoSelecionado("entregaIndicadoresGrupo");
+      const matchesBranch = item => (!selectedBranch || entregaOperacaoChave(item.filial).includes(entregaOperacaoChave(selectedBranch)))
+        && entregaOperacaoNoGrupo(item.filial, selectedGroup);
       const withinGoal = item => {
         const target = targetsOf(item);
         return (target.occupation === null || Number(item.metrics?.ocupacao || 0) >= target.occupation)
           && (target.boxes === null || Number(item.metrics?.caixas_por_viagem || 0) >= target.boxes);
       };
       const branches = allBranches.filter(item => matchesBranch(item) && (!selectedSituation || (selectedSituation === "meta" ? withinGoal(item) : !withinGoal(item))));
-      const filterNote = selectedBranch || selectedSituation ? ` · ${branches.length} no filtro` : "";
+      const filterNote = selectedBranch || selectedGroup || selectedSituation ? ` · ${branches.length} no filtro` : "";
       if (E.entregaIndicadoresStatus) E.entregaIndicadoresStatus.textContent = allBranches.length ? `${payload.competencia || ""} · ${allBranches.length} operação(ões)${filterNote} · última importação ${payload.summary && payload.summary.stored_at || ""}` : ((payload.warnings || ["Nenhum lote importado."])[0]);
       const progress = (value, target, max = 100) => Math.max(0, Math.min(100, Number(value || 0) / Math.max(Number(target || 1), 1) * max));
       const goalBadge = (value, target, unit = "") => {
@@ -712,6 +725,7 @@
     function renderJornadaMapas(payload = {}) {
       const allRows = Array.isArray(payload.rows) ? payload.rows : [];
       const branch = String(E.entregaJornadaMapasFilial?.value || "").toUpperCase();
+      const group = entregaGrupoSelecionado("entregaJornadaMapasGrupo");
       const justification = String(E.entregaJornadaMapasJustificativa?.value || "");
       const returns = String(E.entregaJornadaMapasDevolucao?.value || "");
       const order = String(E.entregaJornadaMapasOrdem?.value || "data");
@@ -722,6 +736,7 @@
         const hasReturn = Number(row.devolucao_caixas || 0) > 0;
         const text = [row.data, row.filial, row.mapa, row.placa, row.rota, row.motorista].join(" ").toLocaleLowerCase("pt-BR");
         return (!branch || String(row.filial || "").toUpperCase() === branch)
+          && entregaOperacaoNoGrupo(row.filial, group)
           && opsNoPeriodo(row, de, ate)
           && (!justification || (justification === "justificada" ? Boolean(row.justificada) : !row.justificada))
           && (!returns || (returns === "com" ? hasReturn : !hasReturn))
@@ -792,6 +807,7 @@
 
     function renderOcupacaoVeiculos(payload = {}) {
       const branch = String(E.entregaOcupacaoVeiculosFilial?.value || "").toUpperCase();
+      const group = entregaGrupoSelecionado("entregaOcupacaoVeiculosGrupo");
       const comparison = String(E.entregaOcupacaoVeiculosComparacao?.value || "maior_igual");
       const threshold = Number(E.entregaOcupacaoVeiculosValor?.value || 0);
       const justification = String(E.entregaOcupacaoVeiculosJustificativa?.value || "");
@@ -806,6 +822,7 @@
         const occupation = occupationOf(row);
         const text = [row.placa, row.mapa, row.rota, row.data, row.filial, row.caminhao_descricao].join(" ").toLocaleLowerCase("pt-BR");
         return (!branch || String(row.filial || "").toUpperCase() === branch)
+          && entregaOperacaoNoGrupo(row.filial, group)
           && opsNoPeriodo(row, de, ate)
           && (occupation === null || matches(occupation))
           && (!justification || (justification === "justificada" ? Boolean(row.ocupacao_justificada) : !row.ocupacao_justificada))
@@ -1215,12 +1232,14 @@
       let endDate = String(E.entregaMapasOperacionaisDataFim?.value || "");
       if (startDate && endDate && startDate > endDate) [startDate, endDate] = [endDate, startDate];
       const branch = String(E.entregaMapasOperacionaisFilial?.value || "").toUpperCase();
+      const group = entregaGrupoSelecionado("entregaMapasOperacionaisGrupo");
       const situation = String(E.entregaMapasOperacionaisSituacao?.value || "");
       const alertFilter = String(E.entregaMapasOperacionaisAlertas?.value || "");
       const search = String(E.entregaMapasOperacionaisBusca?.value || "").trim().toUpperCase();
       const matches = map => {
         const hasAlert = Array.isArray(map.alertas) && map.alertas.length > 0;
         if (branch && String(map.filial || "").toUpperCase() !== branch) return false;
+        if (!entregaOperacaoNoGrupo(map.filial, group)) return false;
         const financeiroFechado = map.fechamento_financeiro && map.fechamento_financeiro !== "-";
         if (situation === "aberto" && financeiroFechado) return false;
         if (situation === "pendente" && financeiroFechado) return false;
