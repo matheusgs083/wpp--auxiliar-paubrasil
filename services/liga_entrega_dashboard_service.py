@@ -898,18 +898,20 @@ class LigaEntregaDashboardService:
                 # month, not an incremental daily feed. Keep every manifest
                 # in SQL for history, but use only the latest batch for the
                 # dashboard or the same deliveries are counted repeatedly.
-                latest = max(
+                # O lote mais recente vale por operação: cada worker envia só as
+                # revendas dele, e um lote de Sousa/Bahia não pode apagar Patos.
+                newest_first = sorted(
                     items,
                     key=lambda item: (
                         str(item.get("stored_at") or ""),
                         str(item.get("reference_date") or ""),
                         str(item.get("batch_id") or ""),
                     ),
-                    default=None,
+                    reverse=True,
                 )
-                out[routine] = [latest] if latest else []
+                out[routine] = latest_batch_per_operation(newest_first)
             else:
-                out[routine] = items if routine in daily_aux else ([items[-1]] if items else [])
+                out[routine] = items if routine in daily_aux else latest_batch_per_operation(list(reversed(items)))
         return out
 
     def _list(self, routine: str, comp: str, *, period: str = "atual") -> list[dict[str, Any]]:
@@ -1498,6 +1500,39 @@ def to_iso(value: Any, *, fallback: str | None = None) -> str:
         except ValueError:
             pass
     return fallback or ""
+
+
+def latest_batch_per_operation(newest_first: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Escolhe, para cada operação, os arquivos do lote mais recente que a traz.
+
+    Os relatórios "último lote" (03.02.37, 03.02.24 resumo, 03.11.49.02...) são
+    enviados por workers diferentes, cada um com as suas revendas. Pegar só o
+    lote mais novo no geral descartava as operações que vieram em outro lote.
+    Lote sem arquivo identificável conta como uma operação desconhecida, que
+    segue a regra antiga (fica só o mais recente). Devolve do mais antigo para
+    o mais novo, como a lista original.
+    """
+    claimed: set[str] = set()
+    chosen: list[dict[str, Any]] = []
+    for manifest in newest_first:
+        if not isinstance(manifest, dict):
+            continue
+        files = [item for item in manifest.get("files") or [] if isinstance(item, dict)]
+        by_operation: dict[str, list[dict[str, Any]]] = defaultdict(list)
+        for item in files:
+            name = str(item.get("filename") or Path(str(item.get("path") or "")).name)
+            by_operation[filial_from_name(name)].append(item)
+        if not files:
+            by_operation[""] = []
+        new_ops = [op for op in by_operation if op not in claimed]
+        if not new_ops:
+            continue
+        claimed.update(new_ops)
+        if len(new_ops) == len(by_operation):
+            chosen.append(manifest)
+        else:
+            chosen.append({**manifest, "files": [item for op in new_ops for item in by_operation[op]]})
+    return list(reversed(chosen))
 
 
 def manifest_ref(manifest: dict[str, Any]) -> str:

@@ -429,3 +429,50 @@ def test_031129_date_can_fill_route_created_without_030805():
     route = {"data": ""}
     preserve_operational_route_date(route, {"data": "2026-09-30"})
     assert route["data"] == "2026-09-30"
+
+
+def test_030237_keeps_latest_batch_of_each_operation_when_workers_send_separately():
+    # 14/12 um worker mandou Patos e Sumé; 15/12 outro mandou as demais revendas.
+    def arquivos(*nomes):
+        return [{"filename": f"03.02.37_{nome}_DEZ.csv", "path": f"/x/{nome}"} for nome in nomes]
+
+    class Store:
+        def list_manifests(self, routine, *, competencia=None):
+            if routine == "030237":
+                return [
+                    {"batch_id": "patos-antigo", "reference_date": "2026-12-13", "stored_at": "2026-12-13T08:00:00", "files": arquivos("PATOS", "SUME"), "metadata": {"period": "atual"}},
+                    {"batch_id": "patos", "reference_date": "2026-12-14", "stored_at": "2026-12-14T08:00:00", "files": arquivos("PATOS", "SUME"), "metadata": {"period": "atual"}},
+                    {"batch_id": "rpalog", "reference_date": "2026-12-15", "stored_at": "2026-12-15T08:51:00", "files": arquivos("SOUSA", "ITAPORANGA", "GUARABIRA", "BRUMADO", "BARRA", "CACULE"), "metadata": {"period": "atual"}},
+                ]
+            if routine == "030224_RESUMO_LIGA":
+                return [
+                    {"batch_id": "resumo-patos", "reference_date": "2026-12-14", "stored_at": "2026-12-14T08:00:00", "files": [{"filename": "03.02.24_PATOS_DEZ.csv", "path": "/x"}], "metadata": {"period": "atual"}},
+                    {"batch_id": "resumo-rpalog", "reference_date": "2026-12-15", "stored_at": "2026-12-15T08:51:00", "files": [{"filename": "03.02.24_SOUSA_DEZ.csv", "path": "/y"}], "metadata": {"period": "atual"}},
+                ]
+            return []
+
+    service = LigaEntregaDashboardService.__new__(LigaEntregaDashboardService)
+    service.report_store = Store()
+    selected = service._select_manifests("2026-12", period="atual")
+
+    assert [item["batch_id"] for item in selected["030237"]] == ["patos", "rpalog"]
+    assert [item["batch_id"] for item in selected["030224_RESUMO_LIGA"]] == ["resumo-patos", "resumo-rpalog"]
+
+
+def test_030237_newer_batch_with_patos_replaces_only_patos():
+    class Store:
+        def list_manifests(self, routine, *, competencia=None):
+            if routine == "030237":
+                return [
+                    {"batch_id": "geral", "reference_date": "2026-12-14", "stored_at": "2026-12-14T08:00:00", "files": [{"filename": "03.02.37_PATOS_DEZ.csv"}, {"filename": "03.02.37_SOUSA_DEZ.csv"}], "metadata": {"period": "atual"}},
+                    {"batch_id": "so-patos", "reference_date": "2026-12-15", "stored_at": "2026-12-15T08:00:00", "files": [{"filename": "03.02.37_PATOS_DEZ.csv"}], "metadata": {"period": "atual"}},
+                ]
+            return []
+
+    service = LigaEntregaDashboardService.__new__(LigaEntregaDashboardService)
+    service.report_store = Store()
+    selected = service._select_manifests("2026-12", period="atual")["030237"]
+
+    assert [item["batch_id"] for item in selected] == ["geral", "so-patos"]
+    assert [f["filename"] for f in selected[0]["files"]] == ["03.02.37_SOUSA_DEZ.csv"]
+    assert [f["filename"] for f in selected[1]["files"]] == ["03.02.37_PATOS_DEZ.csv"]
