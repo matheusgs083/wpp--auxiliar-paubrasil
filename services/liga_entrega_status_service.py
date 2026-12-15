@@ -80,19 +80,31 @@ class LigaEntregaStatusService:
     def sync_roster(self, *, competencia: str, membros: dict[str, dict[str, str]], actor: str = "sistema") -> dict[str, dict[str, str]]:
         """Faz o elenco mensal refletir o cadastro principal, sem tocar nos status."""
         self._validate_competencia(competencia)
-        clean_members: dict[str, dict[str, str | bool]] = {}
+        clean_members: dict[str, dict[str, Any]] = {}
         for code, item in membros.items():
             clean_code = re.sub(r"\D", "", str(code or ""))
             clean_name = str(item.get("nome") or "").strip()[:160]
             clean_role = str(item.get("funcao") or "").strip().upper()
             if clean_code and clean_name and clean_role in {"MOTORISTA", "AJUDANTE"}:
-                clean_members[clean_code] = {
+                # O mesmo código pode ser motorista e ajudante (listas do Promax
+                # são separadas): guarda as duas funções e o nome de cada uma.
+                funcoes = [
+                    role for role in dict.fromkeys(str(r or "").strip().upper() for r in (item.get("funcoes") or [clean_role]))
+                    if role in {"MOTORISTA", "AJUDANTE"}
+                ] or [clean_role]
+                member: dict[str, Any] = {
                     "cod": clean_code,
                     "nome": clean_name,
                     "filial": str(item.get("filial") or "").strip().upper()[:80],
-                    "funcao": clean_role,
+                    "funcao": funcoes[0],
                     "active": True,
                 }
+                if len(funcoes) > 1:
+                    member["funcoes"] = funcoes
+                    for role in funcoes:
+                        member[f"nome_{role.lower()}"] = str(item.get(f"nome_{role.lower()}") or clean_name).strip()[:160]
+                        member[f"filial_{role.lower()}"] = str(item.get(f"filial_{role.lower()}") or member["filial"]).strip().upper()[:80]
+                clean_members[clean_code] = member
         with self._lock:
             payload = self._read()
             roster = payload.setdefault("roster", {})
@@ -116,7 +128,22 @@ class LigaEntregaStatusService:
             payload = self._read()
             roster = payload.setdefault("roster", {})
             rows = roster.setdefault(competencia, {})
-            rows[code] = {"cod": code, "nome": clean_name, "filial": clean_filial, "funcao": clean_role, "active": True}
+            current = rows.get(code) if isinstance(rows.get(code), dict) else {}
+            outras = [r for r in (current.get("funcoes") or ([current["funcao"]] if current.get("funcao") else [])) if r != clean_role]
+            if current.get("active", True) and outras:
+                # Mesmo código já na equipe com a outra função: soma, não troca.
+                antiga = outras[0]
+                rows[code] = {
+                    **current,
+                    "funcoes": [*outras, clean_role],
+                    f"nome_{antiga.lower()}": current.get(f"nome_{antiga.lower()}") or current.get("nome") or clean_name,
+                    f"filial_{antiga.lower()}": current.get(f"filial_{antiga.lower()}") or current.get("filial") or clean_filial,
+                    f"nome_{clean_role.lower()}": clean_name,
+                    f"filial_{clean_role.lower()}": clean_filial,
+                    "active": True,
+                }
+            else:
+                rows[code] = {"cod": code, "nome": clean_name, "filial": clean_filial, "funcao": clean_role, "active": True}
             payload["updated_at"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
             payload["updated_by"] = actor
             self._write(payload)

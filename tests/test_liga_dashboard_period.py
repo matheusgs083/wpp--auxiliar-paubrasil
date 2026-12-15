@@ -575,3 +575,35 @@ def test_patos_export_with_sume_driver_still_follows_the_registry(tmp_path):
     devolucao = next(d for d in result["devolucoes"] if d.get("nota") == "555")
     assert devolucao["filial"] == "SUME"
     assert devolucao["cod"] == "7302"
+
+
+def test_resumo_030224_is_the_base_for_every_operation_not_only_patos_sume(tmp_path):
+    # Bahia aparecia com 23% de PDVs devolvidos e HL "-": o Resumo só era lido
+    # para Patos/Sumé e a base caía nos poucos dias da 03.08.05.
+    resumo = tmp_path / "03.02.24_BRUMADO_DEZ.csv"
+    resumo.write_text(
+        "Responsabilidade;PDVs;Volume;Valor\n"
+        "TOTAL GERAL FATURADO;1000;500,00;0\n"
+        "TOTAL GERAL DEVOLUCOES;30;5,00;1234,56\n",
+        encoding="utf-8",
+    )
+
+    class Store:
+        root_dir = tmp_path / "reports"
+
+        def list_manifests(self, routine, *, competencia=None):
+            if routine == "030224_RESUMO_LIGA":
+                return [{"batch_id": "resumo", "reference_date": "2026-12-14", "stored_at": "2026-12-14T08:00:00", "files": [{"filename": resumo.name, "path": str(resumo)}], "metadata": {"period": "atual"}}]
+            return []
+
+    class Expurgos:
+        def list_expurgos(self, **_kwargs):
+            return {"items": []}
+
+    result = LigaEntregaDashboardService(report_store=Store(), expurgo_service=Expurgos(), allow_source_files=True).build_dashboard(competencia="2026-12")
+
+    brumado = result["operacao"]["filiais"]["BRUMADO"]
+    assert brumado["entregas_pdvs"] == 1000
+    assert brumado["entregas_hl"] == 500
+    assert brumado["devolucao_pdv_pct"] == 3.0
+    assert brumado["devolucao_hl_pct"] == 1.0

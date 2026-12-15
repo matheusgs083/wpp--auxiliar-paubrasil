@@ -99,3 +99,27 @@ def test_same_code_in_two_operations_are_two_people():
     assert chave_pessoa("20", "SUME") == "20"  # Patos e Sumé seguem com o código puro
     assert chave_pessoa(chave_pessoa("20", "GUARABIRA"), "PATOS") == chave_pessoa("20", "GUARABIRA")
     assert codigo_promax(chave_pessoa("7302", "CACULE")) == "7302"
+
+
+def test_month_roster_keeps_driver_and_helper_with_the_same_code(tmp_path):
+    # O Promax numera motoristas e ajudantes em listas separadas: o 7480 é o
+    # motorista Emanuel e também o ajudante Carlos Alberto. O ajudante apagava o
+    # motorista da equipe do mês.
+    from bot_api.services import liga_entrega_roster
+    from bot_api.services.liga_entrega_dashboard_service import equipe_da_liga
+    from bot_api.services.liga_entrega_status_service import LigaEntregaStatusService
+
+    status = LigaEntregaStatusService(tmp_path / "status.json")
+    liga_entrega_roster.definir_fonte(lambda: [
+        {"codigo_promax": "7480", "nome": "EMANUEL DA SILVA GUEDES", "funcao": "MOTORISTA", "filial": "3", "ativo": True},
+        {"codigo_promax": "7480", "nome": "CARLOS ALBERTO", "funcao": "AJUDANTE", "filial": "3", "ativo": True},
+    ])
+    try:
+        motoristas, ajudantes = equipe_da_liga("2026-12", status)
+    finally:
+        liga_entrega_roster.definir_fonte(None)
+
+    assert motoristas == {"7480": ("EMANUEL DA SILVA GUEDES", "PATOS")}
+    assert ajudantes == {"7480": ("CARLOS ALBERTO", "PATOS")}
+    salvo = status.roster("2026-12")["7480"]
+    assert sorted(salvo["funcoes"]) == ["AJUDANTE", "MOTORISTA"]

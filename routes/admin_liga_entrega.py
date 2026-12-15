@@ -10,7 +10,7 @@ from fastapi import APIRouter, Header, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field
 
 from bot_api.services.filial_labels import operacoes_da_liga
-from bot_api.services.liga_entrega_dashboard_service import LigaEntregaDashboardService, equipe_da_liga, apply_liga_rules_to_dashboard, invalidate_dashboard_cache, refresh_snapshot_from_sql, filial_code_for_liga, norm_code, norm_mapa, to_float, to_iso
+from bot_api.services.liga_entrega_dashboard_service import LigaEntregaDashboardService, equipe_da_liga, roster_funcoes, apply_liga_rules_to_dashboard, invalidate_dashboard_cache, refresh_snapshot_from_sql, filial_code_for_liga, norm_code, norm_mapa, to_float, to_iso
 from bot_api.services.liga_entrega_pdf_service import build_liga_entrega_dashboard_pdf
 from bot_api.services.operational_indicators_service import OperationalIndicatorsService
 from bot_api.services.monthly_map_cities_service import MonthlyMapCitiesService
@@ -869,15 +869,18 @@ def create_admin_liga_entrega_router(
                 helper_codes.append(code)
         # A equipe vem do cadastro de colaboradores. Quem não está lá só pode ser
         # usado depois do cadastro explícito na Liga.
+        # O mesmo código pode ser motorista e ajudante (listas separadas no Promax).
         equipe_motoristas, equipe_ajudantes = equipe_da_liga()
-        candidatos: dict[str, str] = {str(code): "MOTORISTA" for code in equipe_motoristas}
-        candidatos.update({str(code): "AJUDANTE" for code in equipe_ajudantes})
+        candidatos: dict[str, set[str]] = {}
+        for funcao, pessoas in (("MOTORISTA", equipe_motoristas), ("AJUDANTE", equipe_ajudantes)):
+            for code in pessoas:
+                candidatos.setdefault(str(code), set()).add(funcao)
         if liga_entrega_status_service is not None and hasattr(liga_entrega_status_service, "roster"):
             for code, item in liga_entrega_status_service.roster(payload.competencia).items():
-                candidatos[str(code)] = str(item.get("funcao") or "").upper()
-        if candidatos.get(driver_code) != "MOTORISTA":
+                candidatos.setdefault(re.sub(r"\D", "", str(code)).lstrip("0") or "0", set()).update(roster_funcoes(item))
+        if "MOTORISTA" not in candidatos.get(driver_code, set()):
             raise HTTPException(status_code=400, detail="motorista nao foi encontrado nos relatorios desta competencia.")
-        if any(candidatos.get(code) != "AJUDANTE" for code in helper_codes):
+        if any("AJUDANTE" not in candidatos.get(code, set()) for code in helper_codes):
             raise HTTPException(status_code=400, detail="ajudante nao foi encontrado nos relatorios desta competencia.")
         try:
             normalized_payload = payload.model_dump()

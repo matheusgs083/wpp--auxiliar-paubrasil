@@ -122,24 +122,33 @@ def equipe_da_liga(
             CANONICAL_MOTORISTAS,
             CANONICAL_AJUDANTES,
         )
-        membros = {
-            **{
-                code: {"cod": code, "nome": name, "filial": filial, "funcao": "MOTORISTA"}
-                for code, (name, filial) in motoristas_base.items()
-            },
-            **{
-                code: {"cod": code, "nome": name, "filial": filial, "funcao": "AJUDANTE"}
-                for code, (name, filial) in ajudantes_base.items()
-            },
-        }
+        # O Promax numera motoristas e ajudantes em listas separadas: o mesmo
+        # código pode ser um motorista e um ajudante. Os dois ficam na mesma
+        # entrada, com a lista de funções e o nome de cada uma.
+        membros: dict[str, dict[str, Any]] = {}
+        for funcao, base in (("MOTORISTA", motoristas_base), ("AJUDANTE", ajudantes_base)):
+            for code, (name, filial) in base.items():
+                item = membros.setdefault(code, {"cod": code, "nome": name, "filial": filial, "funcao": funcao, "funcoes": []})
+                item["funcoes"].append(funcao)
+                item[f"nome_{funcao.lower()}"] = name
+                item[f"filial_{funcao.lower()}"] = filial
         saved = status_service.sync_roster(competencia=competencia, membros=membros)
         motoristas: dict[str, tuple[str, str]] = {}
         ajudantes: dict[str, tuple[str, str]] = {}
         for code, item in saved.items():
-            destino = motoristas if str(item.get("funcao") or "").upper() == "MOTORISTA" else ajudantes
-            destino[norm_code(code)] = (clean_name(item.get("nome")), str(item.get("filial") or "").strip().upper())
+            for funcao in roster_funcoes(item):
+                destino = motoristas if funcao == "MOTORISTA" else ajudantes
+                nome = item.get(f"nome_{funcao.lower()}") or item.get("nome")
+                filial = item.get(f"filial_{funcao.lower()}") or item.get("filial") or ""
+                destino[norm_code(code)] = (clean_name(nome), str(filial).strip().upper())
         return motoristas, ajudantes
     return liga_entrega_roster.equipe(CANONICAL_MOTORISTAS, CANONICAL_AJUDANTES)
+
+
+def roster_funcoes(item: dict[str, Any]) -> list[str]:
+    """Funções de uma entrada da equipe salva (as antigas guardam só ``funcao``)."""
+    funcoes = [str(f or "").strip().upper() for f in (item.get("funcoes") or [item.get("funcao") or "MOTORISTA"])]
+    return [f for f in dict.fromkeys(funcoes) if f in {"MOTORISTA", "AJUDANTE"}]
 
 
 def codigos_da_liga() -> set[str]:
@@ -319,18 +328,21 @@ class LigaEntregaDashboardService:
                     if clean_code == "0":
                         continue
                     registered_codes.add(clean_code)
+                    funcoes = roster_funcoes(item) or ["MOTORISTA"]
                     registered = {
                         "cod": clean_code,
                         "nome": clean_name(item.get("nome") or f"COD {clean_code}"),
                         "filial": str(item.get("filial") or "").strip().upper(),
-                        "funcao": str(item.get("funcao") or "MOTORISTA").strip().upper(),
-                        "funcoes": [str(item.get("funcao") or "MOTORISTA").strip().upper()],
+                        "funcao": funcoes[0],
+                        "funcoes": funcoes,
                         "status": canonical_status(clean_code, status_overrides),
                     }
-                    role = registered["funcao"]
-                    if clean_code in colab and role in {"MOTORISTA", "AJUDANTE"}:
-                        colab[clean_code][f"nome_{role.lower()}"] = registered["nome"]
-                        colab[clean_code]["funcoes"] = sorted(set([*(colab[clean_code].get("funcoes") or []), role]))
+                    for role in funcoes:
+                        registered[f"nome_{role.lower()}"] = clean_name(item.get(f"nome_{role.lower()}") or registered["nome"])
+                    if clean_code in colab:
+                        for role in funcoes:
+                            colab[clean_code][f"nome_{role.lower()}"] = registered[f"nome_{role.lower()}"]
+                        colab[clean_code]["funcoes"] = sorted(set([*(colab[clean_code].get("funcoes") or []), *funcoes]))
                     else:
                         colab[clean_code] = registered
             except Exception:
@@ -423,7 +435,10 @@ class LigaEntregaDashboardService:
         for manifest in manifests.get(R030224S, []):
             for file in stored_files(manifest):
                 filial_code = filial_code_for_liga(filial_from_name(file["filename"]))
-                if filial_code not in {"3", "4"}:
+                # O Resumo é a base do mês (PDVs e HL faturados) de qualquer
+                # revenda; antes só Patos/Sumé eram lidas e as demais caíam numa
+                # base parcial (só os dias que já tinham 03.08.05).
+                if not filial_code.isdigit():
                     continue
                 try:
                     for row in rows_from(file["path"]):
@@ -742,6 +757,9 @@ class LigaEntregaDashboardService:
                 fatores_hecto = self.dprodutos_import_service.lookup_fatores_hecto(set(entregas_qtde_por_produto))
             except Exception:
                 fatores_hecto = {}
+        # Revenda com Resumo mas sem 03.02.37 também precisa de base própria.
+        for filial_code in set(resumo_entregas_pdvs) | set(resumo_entregas_hl):
+            entregas_por_filial[filial_code]
         entregas_hl_por_filial = {
             filial_code: sum(
                 float(quantidade) * float(fatores_hecto.get(codigo) or 0)
@@ -1128,11 +1146,14 @@ def refresh_snapshot_from_sql(snapshot_store: Any, expurgo_service: Any, compete
                 for code, item in status_service.roster(competencia).items():
                     clean_code = norm_code(code)
                     registered_codes.add(clean_code)
+                    funcoes = roster_funcoes(item) or ["MOTORISTA"]
                     colab[clean_code] = {
                         "cod": clean_code,
                         "nome": str(item.get("nome") or f"COD {clean_code}"),
                         "filial": str(item.get("filial") or "").strip().upper(),
-                        "funcao": str(item.get("funcao") or "MOTORISTA").strip().upper(),
+                        "funcao": funcoes[0],
+                        "funcoes": funcoes,
+                        **{f"nome_{role.lower()}": str(item.get(f"nome_{role.lower()}") or item.get("nome") or f"COD {clean_code}") for role in funcoes},
                         "status": "ativo",
                     }
             # Quem entrou no cadastro depois do snapshot passa a jogar (mesmo sem rota no mês),
