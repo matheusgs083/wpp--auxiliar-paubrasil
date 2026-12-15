@@ -64,6 +64,12 @@
       grupo.value = "";
       entregaAplicarGrupoNoSelect(document.getElementById(grupo.dataset.entregaGrupoPara || ""), "");
     }
+    // Fora de Patos/Sumé a Liga identifica a pessoa por filial × 1.000.000 + código
+    // do Promax (o motorista 20 de Guarabira não é o 20 de Patos). Na tela vai o código.
+    function ligaCodigoPromax(cod) {
+      const digits = String(cod || "").replace(/\D/g, "").replace(/^0+(?=\d)/, "");
+      return digits.length > 6 ? String(Number(digits) % 1000000) : String(cod || "");
+    }
     function entregaGrupoSelecionado(grupoId) {
       return String(document.getElementById(grupoId)?.value || "");
     }

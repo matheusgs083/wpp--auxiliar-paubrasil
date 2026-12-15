@@ -82,3 +82,20 @@ class LigaRosterTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_same_code_in_two_operations_are_two_people():
+    from bot_api.services.liga_entrega_roster import chave_pessoa, codigo_promax, montar_equipe
+
+    motoristas, _ = montar_equipe([
+        {"codigo_promax": "20", "nome": "SOUSA X", "funcao": "MOTORISTA", "filial": "1", "ativo": True},
+        {"codigo_promax": "20", "nome": "ROMARIO", "funcao": "MOTORISTA", "filial": "3", "ativo": True},
+        {"codigo_promax": "20", "nome": "GBA Y", "funcao": "MOTORISTA", "filial": "5", "ativo": True},
+    ])
+
+    assert motoristas["20"] == ("ROMARIO", "PATOS")
+    assert motoristas[chave_pessoa("20", "SOUSA")] == ("SOUSA X", "SOUSA")
+    assert motoristas[chave_pessoa("20", "GUARABIRA")] == ("GBA Y", "GUARABIRA")
+    assert chave_pessoa("20", "SUME") == "20"  # Patos e Sumé seguem com o código puro
+    assert chave_pessoa(chave_pessoa("20", "GUARABIRA"), "PATOS") == chave_pessoa("20", "GUARABIRA")
+    assert codigo_promax(chave_pessoa("7302", "CACULE")) == "7302"

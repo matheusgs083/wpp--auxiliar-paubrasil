@@ -40,10 +40,10 @@ MAX_COMPETENCE_SCAN_ROWS = 5000
 # otherwise an older persisted payload can hide newly available report fields.
 # Increment when the enrichment rules change so a persisted dashboard built
 # with an older rule cannot hide newly linked routes or helpers.
-CACHE_VERSION = 25
+CACHE_VERSION = 26
 # Bump when ranking eligibility or point calculation changes so persisted SQL
 # snapshots are recalculated before being returned by the dashboard.
-LIGA_RANKING_VERSION = 8
+LIGA_RANKING_VERSION = 9
 
 R030805 = "030805_LIGA"
 R031120 = "031120_BOT"
@@ -337,7 +337,9 @@ class LigaEntregaDashboardService:
                 pass
         warnings: list[str] = []
         def remember(cod: Any, *, nome: str = "", filial: str = "", funcao: str = "") -> str:
-            c = norm_code(cod)
+            # A revenda do arquivo entra na chave: o motorista 20 de Guarabira
+            # não é o motorista 20 de Patos (ver liga_entrega_roster.chave_pessoa).
+            c = liga_entrega_roster.chave_pessoa(cod, filial)
             if c == "0":
                 return c
             role = str(funcao or "").strip().upper()
@@ -992,14 +994,16 @@ def apply_route_team_overrides_to_routes(routes: list[dict[str, Any]], route_tea
             continue
         route.setdefault("mot_origem", route.get("mot") or "")
         route.setdefault("aju_origem", list(route.get("aju") or []))
-        route["mot"] = str(item.get("motorista") or route.get("mot") or "")
+        # Trocas salvas antes da chave por revenda guardam o código puro do Promax.
+        route_filial = route.get("filial") or item.get("filial") or ""
+        route["mot"] = liga_entrega_roster.chave_pessoa(item.get("motorista") or route.get("mot") or "", route_filial)
         raw_helpers = item.get("ajudantes")
         if isinstance(raw_helpers, str):
             try:
                 raw_helpers = json.loads(raw_helpers)
             except Exception:
                 raw_helpers = []
-        route["aju"] = [str(code).strip() for code in (raw_helpers or []) if str(code).strip()][:2]
+        route["aju"] = [liga_entrega_roster.chave_pessoa(code, route_filial) for code in (raw_helpers or []) if str(code).strip()][:2]
         route["equipe_override"] = True
         route["equipe_override_id"] = str(item.get("id") or "")
         applied += 1

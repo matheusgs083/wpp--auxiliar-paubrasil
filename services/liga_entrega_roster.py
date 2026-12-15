@@ -11,17 +11,26 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import re
 import threading
 import time
 import unicodedata
 from collections.abc import Callable, Iterable, Mapping
 from typing import Any
 
-from bot_api.services.filial_labels import FILIAL_LABELS
+from bot_api.services.filial_labels import FILIAL_LABELS, codigo_da_operacao, operacao_da_filial
 
 logger = logging.getLogger(__name__)
 
-Equipe = dict[str, tuple[str, str]]  # código do Promax -> (nome, OPERAÇÃO)
+Equipe = dict[str, tuple[str, str]]  # chave da pessoa (ver chave_pessoa) -> (nome, OPERAÇÃO)
+
+# O Promax numera motoristas e ajudantes por revenda: o motorista 20 de Patos e o
+# motorista 20 de Guarabira são pessoas diferentes. Patos e Sumé continuam com o
+# código puro (a Liga nasceu com elas e os exports de uma repetem a outra); nas
+# demais revendas a chave é filial × 1.000.000 + código. Fica só com dígitos, para
+# sobreviver ao norm_code do painel, e não colide com os códigos reais (4 dígitos).
+_OPERACOES_CODIGO_PURO = frozenset({"", "PATOS", "SUME"})
+_BASE_CHAVE = 1_000_000
 
 _VALIDADE_SEGUNDOS = 60.0
 _trava = threading.Lock()
@@ -49,6 +58,29 @@ def _operacao(filial: Any) -> str:
     return unicodedata.normalize("NFD", rotulo).encode("ascii", "ignore").decode("ascii").upper().strip()
 
 
+def chave_pessoa(codigo: Any, operacao: Any = "") -> str:
+    """Chave da pessoa na Liga a partir do código do Promax e da revenda de origem."""
+    cod = re.sub(r"\D", "", str(codigo or "")).lstrip("0")
+    if not cod:
+        return "0"
+    if len(cod) > 6:
+        return cod  # já é uma chave por revenda
+    numero = codigo_da_operacao(operacao)
+    if operacao_da_filial(numero) in _OPERACOES_CODIGO_PURO:
+        return cod  # Patos, Sumé ou revenda desconhecida
+    if not numero.isdigit() or not 0 < int(numero) < 1000:
+        return cod
+    return str(int(numero) * _BASE_CHAVE + int(cod))
+
+
+def codigo_promax(chave: Any) -> str:
+    """Código do Promax para mostrar na tela (desfaz a chave por revenda)."""
+    texto = re.sub(r"\D", "", str(chave or "")).lstrip("0")
+    if len(texto) > 6:
+        return str(int(texto) % _BASE_CHAVE)
+    return texto or "0"
+
+
 def montar_equipe(linhas: Iterable[Mapping[str, Any]]) -> tuple[Equipe, Equipe]:
     motoristas: Equipe = {}
     ajudantes: Equipe = {}
@@ -57,7 +89,8 @@ def montar_equipe(linhas: Iterable[Mapping[str, Any]]) -> tuple[Equipe, Equipe]:
         if not codigo or not linha.get("ativo"):
             continue
         destino = motoristas if str(linha.get("funcao") or "").upper() == "MOTORISTA" else ajudantes
-        destino.setdefault(codigo, (" ".join(str(linha.get("nome") or "").split()), _operacao(linha.get("filial"))))
+        operacao = _operacao(linha.get("filial"))
+        destino.setdefault(chave_pessoa(codigo, operacao), (" ".join(str(linha.get("nome") or "").split()), operacao))
     return motoristas, ajudantes
 
 

@@ -22,6 +22,7 @@ from bot_api.commercial_scope import (
     split_scope_pair,
 )
 from bot_api.db import get_connection_pool
+from bot_api.services.filial_labels import codigo_da_operacao
 
 _ACCENTED_SQL_SOURCE = (
     "\u00e1\u00e0\u00e3\u00e2\u00e4"
@@ -263,10 +264,11 @@ class DClientesQueryService:
         """
         normalized: list[tuple[str, str]] = []
         seen: set[tuple[str, str]] = set()
-        filial_aliases = {"PATOS": "3", "SUME": "4", "SUMÉ": "4"}
         for filial, cod_pdv in keys:
-            filial_text = str(filial or "").strip().upper()
-            filial_code = filial_aliases.get(filial_text, _normalize_filial(filial_text))
+            filial_text = str(filial or "").strip()
+            # A Liga manda o nome da operação ("SOUSA", "GUARABIRA", "Sumé") ou o
+            # código; todas as 8 revendas da dRevendas viram o código da filial.
+            filial_code = codigo_da_operacao(filial_text) or _normalize_filial(filial_text)
             client_code = _normalize_cod_pdv(str(cod_pdv or ""))
             if not filial_code or not client_code:
                 continue

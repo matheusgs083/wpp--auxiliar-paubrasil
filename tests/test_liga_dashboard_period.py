@@ -476,3 +476,102 @@ def test_030237_newer_batch_with_patos_replaces_only_patos():
     assert [item["batch_id"] for item in selected] == ["geral", "so-patos"]
     assert [f["filename"] for f in selected[0]["files"]] == ["03.02.37_SOUSA_DEZ.csv"]
     assert [f["filename"] for f in selected[1]["files"]] == ["03.02.37_PATOS_DEZ.csv"]
+
+
+def test_same_promax_code_in_two_operations_stays_with_its_own_operation(tmp_path):
+    # Caso da NF 311173 (15/12/2026): o motorista 20 de Guarabira devolveu
+    # e a nota caiu no Romário, motorista 20 de Patos.
+    from bot_api.services import liga_entrega_roster
+
+    def csv_file(name: str, header: str, *rows: str):
+        path = tmp_path / name
+        path.write_text("\n".join([header, *rows]) + "\n", encoding="utf-8")
+        return {"filename": name, "path": str(path)}
+
+    rotas = [
+        csv_file("030805_PATOS_DEZ.csv", "Data;Mapa;CdMot;CdAju1;Entregas", "10/12/2026;1001;20;;12"),
+        csv_file("030805_GUARABIRA_DEZ.csv", "Data;Mapa;CdMot;CdAju1;Entregas", "10/12/2026;2002;20;;9"),
+    ]
+    devolucao = csv_file(
+        "03.02.24_GUARABIRA_DEZ.csv",
+        "Data;Nota;Serie;Motorista;Nome Motorista;Cod. Cliente;Nome Cliente;Volume;Desc. Motivo",
+        "10/12/2026;311173;001;20;MOTORISTA GBA;5865;MERC RR;0,08;SEM DINHEIRO/CHEQUE",
+    )
+
+    def manifest(batch, files):
+        return {"batch_id": batch, "reference_date": "2026-12-10", "stored_at": "2026-12-10T10:00:00", "files": files, "file_count": len(files), "metadata": {"period": "atual"}}
+
+    class Store:
+        root_dir = tmp_path / "reports"
+
+        def list_manifests(self, routine, *, competencia=None):
+            return {
+                "030805_LIGA": [manifest("rotas", rotas)],
+                "030224_MOTORISTA_LIGA": [manifest("dev", [devolucao])],
+            }.get(routine, [])
+
+    class Expurgos:
+        def list_expurgos(self, **_kwargs):
+            return {"items": []}
+
+    liga_entrega_roster.definir_fonte(lambda: [
+        {"codigo_promax": "20", "nome": "ROMARIO", "funcao": "MOTORISTA", "filial": "3", "ativo": True},
+        {"codigo_promax": "20", "nome": "MOTORISTA GBA", "funcao": "MOTORISTA", "filial": "5", "ativo": True},
+    ])
+    try:
+        result = LigaEntregaDashboardService(
+            report_store=Store(), expurgo_service=Expurgos(), allow_source_files=True,
+        ).build_dashboard(competencia="2026-12")
+    finally:
+        liga_entrega_roster.definir_fonte(None)
+
+    devolucoes = [d for d in result["devolucoes"] if d.get("nota") == "311173"]
+    assert len(devolucoes) == 1
+    assert devolucoes[0]["filial"] == "GUARABIRA"
+    assert devolucoes[0]["cod"] == liga_entrega_roster.chave_pessoa("20", "GUARABIRA")
+
+    motoristas = {row["cod"]: row for row in result["rankings"]["motoristas"]}
+    assert motoristas["20"]["nome"] == "ROMARIO"
+    assert motoristas["20"]["filial"] == "PATOS"
+    assert motoristas["20"]["rotas"] == 1
+    assert motoristas["20"]["devol"] == 0
+    guarabira = motoristas[liga_entrega_roster.chave_pessoa("20", "GUARABIRA")]
+    assert guarabira["filial"] == "GUARABIRA"
+    assert guarabira["rotas"] == 1
+    assert guarabira["devol"] == 1
+
+
+def test_patos_export_with_sume_driver_still_follows_the_registry(tmp_path):
+    # O Promax repete o arquivo inteiro ao trocar PATOS/SUMÉ: o cadastro decide a unidade.
+    from bot_api.services import liga_entrega_roster
+
+    path = tmp_path / "03.02.24_PATOS_DEZ.csv"
+    path.write_text(
+        "Data;Nota;Serie;Motorista;Nome Motorista;Cod. Cliente;Nome Cliente;Volume;Desc. Motivo\n"
+        "10/12/2026;555;001;7302;ADRIANO;100;CLIENTE;0,10;FECHADO\n",
+        encoding="utf-8",
+    )
+
+    class Store:
+        root_dir = tmp_path / "reports"
+
+        def list_manifests(self, routine, *, competencia=None):
+            if routine == "030224_MOTORISTA_LIGA":
+                return [{"batch_id": "dev", "reference_date": "2026-12-10", "stored_at": "2026-12-10T10:00:00", "files": [{"filename": path.name, "path": str(path)}], "metadata": {"period": "atual"}}]
+            return []
+
+    class Expurgos:
+        def list_expurgos(self, **_kwargs):
+            return {"items": []}
+
+    liga_entrega_roster.definir_fonte(lambda: [
+        {"codigo_promax": "7302", "nome": "ADRIANO", "funcao": "MOTORISTA", "filial": "4", "ativo": True},
+    ])
+    try:
+        result = LigaEntregaDashboardService(report_store=Store(), expurgo_service=Expurgos(), allow_source_files=True).build_dashboard(competencia="2026-12")
+    finally:
+        liga_entrega_roster.definir_fonte(None)
+
+    devolucao = next(d for d in result["devolucoes"] if d.get("nota") == "555")
+    assert devolucao["filial"] == "SUME"
+    assert devolucao["cod"] == "7302"

@@ -235,10 +235,14 @@
       (state.justificativasSaved || []).forEach(item => records.set(item.id, item));
       const rows = [...records.values()].filter(item => !query || normalizeQuery(JSON.stringify(item)).includes(query));
       const filters = state.justificativasFilters || {};
+      const resolverNomes = devolucoesResolverNomes(state.devolucoesOperacionais || {});
+      const gvDe = row => resolverNomes(row).gv_label;
       const filteredRows = rows.filter(item => {
         const row = item.devolucao || {};
         const day = String(row.data_devolucao || row.data || '').slice(0, 10);
-        return (!filters.filial || row.filial === filters.filial) &&
+        return (!filters.grupo || entregaOperacaoNoGrupo(row.filial, filters.grupo)) &&
+          (!filters.filial || row.filial === filters.filial) &&
+          (!filters.gv || gvDe(row) === filters.gv) &&
           (!filters.inicio || day >= filters.inicio) && (!filters.fim || day && day <= filters.fim) &&
           (!filters.status || Boolean(item.text?.trim()) === (filters.status === 'justificada')) &&
           (!filters.plano || Boolean(item.action_plan?.trim()) === (filters.plano === 'com'));
@@ -247,7 +251,12 @@
       const selectFilter = (key, label, options) => `<div><label class="small form-label mb-1" for="dev-filter-${key}">${label}</label><select id="dev-filter-${key}" name="${key}" class="form-select form-select-sm">${options.map(([value, text]) => `<option value="${escapeHtml(value)}" ${filters[key] === value ? 'selected' : ''}>${escapeHtml(text)}</option>`).join('')}</select></div>`;
       const branches = [...new Set([...records.values()].map(r => r.devolucao?.filial).filter(Boolean)), ...ENTREGA_OPERACOES.map(([code]) => code)];
       if (filters.filial) branches.push(filters.filial);
-      const controls = `<div class="d-flex align-items-end flex-wrap gap-2 mb-2">${selectFilter('filial', 'Filial', [['', 'Todas'], ...[...new Set(branches)].sort().map(v => [v, v])])}<div><label class="small form-label mb-1" for="dev-filter-inicio">Devolução de</label><input id="dev-filter-inicio" name="inicio" type="date" class="form-control form-control-sm" value="${escapeHtml(filters.inicio || '')}"></div><div><label class="small form-label mb-1" for="dev-filter-fim">Até</label><input id="dev-filter-fim" name="fim" type="date" class="form-control form-control-sm" value="${escapeHtml(filters.fim || '')}"></div>${selectFilter('status', 'Justificativa', [['', 'Todas'], ['pendente', 'Pendentes'], ['justificada', 'Justificadas']])}${selectFilter('plano', 'Plano de ação', [['', 'Todos'], ['com', 'Com plano'], ['sem', 'Sem plano']])}<button type="button" class="btn btn-sm btn-outline-secondary" data-dev-clear>Limpar filtros</button><button type="button" class="btn btn-sm btn-outline-primary" data-dev-export ${!filteredRows.length ? 'disabled' : ''}>Exportar tabela (CSV)</button></div>`;
+      // GVs das devoluções do grupo/filial escolhidos (o rótulo já separa GV de revendas diferentes).
+      const gvs = [...new Set([...records.values()].map(r => r.devolucao || {})
+        .filter(row => (!filters.grupo || entregaOperacaoNoGrupo(row.filial, filters.grupo)) && (!filters.filial || row.filial === filters.filial))
+        .map(gvDe))].sort((a, b) => a.localeCompare(b, 'pt-BR'));
+      if (filters.gv && !gvs.includes(filters.gv)) gvs.unshift(filters.gv);
+      const controls = `<div class="d-flex align-items-end flex-wrap gap-2 mb-2">${selectFilter('grupo', 'Grupo', [['', 'Todos'], ...ENTREGA_GRUPOS.map(([code, name]) => [code, name])])}${selectFilter('filial', 'Filial', [['', 'Todas'], ...[...new Set(branches)].sort().map(v => [v, v])])}${selectFilter('gv', 'GV', [['', 'Todos'], ...gvs.map(v => [v, v])])}<div><label class="small form-label mb-1" for="dev-filter-inicio">Devolução de</label><input id="dev-filter-inicio" name="inicio" type="date" class="form-control form-control-sm" value="${escapeHtml(filters.inicio || '')}"></div><div><label class="small form-label mb-1" for="dev-filter-fim">Até</label><input id="dev-filter-fim" name="fim" type="date" class="form-control form-control-sm" value="${escapeHtml(filters.fim || '')}"></div>${selectFilter('status', 'Justificativa', [['', 'Todas'], ['pendente', 'Pendentes'], ['justificada', 'Justificadas']])}${selectFilter('plano', 'Plano de ação', [['', 'Todos'], ['com', 'Com plano'], ['sem', 'Sem plano']])}<button type="button" class="btn btn-sm btn-outline-secondary" data-dev-clear>Limpar filtros</button><button type="button" class="btn btn-sm btn-outline-primary" data-dev-export ${!filteredRows.length ? 'disabled' : ''}>Exportar tabela (CSV)</button></div>`;
       panel.innerHTML = `<form class="mb-2">${controls}<div class="d-flex align-items-center gap-2"><label class="visually-hidden" for="devolucaoConsulta">Consultar devolução ou justificativa</label><input id="devolucaoConsulta" name="consulta" class="form-control form-control-sm" maxlength="200" value="${escapeHtml(state.justificativasQuery || '')}" placeholder="Cliente, nota, data, justificativa ou plano de ação"><button class="btn btn-sm btn-outline-primary" type="submit">Aplicar filtros</button></div></form><div role="status" class="small text-secondary mb-2">${escapeHtml(state.justificativasError || `${filteredRows.length} registro(s) exibido(s) e exportado(s) · Salvas de todos os meses (até 200 por consulta); pendentes da competência selecionada.`)}</div><div class="table-responsive"><table class="table table-sm table-hover align-middle mb-0"><thead><tr><th>Devolução</th><th>Filial</th><th>Nota / série</th><th>Cliente</th><th>Status</th><th>Justificativa</th><th>Plano de ação</th><th></th></tr></thead><tbody>${filteredRows.map(item => {
         const row = item.devolucao || {};
         const id = escapeHtml(item.id);
@@ -259,7 +268,8 @@
     function exportDevolucoesJustificativas() {
       const rows = state.justificativasVisibleRows || [];
       if (!rows.length) return;
-      const columns = ['Data da devolução', 'Filial', 'Nota', 'Série', 'Código do cliente', 'Cliente', 'Motorista', 'Motivo', 'Status', 'Justificativa', 'Plano de ação', 'Atualizado por', 'Atualizado em'];
+      const resolverNomes = devolucoesResolverNomes(state.devolucoesOperacionais || {});
+      const columns = ['Data da devolução', 'Filial', 'GV', 'Nota', 'Série', 'Código do cliente', 'Cliente', 'Motorista', 'Motivo', 'Status', 'Justificativa', 'Plano de ação', 'Atualizado por', 'Atualizado em'];
       const csvCell = value => {
         let text = String(value ?? '');
         // Evita executar fórmulas ao abrir dados importados/texto livre no Excel.
@@ -268,7 +278,7 @@
       };
       const data = rows.map(item => {
         const row = item.devolucao || {};
-        return [row.data_devolucao || row.data, row.filial, row.nota, row.serie, row.cliente_cod, row.cliente, row.motorista || row.cod, row.motivo_operacional || row.motivo || row.resp, item.text ? 'Justificada' : 'Pendente', item.text, item.action_plan, item.updated_by, item.updated_at];
+        return [row.data_devolucao || row.data, row.filial, resolverNomes(row).gv_label, row.nota, row.serie, row.cliente_cod, row.cliente, row.motorista || row.cod, row.motivo_operacional || row.motivo || row.resp, item.text ? 'Justificada' : 'Pendente', item.text, item.action_plan, item.updated_by, item.updated_at];
       });
       const csv = '\uFEFF' + [columns, ...data].map(row => row.map(csvCell).join(';')).join('\r\n');
       const url = URL.createObjectURL(new Blob([csv], {type: 'text/csv;charset=utf-8;'}));
@@ -862,10 +872,16 @@
         if (event.target.id === "entregaDevolucoesGroup") {
           state.entregaDevolucoesGroup = event.target.value || "";
           if (state.entregaDevolucoesBranch && !entregaOperacaoNoGrupo(state.entregaDevolucoesBranch, state.entregaDevolucoesGroup)) state.entregaDevolucoesBranch = "";
+          state.entregaDevolucoesGv = "";
           state.entregaDevolucoesResponsibility = "";
         }
         if (event.target.id === "entregaDevolucoesBranch") {
           state.entregaDevolucoesBranch = event.target.value || "";
+          state.entregaDevolucoesGv = "";
+          state.entregaDevolucoesResponsibility = "";
+        }
+        if (event.target.id === "entregaDevolucoesGv") {
+          state.entregaDevolucoesGv = event.target.value || "";
           state.entregaDevolucoesResponsibility = "";
         }
         if (event.target.id === "entregaDevolucoesResponsibility") state.entregaDevolucoesResponsibility = event.target.value || "";
