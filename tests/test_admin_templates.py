@@ -99,3 +99,22 @@ def test_separar_recursos_muda_a_versao_quando_o_js_muda() -> None:
     v2 = separar_recursos(base.replace("x()", "y()")).html
     assert v1 != v2
     assert separar_recursos(base).recursos["/painel/app.js"][1] == "x()"
+
+
+def test_tema_bebidas_so_usa_ids_de_aba_que_existem() -> None:
+    import re
+
+    html = montar_template(TEMPLATES / "admin_import_panel.html")
+    tema = (TEMPLATES / "painel" / "estilos" / "04-tema-bebidas.css").read_text(encoding="utf-8")
+    abas = set(re.findall(r"#(\w+Pane)\b", tema))
+    assert abas
+    faltando = sorted(aba for aba in abas if f'id="{aba}"' not in html)
+    assert faltando == []
+
+
+def test_login_nao_carrega_fotos_das_telas_vazias() -> None:
+    painel = montar_template(TEMPLATES / "admin_import_panel.html")
+    login = montar_template(TEMPLATES / "admin_login.html")
+    assert "--pb-sabor-guarana:" in painel
+    assert "--pb-foto-cervejas:" in login
+    assert "--pb-sabor-" not in login
