@@ -16,9 +16,16 @@ _MAX_NIVEIS = 5
 # conteúdo muda, então o navegador pode guardar os arquivos sem prazo.
 PAINEL_CSS = "/painel/app.css"
 PAINEL_JS = "/painel/app.js"
+# Fotos das cervejas e das marcas usadas no login. A página de login não fica
+# guardada (no-store), então as fotos (~67 KB) vêm num CSS à parte, com versão,
+# que o navegador guarda. Não depende de login: são as mesmas fotos do site.
+PAINEL_FOTOS_CSS = "/painel/fotos.css"
+_FOTOS_LOGIN = Path("painel") / "estilos" / "00-fotos-bebidas.css"
+_MARCA_FOTOS_LOGIN = "__PAINEL_FOTOS_CSS__"
 _TIPOS_RECURSO = {
     PAINEL_CSS: "text/css; charset=utf-8",
     PAINEL_JS: "text/javascript; charset=utf-8",
+    PAINEL_FOTOS_CSS: "text/css; charset=utf-8",
 }
 
 
@@ -117,11 +124,27 @@ class AdminTemplateLoader:
         """Devolve (tipo, conteúdo) do CSS ou JS do painel, ou None se não existir."""
         if not self.import_panel_template.exists():
             return None
+        if endereco == PAINEL_FOTOS_CSS:
+            fotos = self._fotos_login()
+            return (_TIPOS_RECURSO[PAINEL_FOTOS_CSS], fotos[0]) if fotos else None
         return self._painel_montado().recursos.get(endereco)
+
+    def _fotos_login(self) -> tuple[str, str] | None:
+        """(conteúdo, versão) do CSS de fotos do login, ou None se o arquivo não existir."""
+        caminho = self.import_panel_template.parent / _FOTOS_LOGIN
+        if not caminho.is_file():
+            return None
+        conteudo = caminho.read_text(encoding="utf-8")
+        return conteudo, hashlib.sha256(conteudo.encode("utf-8")).hexdigest()[:12]
 
     def load_login_html(self) -> str:
         if self.login_template.exists():
-            return montar_template(self.login_template)
+            html = montar_template(self.login_template)
+            if _MARCA_FOTOS_LOGIN in html:
+                fotos = self._fotos_login()
+                versao = fotos[1] if fotos else "0"
+                html = html.replace(_MARCA_FOTOS_LOGIN, f"{PAINEL_FOTOS_CSS}?v={versao}")
+            return html
         return "<html><body><h1>Login indisponivel</h1></body></html>"
 
     def load_change_password_html(self) -> str:

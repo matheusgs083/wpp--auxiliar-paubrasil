@@ -481,6 +481,7 @@ class RegisteredEndpointsSmokeTest(unittest.TestCase):
             EndpointCase("GET", "/uso", expected_status=303),
             EndpointCase("GET", "/painel/app.css", expected_status=401),
             EndpointCase("GET", "/painel/app.js", expected_status=401),
+            EndpointCase("GET", "/painel/fotos.css", expected_status=404),
             EndpointCase("GET", "/admin", expected_status=303),
             EndpointCase("GET", "/admin/imports", expected_status=303),
             EndpointCase("GET", "/admin/operations", expected_status=303),

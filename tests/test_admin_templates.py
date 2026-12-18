@@ -112,9 +112,38 @@ def test_tema_bebidas_so_usa_ids_de_aba_que_existem() -> None:
     assert faltando == []
 
 
-def test_login_nao_carrega_fotos_das_telas_vazias() -> None:
+def test_login_busca_as_fotos_num_css_guardado_em_cache(tmp_path: Path) -> None:
     painel = montar_template(TEMPLATES / "admin_import_panel.html")
-    login = montar_template(TEMPLATES / "admin_login.html")
     assert "--pb-sabor-guarana:" in painel
-    assert "--pb-foto-cervejas:" in login
-    assert "--pb-sabor-" not in login
+    assert "--pb-foto-cervejas:" in painel
+
+    loader = AdminTemplateLoader(
+        import_panel_template=TEMPLATES / "admin_import_panel.html",
+        login_template=TEMPLATES / "admin_login.html",
+        api_auth_enabled=True,
+    )
+    login = loader.load_login_html()
+    # a página (no-store) não carrega nenhuma foto embutida, só o link com versão
+    assert "data:image/webp" not in login
+    assert "__PAINEL_FOTOS_CSS__" not in login
+    assert 'href="/painel/fotos.css?v=' in login
+    assert len(login.encode("utf-8")) < 40_000
+
+    tipo, css = loader.load_panel_asset("/painel/fotos.css")
+    assert tipo.startswith("text/css")
+    assert "--pb-foto-cervejas:" in css
+    assert "--pb-marca-brahma:" in css
+    assert "--pb-sabor-" not in css
+
+    # a versão muda quando o arquivo de fotos muda
+    copia = tmp_path / "templates"
+    (copia / "painel" / "estilos").mkdir(parents=True)
+    (copia / "login.html").write_text('<link href="__PAINEL_FOTOS_CSS__">', encoding="utf-8")
+    fotos = copia / "painel" / "estilos" / "00-fotos-bebidas.css"
+    outro = AdminTemplateLoader(
+        import_panel_template=copia / "painel.html", login_template=copia / "login.html", api_auth_enabled=True
+    )
+    fotos.write_text(":root{--a:1}", encoding="utf-8")
+    v1 = outro.load_login_html()
+    fotos.write_text(":root{--a:2}", encoding="utf-8")
+    assert outro.load_login_html() != v1
