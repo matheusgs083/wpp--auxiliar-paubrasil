@@ -154,6 +154,20 @@ class ExtractedAppRoutesTest(unittest.TestCase):
         anonymous = TestClient(self._admin_panel_test_app(None, assets.get))
         self.assertEqual(anonymous.get("/painel/app.js").status_code, 401)
 
+    def test_login_photos_are_public_and_cached(self) -> None:
+        assets = {
+            "/painel/app.css": ("text/css; charset=utf-8", "body{}"),
+            "/painel/fotos.css": ("text/css; charset=utf-8", ":root{--pb-foto-cervejas:none}"),
+        }
+        anonymous = TestClient(self._admin_panel_test_app(None, assets.get))
+        response = anonymous.get("/painel/fotos.css?v=abc123")
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("--pb-foto-cervejas", response.text)
+        self.assertIn("public", response.headers["cache-control"])
+        self.assertIn("immutable", response.headers["cache-control"])
+        # o resto do painel continua exigindo login
+        self.assertEqual(anonymous.get("/painel/app.css").status_code, 401)
+
     def test_admin_panel_session_keeps_capability_flags(self) -> None:
         response = TestClient(self._admin_panel_test_app({"is_admin": True})).get("/api/admin/panel/session")
 

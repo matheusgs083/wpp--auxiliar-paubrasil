@@ -174,9 +174,10 @@
       }
     }
 
-    /* ── Telas vazias: a bebida da aba (fotos em 00-fotos-bebidas.css) ─────── */
-    .empty-state::before,
-    tbody > tr:only-child > td[colspan].text-center.text-secondary::before { content: ""; display: block; }
+    /* ── Telas vazias: a bebida da aba (fotos em 00-fotos-sabores.css) ─────── *
+     * Só em .empty-state. Linhas de tabela centralizadas não entram: o mesmo formato é usado
+     * para "Carregando...", e a foto piscaria a cada atualização. */
+    .empty-state::before { content: ""; display: block; }
     .empty-state { text-align: center; }
 
     /* Carregando: o círculo gira no dourado da cerveja (dentro de botões continua na cor do texto) */
@@ -241,13 +242,12 @@
 
     /* Cada aba mostra uma bebida diferente */
     .tab-pane { --pb-sabor: var(--pb-sabor-guarana); }
-    #pedidosPane, #clientesPane, #fichaClientePane { --pb-sabor: var(--pb-sabor-pepsi); }
-    #estoquePane, #armazemPane, #giroPane { --pb-sabor: var(--pb-sabor-gatorade); }
-    #criticaPane, #gerarCriticaPane, #relatoriosPane { --pb-sabor: var(--pb-sabor-h2oh); }
-    #entregaPane, #conferenciaPane, #recolhasPane, #operacaoPane, #promaxPane { --pb-sabor: var(--pb-sabor-redbull); }
+    #pedidosPane, #clientesPane { --pb-sabor: var(--pb-sabor-pepsi); }
+    #estoquePane, #armazemPane, #giroRecolhaPane { --pb-sabor: var(--pb-sabor-gatorade); }
+    #criticaPane, #gerarCriticaPane, #reportsPane { --pb-sabor: var(--pb-sabor-h2oh); }
+    #entregaPane, #conferenciaPane, #recolhasPane, #operationsPane, #promaxPane { --pb-sabor: var(--pb-sabor-redbull); }
     #financeiroPane, #protestosPane, #payipPane { --pb-sabor: var(--pb-sabor-sukita); }
-    .empty-state::before,
-    tbody > tr:only-child > td[colspan].text-center.text-secondary::before {
+    .empty-state::before {
       width: 46px;
       height: 72px;
       margin: .35rem auto .6rem;
