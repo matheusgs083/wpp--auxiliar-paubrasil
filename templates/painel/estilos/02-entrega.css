@@ -14,7 +14,7 @@
       --ep-text: #edf2fb;
       --ep-primary: #2f80ed;
       --ep-primary-hover: #5ba2ff;
-      --ep-accent: #60a5fa;
+      --ep-accent: #8ea0e6;
     }
     /* Liga: identidade visual própria, baseada no dashboard operacional original. */
     #entregaPane { margin-top: 0.55rem; padding: 1.1rem; border: 1px solid var(--ep-line); border-radius: var(--radius-md); color: var(--ep-text); background-color: var(--ep-bg); background-image: repeating-linear-gradient(135deg, rgba(255,255,255,0.018) 0 1px, transparent 1px 9px); box-shadow: inset 0 1px rgba(255,255,255,0.025); }
@@ -25,7 +25,7 @@
     #entregaPane .border, #entregaPane .border-top { border-color: var(--ep-line) !important; }
     #entregaPane .form-control, #entregaPane .form-select, #entregaPane .input-group-text { border-color: var(--ep-line-strong); color: var(--ep-text); background: var(--ep-surface-0); }
     #entregaPane .form-control::placeholder { color: var(--ep-faint); }
-    #entregaPane .btn-outline-primary { color: var(--ep-accent); border-color: #3b82f6; }
+    #entregaPane .btn-outline-primary { color: var(--ep-accent); border-color: #6f84d8; }
     #entregaPane .btn-primary { --bs-btn-bg: var(--ep-primary); --bs-btn-border-color: var(--ep-primary); --bs-btn-hover-bg: var(--ep-primary-hover); --bs-btn-hover-border-color: var(--ep-primary-hover); }
     #entregaPane .ponto-pendencias { margin-bottom: .75rem; border: 1px solid rgba(234,179,8,.52); border-radius: var(--radius-md); background: linear-gradient(90deg, rgba(234,179,8,.13), rgba(234,179,8,.045)); color: var(--ep-text); }
     #entregaPane .pendencias-ponto summary { display: flex; align-items: center; justify-content: space-between; gap: .8rem; min-height: 48px; padding: .65rem .8rem; cursor: pointer; list-style: none; }
@@ -126,7 +126,7 @@
     #entregaPane .devolucao-bar-row { display: grid; grid-template-columns: minmax(92px, 34%) minmax(70px, 1fr) max-content; align-items: center; gap: .55rem; min-width: 0; }
     #entregaPane .devolucao-bar-label { overflow: hidden; color: var(--ep-text-2); font-size: var(--fs-xs); font-weight: 700; text-overflow: ellipsis; white-space: nowrap; }
     #entregaPane .devolucao-bar-track { height: 10px; overflow: hidden; border-radius: var(--radius-pill); background: var(--ep-track); }
-    #entregaPane .devolucao-bar-fill { display: block; height: 100%; min-width: 4px; border-radius: inherit; background: linear-gradient(90deg, #3b82f6, var(--ep-accent)); transition: width .25s ease; }
+    #entregaPane .devolucao-bar-fill { display: block; height: 100%; min-width: 4px; border-radius: inherit; background: linear-gradient(90deg, #6f84d8, var(--ep-accent)); transition: width .25s ease; }
     #entregaPane .devolucao-bar-value { color: var(--ep-text); font-size: var(--fs-xs); font-weight: 800; white-space: nowrap; }
     #entregaPane .entrega-devolucao-chart details { margin-top: .8rem; color: var(--ep-muted); font-size: var(--fs-xs); }
     #entregaPane .entrega-devolucao-chart details summary { cursor: pointer; color: var(--ep-accent); font-weight: 700; }
@@ -139,7 +139,7 @@
     #entregaPane .devolucao-analysis-toolbar { display: flex; flex-wrap: wrap; gap: .65rem; align-items: end; padding: .8rem; border: 1px solid var(--ep-line); border-radius: var(--radius-md); background: var(--ep-surface-1); }
     #entregaPane .devolucao-analysis-toolbar .form-label { display: block; margin-bottom: .25rem; color: var(--ep-muted); font-size: var(--fs-2xs); font-weight: 800; letter-spacing: .04em; text-transform: uppercase; }
     #entregaPane .devolucao-analysis-toolbar .form-select { min-width: 145px; border-color: var(--ep-line-strong); color: var(--ep-text); background-color: var(--ep-surface-1); }
-    #entregaPane .devolucao-analysis-toolbar .form-select:focus { border-color: var(--ep-accent); box-shadow: 0 0 0 .18rem rgba(96,165,250,.16); }
+    #entregaPane .devolucao-analysis-toolbar .form-select:focus { border-color: var(--ep-accent); box-shadow: 0 0 0 .18rem rgba(142,160,230,.16); }
     #entregaPane .devolucao-analysis-note { color: var(--ep-muted); font-size: var(--fs-xs); line-height: 1.45; }
     #entregaPane #entregaLigaModule.is-collapsed .entrega-liga-overview-body { display: none !important; }
     #entregaPane .entrega-liga-collapse-btn { min-width: 108px; }
@@ -175,9 +175,9 @@
     @media print { #entregaPane .entrega-devolucao-chart { height: auto; min-height: 278px; } #entregaPane .devolucao-bars { max-height: none; overflow: visible; } }
     @media (max-width: 600px) { #entregaPane .devolucao-kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } #entregaPane .devolucao-analysis-toolbar > div { flex: 1 1 140px; } #entregaPane .devolucao-analysis-toolbar .form-select { width: 100%; min-width: 0; } #entregaPane .devolucao-bar-row { grid-template-columns: minmax(70px, 30%) minmax(55px, 1fr) max-content; gap: .35rem; } #entregaPane .devolucao-bar-label, #entregaPane .devolucao-bar-value { font-size: var(--fs-2xs); } #entregaPane .devolucao-dashboard-grid, #entregaPane .entrega-devolucao-analytics-grid { grid-template-columns: 1fr; } #entregaPane .devolucao-dashboard-grid .devolucao-chart-wide { grid-column: auto; } }
     #entregaFechamentoModule .fechamento-workspace { overflow: hidden; padding: 0; border-color: var(--ep-line); background: linear-gradient(145deg, rgba(20,29,45,.98), rgba(11,18,31,.98)); }
-    #entregaFechamentoModule .fechamento-header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 1rem; padding: 1.15rem 1.2rem; border-bottom: 1px solid var(--ep-line); background: linear-gradient(90deg, rgba(37,99,235,.12), transparent 58%); }
+    #entregaFechamentoModule .fechamento-header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 1rem; padding: 1.15rem 1.2rem; border-bottom: 1px solid var(--ep-line); background: linear-gradient(90deg, rgba(53,75,156,.12), transparent 58%); }
     #entregaFechamentoModule .fechamento-title-wrap { display: flex; align-items: flex-start; gap: .75rem; }
-    #entregaFechamentoModule .fechamento-title-icon { display: grid; width: 2.35rem; height: 2.35rem; place-items: center; border: 1px solid rgba(96,165,250,.42); border-radius: var(--radius-md); color: #93c5fd; background: rgba(37,99,235,.16); box-shadow: 0 0 20px rgba(37,99,235,.13); }
+    #entregaFechamentoModule .fechamento-title-icon { display: grid; width: 2.35rem; height: 2.35rem; place-items: center; border: 1px solid rgba(142,160,230,.42); border-radius: var(--radius-md); color: #b4c1ee; background: rgba(53,75,156,.16); box-shadow: 0 0 20px rgba(53,75,156,.13); }
     #entregaFechamentoModule .fechamento-title-icon i { font-size: var(--fs-base); }
     #entregaFechamentoModule .fechamento-source-tag { padding: .18rem .45rem; border: 1px solid var(--ep-line-strong); border-radius: var(--radius-pill); color: var(--ep-text-2); font-size: var(--fs-2xs); font-weight: 800; letter-spacing: .04em; background: rgba(30,64,175,.18); }
     #entregaFechamentoModule .fechamento-refresh { min-width: 110px; }
@@ -187,15 +187,15 @@
     #entregaFechamentoModule .fechamento-filter-grid { display: grid; grid-template-columns: repeat(6, minmax(118px, 1fr)); gap: .6rem; align-items: end; }
     #entregaFechamentoModule .fechamento-filter-grid .form-label { display: block; margin: 0 0 .28rem; color: var(--ep-muted); font-size: var(--fs-2xs); font-weight: 800; letter-spacing: .045em; text-transform: uppercase; }
     #entregaFechamentoModule .fechamento-filter-grid .form-control, #entregaFechamentoModule .fechamento-filter-grid .form-select, #entregaFechamentoModule .fechamento-filter-grid .input-group-text { min-height: 32px; border-color: var(--ep-line-strong); color: var(--ep-text); background-color: var(--ep-surface-1); }
-    #entregaFechamentoModule .fechamento-filter-grid .form-control:focus, #entregaFechamentoModule .fechamento-filter-grid .form-select:focus { border-color: var(--ep-accent); box-shadow: 0 0 0 .18rem rgba(96,165,250,.14); }
+    #entregaFechamentoModule .fechamento-filter-grid .form-control:focus, #entregaFechamentoModule .fechamento-filter-grid .form-select:focus { border-color: var(--ep-accent); box-shadow: 0 0 0 .18rem rgba(142,160,230,.14); }
     #entregaFechamentoModule .fechamento-search { min-width: 185px; }
     #entregaFechamentoModule .fechamento-day-picker { margin-top: .75rem; padding-top: .72rem; border-top: 1px solid var(--ep-line); }
     #entregaFechamentoModule .fechamento-day-picker-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .45rem; margin-bottom: .45rem; color: var(--ep-muted); font-size: var(--fs-2xs); font-weight: 800; letter-spacing: .045em; text-transform: uppercase; }
-    #entregaFechamentoModule .fechamento-day-picker-head .btn { padding-top: 0; padding-bottom: 0; color: #93c5fd; font-size: var(--fs-2xs); font-weight: 800; text-transform: none; }
+    #entregaFechamentoModule .fechamento-day-picker-head .btn { padding-top: 0; padding-bottom: 0; color: #b4c1ee; font-size: var(--fs-2xs); font-weight: 800; text-transform: none; }
     #entregaFechamentoModule .fechamento-day-options { display: flex; flex-wrap: wrap; gap: .35rem; max-height: 96px; overflow-y: auto; padding-right: .2rem; }
     #entregaFechamentoModule .fechamento-day-option { border: 1px solid var(--ep-line-strong); border-radius: var(--radius-pill); color: var(--ep-muted); background: var(--ep-surface-1); font-size: var(--fs-xs); font-weight: 800; line-height: 1; padding: .42rem .56rem; cursor: pointer; transition: color .18s ease, border-color .18s ease, background .18s ease; }
     #entregaFechamentoModule .fechamento-day-option:hover { border-color: var(--ep-accent); color: var(--ep-text); }
-    #entregaFechamentoModule .fechamento-day-option.is-selected { border-color: #3b82f6; color: var(--ep-text); background: #1d4ed8; box-shadow: 0 0 0 1px rgba(96,165,250,.2); }
+    #entregaFechamentoModule .fechamento-day-option.is-selected { border-color: #6f84d8; color: var(--ep-text); background: #2b3f87; box-shadow: 0 0 0 1px rgba(142,160,230,.2); }
     #entregaFechamentoModule .fechamento-filter-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin-top: .72rem; }
     #entregaFechamentoModule .fechamento-threshold-note { margin-left: auto; color: var(--ep-muted); font-size: var(--fs-xs); font-weight: 600; }
     #entregaFechamentoModule .fechamento-threshold-note i { color: #fbbf24; }
@@ -203,7 +203,7 @@
     #entregaFechamentoModule .fechamento-kpi-heading small { color: var(--ep-muted); font-size: var(--fs-xs); font-weight: 600; }
     #entregaFechamentoModule .fechamento-kpi-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .6rem; padding: 0 1.2rem 1rem; }
     #entregaFechamentoModule .fechamento-kpi { position: relative; min-width: 0; min-height: 92px; padding: .78rem .85rem .7rem; border: 1px solid var(--ep-line-strong); border-radius: var(--radius-md); background: var(--ep-surface-1); overflow: hidden; }
-    #entregaFechamentoModule .fechamento-kpi::before { content: ""; position: absolute; inset: 0 auto 0 0; width: 3px; background: #3b82f6; }
+    #entregaFechamentoModule .fechamento-kpi::before { content: ""; position: absolute; inset: 0 auto 0 0; width: 3px; background: #6f84d8; }
     #entregaFechamentoModule .fechamento-kpi.is-warning::before { background: #fbbf24; }
     #entregaFechamentoModule .fechamento-kpi.is-danger::before { background: #fb7185; }
     #entregaFechamentoModule .fechamento-kpi .label { display: block; color: var(--ep-muted); font-size: var(--fs-2xs); font-weight: 800; letter-spacing: .055em; text-transform: uppercase; }
@@ -254,7 +254,7 @@
     .alimentacao-tabela .alimentacao-dias td { background: var(--bs-tertiary-bg); }
     .alimentacao-calendario-modal { isolation: isolate; border-color: #334155; color: #e5eefb; background: #0b1322 !important; background-image: none !important; box-shadow: 0 28px 80px rgba(0,0,0,.72); opacity: 1; }
     body:has(#alimentacaoDiasModal.show) .modal-backdrop.show { background-color: #020617; opacity: .9; }
-    .alimentacao-calendario-eyebrow { color: #93c5fd; font-size: var(--fs-2xs); font-weight: 800; letter-spacing: .08em; text-transform: uppercase; }
+    .alimentacao-calendario-eyebrow { color: #b4c1ee; font-size: var(--fs-2xs); font-weight: 800; letter-spacing: .08em; text-transform: uppercase; }
     .alimentacao-calendario-kpis { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .55rem; }
     .alimentacao-calendario-kpis > div { padding: .65rem .75rem; border: 1px solid var(--ep-line); border-radius: var(--radius-md); background: rgba(15,25,41,.72); }
     .alimentacao-calendario-kpis span { display: block; color: var(--ep-muted); font-size: var(--fs-2xs); font-weight: 800; letter-spacing: .05em; text-transform: uppercase; }
@@ -264,18 +264,18 @@
     .alimentacao-calendario-weekdays { margin-bottom: .34rem; color: var(--ep-muted); font-size: var(--fs-2xs); font-weight: 800; letter-spacing: .04em; text-align: center; text-transform: uppercase; }
     .alimentacao-calendario-day, .alimentacao-calendario-spacer { min-height: 64px; border-radius: var(--radius-md); }
     .alimentacao-calendario-day { position: relative; display: flex; flex-direction: column; align-items: flex-start; justify-content: space-between; padding: .45rem .5rem; border: 1px solid #26374f; color: #718096; background: #0e1a2d; text-align: left; transition: border-color .18s ease, background .18s ease, box-shadow .18s ease; }
-    .alimentacao-calendario-day.has-punch { cursor: pointer; color: #eff6ff; background: #12233e; }
-    .alimentacao-calendario-day.has-punch:hover { border-color: #60a5fa; background: #17365d; }
-    .alimentacao-calendario-day.has-punch:focus-visible { outline: 2px solid #60a5fa; outline-offset: 2px; }
-    .alimentacao-calendario-day.is-selected { border-color: #60a5fa; background: rgba(37,99,235,.28); box-shadow: 0 0 0 1px rgba(96,165,250,.22), 0 6px 18px rgba(2,6,23,.22); }
+    .alimentacao-calendario-day.has-punch { cursor: pointer; color: #f1f4fb; background: #12233e; }
+    .alimentacao-calendario-day.has-punch:hover { border-color: #8ea0e6; background: #17365d; }
+    .alimentacao-calendario-day.has-punch:focus-visible { outline: 2px solid #8ea0e6; outline-offset: 2px; }
+    .alimentacao-calendario-day.is-selected { border-color: #8ea0e6; background: rgba(53,75,156,.28); box-shadow: 0 0 0 1px rgba(142,160,230,.22), 0 6px 18px rgba(2,6,23,.22); }
     .alimentacao-calendario-day > span { font-size: var(--fs-sm); font-weight: 900; line-height: 1; }
-    .alimentacao-calendario-day small { color: #bfdbfe; font-size: var(--fs-2xs); font-weight: 800; white-space: nowrap; }
+    .alimentacao-calendario-day small { color: #cdd5f0; font-size: var(--fs-2xs); font-weight: 800; white-space: nowrap; }
     .alimentacao-calendario-day.has-dinner small { color: #c4b5fd; }
     .alimentacao-calendario-day.has-pull { box-shadow: inset 3px 0 0 #fbbf24; }
     .alimentacao-calendario-route-count { position: absolute; right: .35rem; bottom: .32rem; display: inline-flex; align-items: center; gap: .13rem; padding: .1rem .25rem; border-radius: var(--radius-pill); color: #c4b5fd; background: #312e81; font-size: 10px; line-height: 1; }
     .alimentacao-calendario-legend { display: flex; flex-wrap: wrap; gap: .65rem; margin-top: .65rem; color: var(--ep-muted); font-size: var(--fs-2xs); font-weight: 700; }
     .alimentacao-calendario-legend span { display: inline-flex; align-items: center; gap: .28rem; }
-    .alimento-dot { width: .5rem; height: .5rem; border-radius: 50%; background: #60a5fa; }
+    .alimento-dot { width: .5rem; height: .5rem; border-radius: 50%; background: #8ea0e6; }
     .alimento-dot.janta { background: #a78bfa; }.alimento-dot.puxada { background: #fbbf24; }
     .alimentacao-calendario-detail { min-height: 260px; padding: .9rem; border: 1px solid var(--ep-line); border-radius: var(--radius-md); background: rgba(15,25,41,.72); }
     .alimentacao-calendario-detail-date { color: var(--ep-text); font-size: var(--fs-lg); font-weight: 900; }
@@ -284,17 +284,17 @@
     .alimentacao-calendario-detail-count i { margin-right: .25rem; color: #fbbf24; }.alimentacao-calendario-detail-count span + span i { color: #a78bfa; }
     .alimentacao-calendario-punches { display: grid; gap: .28rem; padding: .65rem 0; border-top: 1px solid var(--ep-line); border-bottom: 1px solid var(--ep-line); }
     .alimentacao-calendario-punches > span { color: var(--ep-muted); font-size: var(--fs-2xs); font-weight: 800; letter-spacing: .05em; text-transform: uppercase; }
-    .alimentacao-calendario-punches code { color: #bfdbfe; font-size: var(--fs-xs); white-space: normal; word-break: break-word; }
+    .alimentacao-calendario-punches code { color: #cdd5f0; font-size: var(--fs-xs); white-space: normal; word-break: break-word; }
     .alimentacao-calendario-detail p { margin: .7rem 0 0; color: var(--ep-text-2); font-size: var(--fs-xs); line-height: 1.5; }
     .alimentacao-calendario-routes { display: grid; gap: .38rem; margin-top: .8rem; padding-top: .72rem; border-top: 1px solid var(--ep-line); }.alimentacao-calendario-routes > span { color: var(--ep-muted); font-size: var(--fs-2xs); font-weight: 800; letter-spacing: .05em; text-transform: uppercase; }
-    .alimentacao-calendario-route { display: grid; grid-template-columns: 1fr auto; gap: .1rem .45rem; padding: .48rem .55rem; border: 1px solid #34466a; border-radius: .45rem; background: #13233a; }.alimentacao-calendario-route b { color: #dbeafe; font-size: var(--fs-xs); }.alimentacao-calendario-route small { grid-column: 1 / -1; color: #9fb4d0; font-size: var(--fs-2xs); }.alimentacao-calendario-route em { align-self: center; color: #a5b4fc; font-size: var(--fs-2xs); font-style: normal; font-weight: 800; }
+    .alimentacao-calendario-route { display: grid; grid-template-columns: 1fr auto; gap: .1rem .45rem; padding: .48rem .55rem; border: 1px solid #34466a; border-radius: .45rem; background: #13233a; }.alimentacao-calendario-route b { color: #e9edf8; font-size: var(--fs-xs); }.alimentacao-calendario-route small { grid-column: 1 / -1; color: #9fb4d0; font-size: var(--fs-2xs); }.alimentacao-calendario-route em { align-self: center; color: #a5b4fc; font-size: var(--fs-2xs); font-style: normal; font-weight: 800; }
     .alimentacao-calendario-no-route { display: flex; align-items: center; gap: .38rem; margin-top: .8rem; padding-top: .72rem; border-top: 1px solid var(--ep-line); color: var(--ep-muted); font-size: var(--fs-xs); }.alimentacao-calendario-no-route i { color: #64748b; }
-    .alimentacao-calendario-empty { display: grid; justify-items: center; gap: .45rem; padding: 2.7rem 1rem; color: var(--ep-muted); text-align: center; }.alimentacao-calendario-empty i { color: #60a5fa; font-size: 1.6rem; }.alimentacao-calendario-empty strong { color: var(--ep-text); }.alimentacao-calendario-empty span { font-size: var(--fs-xs); }
+    .alimentacao-calendario-empty { display: grid; justify-items: center; gap: .45rem; padding: 2.7rem 1rem; color: var(--ep-muted); text-align: center; }.alimentacao-calendario-empty i { color: #8ea0e6; font-size: 1.6rem; }.alimentacao-calendario-empty strong { color: var(--ep-text); }.alimentacao-calendario-empty span { font-size: var(--fs-xs); }
     @media (max-width: 700px) { .alimentacao-calendario-layout { grid-template-columns: 1fr; }.alimentacao-calendario-day, .alimentacao-calendario-spacer { min-height: 54px; }.alimentacao-calendario-day { padding: .35rem; }.alimentacao-calendario-kpis { gap: .38rem; }.alimentacao-calendario-detail { min-height: auto; } }
     /* Liga > Cobertura: calendário de rotas, sem dados de alimentação. */
     .liga-coverage-calendar-shell { padding: 1rem; border: 1px solid var(--ep-line-strong); border-radius: var(--radius-lg); background: #0b1322; }
     .liga-coverage-calendar-heading { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: .85rem; }
-    .liga-coverage-calendar-eyebrow, .liga-cobertura-modal-eyebrow { display: block; color: #93c5fd; font-size: var(--fs-2xs); font-weight: 800; letter-spacing: .075em; text-transform: uppercase; }
+    .liga-coverage-calendar-eyebrow, .liga-cobertura-modal-eyebrow { display: block; color: #b4c1ee; font-size: var(--fs-2xs); font-weight: 800; letter-spacing: .075em; text-transform: uppercase; }
     .liga-coverage-calendar-heading h3 { margin: .12rem 0 0; color: var(--ep-text); font-size: var(--fs-xl); font-weight: 900; text-transform: capitalize; }
     .liga-coverage-calendar-help { margin: .55rem 0 .85rem; color: var(--ep-muted); font-size: var(--fs-xs); }
     .liga-coverage-calendar-legend { display: flex; flex-wrap: wrap; gap: .65rem; color: var(--ep-text-2); font-size: var(--fs-2xs); font-weight: 700; }
@@ -303,18 +303,18 @@
     .liga-coverage-calendar-weekdays { margin-bottom: .36rem; color: var(--ep-muted); font-size: var(--fs-2xs); font-weight: 800; letter-spacing: .04em; text-align: center; text-transform: uppercase; }
     .liga-coverage-calendar-day, .liga-coverage-calendar-spacer { min-height: 113px; border-radius: var(--radius-md); }
     .liga-coverage-calendar-day { display: flex; flex-direction: column; align-items: flex-start; gap: .23rem; padding: .55rem; border: 1px solid #26374f; color: #e5eefb; background: #101d31; text-align: left; transition: border-color .18s ease, background .18s ease, box-shadow .18s ease, transform .18s ease; }
-    .liga-coverage-calendar-day:not(:disabled) { cursor: pointer; }.liga-coverage-calendar-day:not(:disabled):hover { border-color: #60a5fa; background: #162d4e; box-shadow: 0 7px 18px rgba(2,6,23,.32); transform: translateY(-1px); }.liga-coverage-calendar-day:focus-visible { outline: 2px solid #93c5fd; outline-offset: 2px; }
+    .liga-coverage-calendar-day:not(:disabled) { cursor: pointer; }.liga-coverage-calendar-day:not(:disabled):hover { border-color: #8ea0e6; background: #162d4e; box-shadow: 0 7px 18px rgba(2,6,23,.32); transform: translateY(-1px); }.liga-coverage-calendar-day:focus-visible { outline: 2px solid #b4c1ee; outline-offset: 2px; }
     .liga-coverage-calendar-day.is-empty { color: #64748b; background: #0d1727; }.liga-coverage-calendar-day.is-complete { box-shadow: inset 3px 0 0 #22c55e; }.liga-coverage-calendar-day.has-pending { border-color: #765e24; box-shadow: inset 3px 0 0 #fbbf24; }
-    .liga-coverage-calendar-date { color: #f8fafc; font-size: var(--fs-base); font-weight: 900; line-height: 1; }.liga-coverage-calendar-routes, .liga-coverage-calendar-drivers, .liga-coverage-calendar-status { display: inline-flex; align-items: center; gap: .26rem; color: #cbd5e1; font-size: var(--fs-2xs); font-weight: 750; line-height: 1.2; }.liga-coverage-calendar-routes i { color: #93c5fd; }.liga-coverage-calendar-drivers i { color: #c4b5fd; }.liga-coverage-calendar-status { margin-top: auto; color: #86efac; }.liga-coverage-calendar-day.has-pending .liga-coverage-calendar-status { color: #fcd34d; }.liga-coverage-calendar-empty { margin: auto; font-size: var(--fs-lg); }
+    .liga-coverage-calendar-date { color: #f8fafc; font-size: var(--fs-base); font-weight: 900; line-height: 1; }.liga-coverage-calendar-routes, .liga-coverage-calendar-drivers, .liga-coverage-calendar-status { display: inline-flex; align-items: center; gap: .26rem; color: #cbd5e1; font-size: var(--fs-2xs); font-weight: 750; line-height: 1.2; }.liga-coverage-calendar-routes i { color: #b4c1ee; }.liga-coverage-calendar-drivers i { color: #c4b5fd; }.liga-coverage-calendar-status { margin-top: auto; color: #86efac; }.liga-coverage-calendar-day.has-pending .liga-coverage-calendar-status { color: #fcd34d; }.liga-coverage-calendar-empty { margin: auto; font-size: var(--fs-lg); }
     .liga-cobertura-modal { isolation: isolate; border-color: #334155; color: #e5eefb; background: #0b1322 !important; background-image: none !important; box-shadow: 0 28px 80px rgba(0,0,0,.72); opacity: 1; }.liga-cobertura-modal .modal-header, .liga-cobertura-modal .modal-footer { border-color: var(--ep-line) !important; }.liga-cobertura-modal .form-text { color: #9fb4d0; }
     body:has(#ligaCoberturaCalendarModal.show) .modal-backdrop.show { background-color: #020617; opacity: .9; }
     .liga-cobertura-modal-summary { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .55rem; }.liga-cobertura-modal-summary > div { padding: .65rem .75rem; border: 1px solid var(--ep-line); border-radius: var(--radius-md); background: #101d31; }.liga-cobertura-modal-summary span { display: block; color: var(--ep-muted); font-size: var(--fs-2xs); font-weight: 800; letter-spacing: .05em; text-transform: uppercase; }.liga-cobertura-modal-summary strong { display: flex; align-items: center; gap: .3rem; margin-top: .16rem; color: var(--ep-text); font-size: var(--fs-lg); font-variant-numeric: tabular-nums; }.liga-cobertura-modal-summary .is-complete strong { color: #86efac; }.liga-cobertura-modal-summary .is-pending strong { color: #fcd34d; }
     .liga-cobertura-modal-table { border: 1px solid var(--ep-line); border-radius: var(--radius-md); }.liga-cobertura-modal-table .table { --bs-table-color: #e5eefb; --bs-table-bg: #101d31; --bs-table-hover-bg: #172942; min-width: 780px; }.liga-cobertura-modal-table .table th { color: #9fb4d0; background: #0e1a2d; border-color: var(--ep-line); font-size: var(--fs-2xs); text-transform: uppercase; white-space: nowrap; }.liga-cobertura-modal-table .table td { border-color: var(--ep-line); font-size: var(--fs-xs); }.liga-coverage-pending, .liga-coverage-complete { display: inline-flex; align-items: center; gap: .26rem; font-size: var(--fs-2xs); font-weight: 800; }.liga-coverage-pending { color: #fcd34d; }.liga-coverage-complete { color: #86efac; }
-    .liga-route-list { display: grid; gap: .55rem; }.liga-route-list-item { display: grid; grid-template-columns: minmax(155px, .85fr) minmax(240px, 1.35fr) minmax(100px, .45fr) auto; align-items: center; gap: .75rem; width: 100%; padding: .78rem .85rem; border: 1px solid #314563; border-radius: var(--radius-md); color: #e5eefb; background: #101d31; text-align: left; transition: border-color .18s ease, background .18s ease, box-shadow .18s ease; }.liga-route-list-item:hover { border-color: #60a5fa; background: #162d4e; box-shadow: 0 8px 18px rgba(2,6,23,.26); }.liga-route-list-item:focus-visible { outline: 2px solid #93c5fd; outline-offset: 2px; }.liga-route-list-map, .liga-route-list-team, .liga-route-list-meta { display: grid; gap: .2rem; min-width: 0; }.liga-route-list-map strong { color: #f8fafc; font-size: var(--fs-base); }.liga-route-list-map > i { color: #60a5fa; font-size: 1.08rem; }.liga-route-list-map small, .liga-route-list-team small { overflow: hidden; color: #9fb4d0; font-size: var(--fs-2xs); text-overflow: ellipsis; white-space: nowrap; }.liga-route-list-team span, .liga-route-list-meta span, .liga-route-list-meta small { display: inline-flex; align-items: center; gap: .3rem; color: #dbeafe; font-size: var(--fs-xs); font-weight: 700; }.liga-route-list-team i { color: #c4b5fd; }.liga-route-list-meta { justify-self: end; }.liga-route-list-meta span i { color: #93c5fd; }.liga-route-list-meta small { justify-content: flex-end; font-size: var(--fs-2xs); }.liga-route-list-meta .is-complete { color: #86efac; }.liga-route-list-meta .is-pending { color: #fcd34d; }.liga-route-list-arrow { color: #93c5fd; }.liga-route-list-empty { display: flex; align-items: center; justify-content: center; gap: .5rem; min-height: 170px; border: 1px dashed #334155; border-radius: var(--radius-md); color: var(--ep-muted); font-size: var(--fs-sm); }.liga-route-list-empty i { color: #60a5fa; font-size: 1.2rem; }
-    .liga-route-detail-overview-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .55rem; }.liga-route-detail-overview-grid > div, .liga-route-detail-scale > div, .liga-route-detail-kpis > div { padding: .65rem .75rem; border: 1px solid var(--ep-line); border-radius: var(--radius-md); background: #101d31; }.liga-route-detail-overview-grid span, .liga-route-detail-scale span, .liga-route-detail-kpis span { display: block; color: var(--ep-muted); font-size: var(--fs-2xs); font-weight: 800; letter-spacing: .05em; text-transform: uppercase; }.liga-route-detail-overview-grid span i { margin-right: .25rem; color: #93c5fd; }.liga-route-detail-overview-grid strong { display: block; margin-top: .18rem; color: #f8fafc; font-size: var(--fs-base); font-variant-numeric: tabular-nums; }.liga-route-detail-overview-grid small { display: block; overflow: hidden; margin-top: .1rem; color: #9fb4d0; font-size: var(--fs-2xs); text-overflow: ellipsis; white-space: nowrap; }.liga-route-detail-overview-grid > .is-missing { border-color: rgba(251,191,36,.68); background: rgba(120,84,14,.22); }.liga-route-detail-overview-grid > .is-missing span, .liga-route-detail-overview-grid > .is-missing strong { color: #fcd34d; }.liga-route-entry-alert { display: flex; align-items: flex-start; gap: .45rem; margin-top: .55rem; padding: .55rem .7rem; border: 1px solid rgba(251,191,36,.56); border-radius: var(--radius-md); color: #fde68a; background: rgba(120,84,14,.22); font-size: var(--fs-xs); line-height: 1.35; }.liga-route-entry-alert i { flex: 0 0 auto; margin-top: .08rem; color: #fbbf24; }.liga-route-entry-alert strong { color: #fef3c7; }.liga-route-detail-scale { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .55rem; }.liga-route-detail-scale strong { display: flex; align-items: center; gap: .35rem; margin-top: .18rem; color: var(--ep-text); font-size: var(--fs-sm); }.liga-route-detail-scale i { color: #93c5fd; }
+    .liga-route-list { display: grid; gap: .55rem; }.liga-route-list-item { display: grid; grid-template-columns: minmax(155px, .85fr) minmax(240px, 1.35fr) minmax(100px, .45fr) auto; align-items: center; gap: .75rem; width: 100%; padding: .78rem .85rem; border: 1px solid #314563; border-radius: var(--radius-md); color: #e5eefb; background: #101d31; text-align: left; transition: border-color .18s ease, background .18s ease, box-shadow .18s ease; }.liga-route-list-item:hover { border-color: #8ea0e6; background: #162d4e; box-shadow: 0 8px 18px rgba(2,6,23,.26); }.liga-route-list-item:focus-visible { outline: 2px solid #b4c1ee; outline-offset: 2px; }.liga-route-list-map, .liga-route-list-team, .liga-route-list-meta { display: grid; gap: .2rem; min-width: 0; }.liga-route-list-map strong { color: #f8fafc; font-size: var(--fs-base); }.liga-route-list-map > i { color: #8ea0e6; font-size: 1.08rem; }.liga-route-list-map small, .liga-route-list-team small { overflow: hidden; color: #9fb4d0; font-size: var(--fs-2xs); text-overflow: ellipsis; white-space: nowrap; }.liga-route-list-team span, .liga-route-list-meta span, .liga-route-list-meta small { display: inline-flex; align-items: center; gap: .3rem; color: #e9edf8; font-size: var(--fs-xs); font-weight: 700; }.liga-route-list-team i { color: #c4b5fd; }.liga-route-list-meta { justify-self: end; }.liga-route-list-meta span i { color: #b4c1ee; }.liga-route-list-meta small { justify-content: flex-end; font-size: var(--fs-2xs); }.liga-route-list-meta .is-complete { color: #86efac; }.liga-route-list-meta .is-pending { color: #fcd34d; }.liga-route-list-arrow { color: #b4c1ee; }.liga-route-list-empty { display: flex; align-items: center; justify-content: center; gap: .5rem; min-height: 170px; border: 1px dashed #334155; border-radius: var(--radius-md); color: var(--ep-muted); font-size: var(--fs-sm); }.liga-route-list-empty i { color: #8ea0e6; font-size: 1.2rem; }
+    .liga-route-detail-overview-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .55rem; }.liga-route-detail-overview-grid > div, .liga-route-detail-scale > div, .liga-route-detail-kpis > div { padding: .65rem .75rem; border: 1px solid var(--ep-line); border-radius: var(--radius-md); background: #101d31; }.liga-route-detail-overview-grid span, .liga-route-detail-scale span, .liga-route-detail-kpis span { display: block; color: var(--ep-muted); font-size: var(--fs-2xs); font-weight: 800; letter-spacing: .05em; text-transform: uppercase; }.liga-route-detail-overview-grid span i { margin-right: .25rem; color: #b4c1ee; }.liga-route-detail-overview-grid strong { display: block; margin-top: .18rem; color: #f8fafc; font-size: var(--fs-base); font-variant-numeric: tabular-nums; }.liga-route-detail-overview-grid small { display: block; overflow: hidden; margin-top: .1rem; color: #9fb4d0; font-size: var(--fs-2xs); text-overflow: ellipsis; white-space: nowrap; }.liga-route-detail-overview-grid > .is-missing { border-color: rgba(251,191,36,.68); background: rgba(120,84,14,.22); }.liga-route-detail-overview-grid > .is-missing span, .liga-route-detail-overview-grid > .is-missing strong { color: #fcd34d; }.liga-route-entry-alert { display: flex; align-items: flex-start; gap: .45rem; margin-top: .55rem; padding: .55rem .7rem; border: 1px solid rgba(251,191,36,.56); border-radius: var(--radius-md); color: #fde68a; background: rgba(120,84,14,.22); font-size: var(--fs-xs); line-height: 1.35; }.liga-route-entry-alert i { flex: 0 0 auto; margin-top: .08rem; color: #fbbf24; }.liga-route-entry-alert strong { color: #fef3c7; }.liga-route-detail-scale { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .55rem; }.liga-route-detail-scale strong { display: flex; align-items: center; gap: .35rem; margin-top: .18rem; color: var(--ep-text); font-size: var(--fs-sm); }.liga-route-detail-scale i { color: #b4c1ee; }
     .liga-route-detail-kpis { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .55rem; }.liga-route-detail-kpis strong { display: block; margin-top: .16rem; color: #e5eefb; font-size: var(--fs-lg); font-variant-numeric: tabular-nums; }.liga-route-detail-kpis strong.is-complete { color: #86efac; }.liga-route-detail-kpis strong.is-pending { color: #fcd34d; }
-    .liga-route-detail-loading { display: inline-flex; align-items: center; color: #bfdbfe; font-size: var(--fs-xs); font-weight: 750; }.liga-route-detail-loading .bi-arrow-repeat { animation: liga-route-spin .8s linear infinite; }@keyframes liga-route-spin { to { transform: rotate(360deg); } }@media (prefers-reduced-motion: reduce) { .liga-route-detail-loading .bi-arrow-repeat { animation: none; } }
-    .liga-route-detail-section-title { display: flex; align-items: center; gap: .42rem; margin: 0 0 .45rem; color: #bfdbfe; font-size: var(--fs-sm); font-weight: 900; }.liga-route-detail-section-title i { color: #60a5fa; }.liga-route-detail-section-title small { margin-left: auto; color: var(--ep-muted); font-size: var(--fs-2xs); font-weight: 700; text-transform: uppercase; }.liga-route-detail-section-title.returns { color: #fcd34d; }.liga-route-detail-section-title.returns i { color: #fbbf24; }
+    .liga-route-detail-loading { display: inline-flex; align-items: center; color: #cdd5f0; font-size: var(--fs-xs); font-weight: 750; }.liga-route-detail-loading .bi-arrow-repeat { animation: liga-route-spin .8s linear infinite; }@keyframes liga-route-spin { to { transform: rotate(360deg); } }@media (prefers-reduced-motion: reduce) { .liga-route-detail-loading .bi-arrow-repeat { animation: none; } }
+    .liga-route-detail-section-title { display: flex; align-items: center; gap: .42rem; margin: 0 0 .45rem; color: #cdd5f0; font-size: var(--fs-sm); font-weight: 900; }.liga-route-detail-section-title i { color: #8ea0e6; }.liga-route-detail-section-title small { margin-left: auto; color: var(--ep-muted); font-size: var(--fs-2xs); font-weight: 700; text-transform: uppercase; }.liga-route-detail-section-title.returns { color: #fcd34d; }.liga-route-detail-section-title.returns i { color: #fbbf24; }
     body:has(#ligaRouteDetailModal.show) .modal-backdrop.show { background-color: #020617; opacity: .92; }
     @media (max-width: 700px) { .liga-coverage-calendar-shell { padding: .72rem; }.liga-coverage-calendar-heading { align-items: flex-start; }.liga-coverage-calendar-day, .liga-coverage-calendar-spacer { min-height: 80px; }.liga-coverage-calendar-day { padding: .38rem; }.liga-coverage-calendar-drivers { display: none; }.liga-coverage-calendar-routes, .liga-coverage-calendar-status { font-size: 10px; }.liga-coverage-calendar-status { white-space: nowrap; }.liga-cobertura-modal-summary { gap: .38rem; }.liga-cobertura-modal-summary > div { padding: .5rem; }.liga-cobertura-modal-summary strong { font-size: var(--fs-base); }.liga-route-list-item { grid-template-columns: minmax(0, 1fr) auto; gap: .5rem; padding: .68rem; }.liga-route-list-team { grid-column: 1 / 2; }.liga-route-list-meta { grid-column: 2; grid-row: 1 / 3; }.liga-route-list-map small, .liga-route-list-team small { white-space: normal; }.liga-route-detail-overview-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }.liga-route-detail-scale, .liga-route-detail-kpis { grid-template-columns: 1fr; }.liga-route-detail-overview-grid > div, .liga-route-detail-scale > div, .liga-route-detail-kpis > div { padding: .5rem; } }
 .liga-route-client {
@@ -328,7 +328,7 @@
 }
 
 .liga-route-client strong {
-  color: #93c5fd;
+  color: #b4c1ee;
   font-size: var(--fs-2xs);
   letter-spacing: .03em;
   text-transform: uppercase;
@@ -401,14 +401,14 @@
 }
 
 #entregaPane .entrega-module-tab.btn-primary {
-  border-color: #2563eb;
-  color: #eff6ff;
-  background: linear-gradient(135deg, #1d4ed8, #2563eb);
-  box-shadow: 0 5px 14px rgba(37,99,235,.22);
+  border-color: #354b9c;
+  color: #f1f4fb;
+  background: linear-gradient(135deg, #2b3f87, #354b9c);
+  box-shadow: 0 5px 14px rgba(53,75,156,.22);
 }
 
 #entregaPane .entrega-module-tab:focus-visible {
-  outline: 2px solid #93c5fd;
+  outline: 2px solid #b4c1ee;
   outline-offset: 2px;
 }
 
@@ -460,13 +460,13 @@
 }
 
 #entregaPane .devolucao-kpi-card::before {
-  background: linear-gradient(135deg, #2563eb, #60a5fa);
-  box-shadow: 0 0 14px rgba(59,130,246,.2);
+  background: linear-gradient(135deg, #354b9c, #8ea0e6);
+  box-shadow: 0 0 14px rgba(111,132,216,.2);
 }
 
 #entregaPane .devolucao-kpi-card.is-highlight {
-  border-color: rgba(96,165,250,.72);
-  box-shadow: inset 3px 0 #60a5fa, 0 6px 18px rgba(30,64,175,.18);
+  border-color: rgba(142,160,230,.72);
+  box-shadow: inset 3px 0 #8ea0e6, 0 6px 18px rgba(30,64,175,.18);
 }
 
 #entregaPane .devolucao-analysis-toolbar {
@@ -519,9 +519,9 @@ body:not([data-theme="dark"]) #entregaPane {
   --ep-muted: #475569;
   --ep-text-2: #334155;
   --ep-text: #0f172a;
-  --ep-primary: #2563eb;
-  --ep-primary-hover: #1d4ed8;
-  --ep-accent: #2563eb;
+  --ep-primary: #354b9c;
+  --ep-primary-hover: #2b3f87;
+  --ep-accent: #354b9c;
   border-color: var(--ep-line);
   color: var(--ep-text);
   background-color: var(--ep-bg);
@@ -555,14 +555,14 @@ body:not([data-theme="dark"]) #entregaPane .devolucao-table-wrap[open] > summary
 }
 
 body:not([data-theme="dark"]) #entregaPane .devolucao-kpi-card::before {
-  background: linear-gradient(135deg, #2563eb, #60a5fa);
+  background: linear-gradient(135deg, #354b9c, #8ea0e6);
   box-shadow: none;
 }
 
 body:not([data-theme="dark"]) #entregaPane .devolucao-kpi-card.is-highlight {
-  border-color: rgba(37,99,235,.42);
-  background: #eff6ff !important;
-  box-shadow: inset 3px 0 #2563eb, var(--shadow-sm);
+  border-color: rgba(53,75,156,.42);
+  background: #f1f4fb !important;
+  box-shadow: inset 3px 0 #354b9c, var(--shadow-sm);
 }
 
 body:not([data-theme="dark"]) #entregaPane .form-control,
