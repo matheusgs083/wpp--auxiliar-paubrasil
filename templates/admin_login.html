@@ -4,14 +4,23 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Central Pau Brasil - Login</title>
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@500;600;700;800&display=swap" rel="stylesheet">
   <style>
+<!--#include painel/estilos/00-fotos-bebidas.css -->
+    /* Mesma identidade do site da Pau Brasil Bebidas: azul da logo, Montserrat e a fileira oficial de cervejas. */
     :root {
-      --bg: #060d1b;
-      --panel: rgba(11, 18, 32, 0.92);
-      --line: rgba(148, 163, 184, 0.24);
-      --text: #e2e8f0;
-      --muted: #94a3b8;
-      --brand: #60a5fa;
+      --azul: #354b9c;
+      --azul-escuro: #22316b;
+      --azul-claro: #e9edf8;
+      --lager: #e8a317;
+      --espuma: #fff8e7;
+      --fundo: #0a1028;
+      --painel: #121a3a;
+      --campo: #0d1430;
+      --line: #2c3868;
+      --text: #eef1fa;
+      --muted: #a3acc9;
       --danger: #fca5a5;
     }
     * { box-sizing: border-box; }
@@ -20,102 +29,203 @@
       min-height: 100vh;
       display: grid;
       place-items: center;
-      font-family: Inter, Segoe UI, system-ui, sans-serif;
+      padding: 24px;
+      font-family: Montserrat, Segoe UI, system-ui, sans-serif;
       color: var(--text);
       background:
-        radial-gradient(circle at 18% 12%, rgba(96, 165, 250, 0.22), transparent 28%),
-        radial-gradient(circle at 88% 8%, rgba(37, 99, 235, 0.24), transparent 30%),
-        var(--bg);
-      padding: 24px;
+        radial-gradient(60% 50% at 85% 100%, rgba(232, 163, 23, 0.12), transparent 70%),
+        radial-gradient(50% 45% at 10% 0%, rgba(53, 75, 156, 0.45), transparent 70%),
+        var(--fundo);
+      background-attachment: fixed;
     }
     .card {
-      width: min(460px, 100%);
-      border: 1px solid var(--line);
-      border-radius: 26px;
-      background: linear-gradient(145deg, rgba(15, 23, 42, 0.96), rgba(8, 15, 30, 0.94));
-      box-shadow: 0 24px 70px rgba(2, 8, 23, 0.55);
-      padding: 30px;
-    }
-    .brand { display: flex; align-items: center; gap: 14px; margin-bottom: 26px; }
-    .mark {
-      width: 52px;
-      height: 52px;
-      border-radius: 16px;
+      width: min(920px, 100%);
       display: grid;
-      place-items: center;
-      font-weight: 900;
-      font-size: 26px;
-      color: white;
-      background: linear-gradient(135deg, #0f2c63, #2563eb);
-      border: 1px solid rgba(255,255,255,0.14);
+      grid-template-columns: 1.05fr 1fr;
+      overflow: hidden;
+      border: 1px solid var(--line);
+      border-radius: 22px;
+      background: var(--painel);
+      box-shadow: 0 30px 80px rgba(2, 6, 23, 0.6);
     }
+    /* Lado da marca: a geladeira aberta, com as garrafas apoiadas na espuma */
+    .vitrine {
+      position: relative;
+      isolation: isolate;
+      min-height: 460px;
+      display: flex;
+      flex-direction: column;
+      padding: 32px 32px 0;
+      overflow: hidden;
+      color: #fff;
+      background:
+        radial-gradient(120% 70% at 50% 100%, rgba(232, 163, 23, 0.28), transparent 60%),
+        linear-gradient(160deg, var(--azul-escuro) 0%, var(--azul) 100%);
+    }
+    .brand { display: flex; align-items: center; gap: 14px; }
     .brand .brand-symbol { width: 44px; height: 52px; flex: 0 0 auto; color: #fff; }
-    .brand strong { display: block; letter-spacing: .08em; font-size: 14px; }
-    .brand span { color: var(--muted); font-size: 13px; }
-    h1 { font-size: 28px; line-height: 1.1; margin: 0 0 10px; }
-    p { margin: 0 0 22px; color: var(--muted); }
-    label { display: block; margin-bottom: 8px; font-weight: 700; }
+    .brand strong { display: block; font-size: 18px; font-weight: 800; letter-spacing: -0.01em; }
+    .brand span { display: block; color: #f6c453; font-size: 14px; font-weight: 700; }
+    .vitrine-frase { max-width: 22ch; margin: 34px 0 0; color: #fff; font-size: clamp(24px, 2.6vw, 32px); font-weight: 800; line-height: 1.1; letter-spacing: -0.02em; }
+    .garrafas {
+      flex: 1 1 auto;
+      min-height: 170px;
+      margin: 18px -8px 0;
+      background: var(--pb-foto-cervejas) center bottom / contain no-repeat;
+      filter: drop-shadow(0 10px 14px rgba(5, 10, 30, 0.5));
+    }
+    .espuma {
+      height: 22px;
+      margin: 0 -32px;
+      background:
+        radial-gradient(circle at 9px 6px, var(--espuma) 6px, transparent 6.6px) 0 0 / 18px 22px repeat-x,
+        radial-gradient(circle at 4px 9px, var(--espuma) 3.4px, transparent 4px) 6px 0 / 25px 22px repeat-x,
+        linear-gradient(180deg, var(--espuma) 0 6px, #f2b632 6px, var(--lager) 55%, #c98a0c 100%);
+    }
+    .bolhas i {
+      position: absolute;
+      z-index: -1;
+      bottom: 10px;
+      width: var(--t);
+      height: var(--t);
+      border: 1px solid rgba(255, 248, 231, 0.6);
+      border-radius: 50%;
+      background: radial-gradient(circle at 30% 30%, rgba(255, 255, 255, 0.7), rgba(255, 255, 255, 0.06) 60%);
+      opacity: 0;
+      animation: bolha var(--d) linear var(--a) infinite;
+    }
+    .bolhas i:nth-child(1) { left: 14%; --t: 7px;  --d: 7s;   --a: 0s; }
+    .bolhas i:nth-child(2) { left: 28%; --t: 10px; --d: 9s;   --a: 1.2s; }
+    .bolhas i:nth-child(3) { left: 41%; --t: 5px;  --d: 6s;   --a: 2.4s; }
+    .bolhas i:nth-child(4) { left: 55%; --t: 8px;  --d: 8s;   --a: .6s; }
+    .bolhas i:nth-child(5) { left: 68%; --t: 6px;  --d: 6.5s; --a: 3s; }
+    .bolhas i:nth-child(6) { left: 80%; --t: 11px; --d: 10s;  --a: 1.8s; }
+    .bolhas i:nth-child(7) { left: 90%; --t: 5px;  --d: 7.5s; --a: 4s; }
+    @keyframes bolha {
+      0%   { transform: translate(0, 0) scale(.6); opacity: 0; }
+      12%  { opacity: .9; }
+      60%  { transform: translate(8px, -260px) scale(1); }
+      100% { transform: translate(-4px, -440px) scale(1.1); opacity: 0; }
+    }
+    @media (prefers-reduced-motion: reduce) { .bolhas { display: none; } }
+
+    /* Faixa de marcas: os cartões oficiais passando devagar, como no site da Bebidas */
+    .faixa-marcas {
+      margin: 22px -32px 0;
+      overflow: hidden;
+      -webkit-mask-image: linear-gradient(90deg, transparent, #000 12%, #000 88%, transparent);
+      mask-image: linear-gradient(90deg, transparent, #000 12%, #000 88%, transparent);
+    }
+    .faixa-trilho { display: flex; gap: 10px; width: max-content; margin: 0; padding: 4px 0 8px; list-style: none; animation: faixa 48s linear infinite; }
+    .marca { flex: 0 0 auto; width: 46px; height: 46px; border-radius: 12px; background-size: cover; box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.18), 0 6px 12px rgba(5, 10, 30, 0.35); }
+    .marca--brahma { background-image: var(--pb-marca-brahma); }
+    .marca--skol { background-image: var(--pb-marca-skol); }
+    .marca--antarctica { background-image: var(--pb-marca-antarctica); }
+    .marca--original { background-image: var(--pb-marca-original); }
+    .marca--budweiser { background-image: var(--pb-marca-budweiser); }
+    .marca--stella-artois { background-image: var(--pb-marca-stella-artois); }
+    .marca--corona { background-image: var(--pb-marca-corona); }
+    .marca--spaten { background-image: var(--pb-marca-spaten); }
+    .marca--guarana-antarctica { background-image: var(--pb-marca-guarana-antarctica); }
+    .marca--pepsi { background-image: var(--pb-marca-pepsi); }
+    .marca--h2oh { background-image: var(--pb-marca-h2oh); }
+    .marca--gatorade { background-image: var(--pb-marca-gatorade); }
+    .marca--red-bull { background-image: var(--pb-marca-red-bull); }
+    @keyframes faixa { to { transform: translateX(calc(-50% - 5px)); } }
+    @media (prefers-reduced-motion: reduce) { .faixa-trilho { animation: none; } }
+
+    /* Lado do formulário */
+    .acesso { padding: 40px 36px 32px; }
+    h1 { margin: 0 0 8px; font-size: 28px; font-weight: 800; line-height: 1.1; letter-spacing: -0.015em; }
+    p { margin: 0 0 26px; color: var(--muted); line-height: 1.45; }
+    label { display: block; margin: 0 0 8px; font-size: 15px; font-weight: 700; }
     input {
       width: 100%;
+      margin-bottom: 16px;
       border: 1px solid var(--line);
-      background: #0b1220;
+      background: var(--campo);
       color: var(--text);
-      border-radius: 14px;
+      border-radius: 12px;
       padding: 14px 15px;
+      font: inherit;
       font-size: 16px;
       outline: none;
+      transition: border-color .15s, box-shadow .15s;
     }
-    input:focus { border-color: var(--brand); box-shadow: 0 0 0 4px rgba(96,165,250,.14); }
+    input:focus { border-color: #8ea0e6; box-shadow: 0 0 0 4px rgba(142, 160, 230, 0.18); }
     button {
       width: 100%;
-      margin-top: 16px;
+      min-height: 52px;
+      margin-top: 8px;
       border: 0;
-      border-radius: 14px;
+      border-radius: 12px;
       padding: 14px 16px;
+      font: inherit;
+      font-size: 16px;
       font-weight: 800;
-      color: white;
-      background: linear-gradient(135deg, #2563eb, #1d4ed8);
+      color: #1a1a1a;
+      background: linear-gradient(180deg, #f6c453, var(--lager));
+      box-shadow: inset 0 3px 0 rgba(255, 248, 231, 0.75), 0 8px 20px rgba(232, 163, 23, 0.22);
       cursor: pointer;
+      transition: transform .15s, filter .15s;
     }
-    button:disabled { opacity: .68; cursor: wait; }
+    button:hover { filter: brightness(1.05); transform: translateY(-1px); }
+    button:focus-visible { outline: 3px solid #8ea0e6; outline-offset: 3px; }
+    button:disabled { opacity: .7; cursor: wait; transform: none; }
     .error { min-height: 22px; margin-top: 12px; color: var(--danger); font-size: 14px; }
-    .note { margin-top: 18px; font-size: 13px; color: var(--muted); }
-    .legacy {
-      margin-top: 18px;
-      padding-top: 16px;
-      border-top: 1px solid var(--line);
-    }
-    .legacy summary {
-      cursor: pointer;
-      color: var(--brand);
-      font-weight: 700;
-      margin-bottom: 12px;
+    .note { margin-top: 14px; font-size: 13px; line-height: 1.45; color: var(--muted); }
+    .legacy { margin: 2px 0 8px; padding-top: 14px; border-top: 1px solid var(--line); }
+    .legacy summary { margin-bottom: 12px; color: #8ea0e6; font-size: 14px; font-weight: 700; cursor: pointer; }
+    .moderacao { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--line); color: var(--muted); font-size: 12px; }
+
+    @media (max-width: 760px) {
+      body { padding: 14px; place-items: start center; }
+      .card { grid-template-columns: 1fr; }
+      .vitrine { min-height: 0; padding: 22px 22px 0; }
+      .vitrine-frase { display: none; }
+      .faixa-marcas { margin: 16px -22px 0; }
+      .marca { width: 38px; height: 38px; border-radius: 10px; }
+      .garrafas { min-height: 120px; margin-top: 14px; }
+      .espuma { margin: 0 -22px; height: 18px; }
+      .acesso { padding: 26px 22px 24px; }
     }
   </style>
 <!--#include painel/favicon.html -->
 </head>
 <body>
   <main class="card">
-    <div class="brand">
+    <section class="vitrine" aria-label="Pau Brasil Distribuidora Ambev">
+      <div class="bolhas" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+      <div class="brand">
 <!--#include painel/simbolo.html -->
-      <div><strong>Central Pau Brasil</strong></div>
-    </div>
-    <h1>Entrar no painel</h1>
-    <p>Use seu usuário e senha para acessar os blocos liberados.</p>
-    <form id="loginForm">
-      <label for="username">Usuário</label>
-      <input id="username" name="username" type="text" autocomplete="username" autofocus>
-      <label for="password">Senha</label>
-      <input id="password" name="password" type="password" autocomplete="current-password">
-      <details class="legacy">
-        <summary>Entrar com token legado</summary>
-        <label for="token">Token de acesso</label>
-        <input id="token" name="token" type="password" autocomplete="off">
-      </details>
-      <button id="submitBtn" type="submit">Entrar</button>
-      <div id="error" class="error" role="alert"></div>
-    </form>
-    <div class="note">A sessão expira automaticamente. Não compartilhe esse acesso fora da rede autorizada.</div>
+        <div><strong>Central Pau Brasil</strong><span>Distribuidora Ambev</span></div>
+      </div>
+      <p class="vitrine-frase">Rota, pedidos e entregas da revenda num lugar só.</p>
+      <div class="faixa-marcas" role="img" aria-label="Marcas que distribuímos: Brahma, Skol, Antarctica, Original, Budweiser, Stella Artois, Corona, Spaten, Guaraná Antarctica, Pepsi, H2OH!, Gatorade e Red Bull">
+        <ul class="faixa-trilho" aria-hidden="true"><li class="marca marca--brahma"></li><li class="marca marca--skol"></li><li class="marca marca--antarctica"></li><li class="marca marca--original"></li><li class="marca marca--budweiser"></li><li class="marca marca--stella-artois"></li><li class="marca marca--corona"></li><li class="marca marca--spaten"></li><li class="marca marca--guarana-antarctica"></li><li class="marca marca--pepsi"></li><li class="marca marca--h2oh"></li><li class="marca marca--gatorade"></li><li class="marca marca--red-bull"></li><li class="marca marca--brahma"></li><li class="marca marca--skol"></li><li class="marca marca--antarctica"></li><li class="marca marca--original"></li><li class="marca marca--budweiser"></li><li class="marca marca--stella-artois"></li><li class="marca marca--corona"></li><li class="marca marca--spaten"></li><li class="marca marca--guarana-antarctica"></li><li class="marca marca--pepsi"></li><li class="marca marca--h2oh"></li><li class="marca marca--gatorade"></li><li class="marca marca--red-bull"></li></ul>
+      </div>
+      <div class="garrafas" role="img" aria-label="Cervejas Budweiser, Original, Spaten, Corona, Brahma, Stella Artois e Skol"></div>
+      <div class="espuma" aria-hidden="true"></div>
+    </section>
+    <section class="acesso">
+      <h1>Entrar no painel</h1>
+      <p>Use seu usuário e senha para acessar os blocos liberados.</p>
+      <form id="loginForm">
+        <label for="username">Usuário</label>
+        <input id="username" name="username" type="text" autocomplete="username" autofocus>
+        <label for="password">Senha</label>
+        <input id="password" name="password" type="password" autocomplete="current-password">
+        <details class="legacy">
+          <summary>Entrar com token legado</summary>
+          <label for="token">Token de acesso</label>
+          <input id="token" name="token" type="password" autocomplete="off">
+        </details>
+        <button id="submitBtn" type="submit">Entrar</button>
+        <div id="error" class="error" role="alert"></div>
+      </form>
+      <div class="note">A sessão expira automaticamente. Não compartilhe esse acesso fora da rede autorizada.</div>
+      <div class="moderacao">Beba com moderação. Venda proibida para menores de 18 anos.</div>
+    </section>
   </main>
   <script>
     const form = document.getElementById("loginForm");

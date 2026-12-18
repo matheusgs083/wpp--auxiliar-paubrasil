@@ -1,0 +1,256 @@
+    /*
+     * Tema Pau Brasil Bebidas: mesma identidade do site da Bebidas (PAU-BRASIL-BEBIDAS/DESIGN.md).
+     * Azul da logo #354B9C, azul-escuro #22316B, azul-claro #E9EDF8, Preto Pau Brasil #1A1A1A, Montserrat.
+     * Destaque "dourado lager" #E8A317, a cor da cerveja nas garrafas.
+     * Vem por último na cascata: só troca tokens e o topo, não mexe no layout das abas.
+     * A foto do topo é a fileira oficial de cervejas da Ambev (ambev.com.br), embutida como data:
+     * porque a CSP do painel só aceita imagens 'self' e data:.
+     */
+    :root {
+      --pb-azul: #354b9c;
+      --pb-azul-escuro: #22316b;
+      --pb-azul-claro: #e9edf8;
+      --pb-tinta: #1a1a1a;
+      --pb-lager: #e8a317;
+      --pb-espuma: #fff8e7;
+      --brand-900: #22316b;
+      --brand-700: #354b9c;
+      --brand-600: #4359b0;
+      --brand-100: #e9edf8;
+      --accent: #e8a317;
+      --accent-soft: #fdf1d6;
+      --ink-900: #1a1a1a;
+      --ink-700: #363d4d;
+      --ink-500: #4d5566;
+      --muted: #4d5566;
+      --surface-soft: #f6f8fc;
+      --canvas: #eef1f8;
+      --line: #dde2ef;
+      --line-strong: #c3cbe2;
+      --shadow-sm: 0 1px 2px rgba(34, 49, 107, 0.07);
+      --shadow-md: 0 10px 24px rgba(34, 49, 107, 0.1);
+      --log-bg: #141c3f;
+      --log-fg: #e9edf8;
+      --soft-panel: #eef1f8;
+      --focus: rgba(53, 75, 156, 0.34);
+      --tone-info-bg: #e9edf8;
+    }
+    body[data-theme="dark"] {
+      --brand-900: #e3e8f8;
+      --brand-700: #8ea0e6;
+      --brand-600: #6f84d8;
+      --brand-100: #2a3a7e;
+      --accent: #f2b83a;
+      --accent-soft: rgba(242, 184, 58, 0.14);
+      --ink-900: #eef1fa;
+      --ink-700: #c9d0e6;
+      --ink-500: #98a2c4;
+      --muted: #98a2c4;
+      --surface: #121a3a;
+      --surface-soft: #0f1632;
+      --surface-raised: #18224a;
+      --canvas: #0a1028;
+      --line: #26325f;
+      --line-strong: #36447a;
+      --log-bg: #070c20;
+      --log-fg: #e3e8f8;
+      --soft-panel: #141d40;
+      --focus: rgba(142, 160, 230, 0.36);
+      --tone-info-bg: rgba(142, 160, 230, 0.14);
+    }
+
+    body { --bs-link-color: #354b9c; --bs-link-color-rgb: 53, 75, 156; --bs-link-hover-color: #22316b; --bs-link-hover-color-rgb: 34, 49, 107; --bs-primary: #354b9c; --bs-primary-rgb: 53, 75, 156; }
+    body[data-theme="dark"] { --bs-link-color: #8ea0e6; --bs-link-color-rgb: 142, 160, 230; --bs-link-hover-color: #b4c1ee; --bs-link-hover-color-rgb: 180, 193, 238; --bs-primary: #8ea0e6; --bs-primary-rgb: 142, 160, 230; }
+    body { font-family: "Montserrat", system-ui, -apple-system, Segoe UI, sans-serif; font-variant-numeric: tabular-nums; }
+    ::selection { background: rgba(232, 163, 23, 0.32); }
+
+    .btn-primary { --bs-btn-bg: var(--pb-azul); --bs-btn-border-color: var(--pb-azul); --bs-btn-hover-bg: var(--pb-azul-escuro); --bs-btn-hover-border-color: var(--pb-azul-escuro); --bs-btn-active-bg: var(--pb-azul-escuro); --bs-btn-active-border-color: var(--pb-azul-escuro); --bs-btn-disabled-bg: var(--pb-azul); --bs-btn-disabled-border-color: var(--pb-azul); }
+    body[data-theme="dark"] .btn-primary { --bs-btn-bg: #4359b0; --bs-btn-border-color: #4359b0; --bs-btn-hover-bg: #5269c4; --bs-btn-hover-border-color: #5269c4; --bs-btn-active-bg: #5269c4; --bs-btn-active-border-color: #5269c4; --bs-btn-disabled-bg: #4359b0; --bs-btn-disabled-border-color: #4359b0; }
+    .table { --bs-table-hover-bg: rgba(53, 75, 156, 0.07); }
+    body[data-theme="dark"] .table { --bs-table-hover-bg: rgba(142, 160, 230, 0.08); }
+
+    /* ── Topo ──────────────────────────────────────────────────────────────
+     * O único momento "de marca" do painel: azul da logo, a fileira oficial de cervejas encostada à
+     * direita, bolhas de gás subindo por trás delas e, embaixo, a linha de cerveja com espuma.
+     * As bolhas sobem três vezes ao abrir a página e param (não ficam se mexendo enquanto se trabalha).
+     */
+    body .hero.admin-hero {
+      isolation: isolate;
+      min-height: 132px;
+      padding: 1rem 1.25rem 1.35rem;
+      border-color: var(--pb-azul-escuro);
+      background:
+        radial-gradient(120% 140% at 100% 100%, rgba(232, 163, 23, 0.22), transparent 55%),
+        linear-gradient(120deg, var(--pb-azul-escuro) 0%, var(--pb-azul) 72%, #3f57ad 100%);
+    }
+    .hero.admin-hero > * { position: relative; z-index: 2; }
+    .hero.admin-hero::before {
+      content: "";
+      position: absolute;
+      z-index: 1;
+      right: 1rem;
+      bottom: 12px;
+      width: min(44%, 340px);
+      height: calc(100% - 0.9rem);
+      background: var(--pb-foto-cervejas) right bottom / contain no-repeat;
+      -webkit-mask-image: linear-gradient(90deg, transparent 0, #000 30%);
+      mask-image: linear-gradient(90deg, transparent 0, #000 30%);
+      filter: drop-shadow(0 6px 10px rgba(10, 16, 40, 0.45));
+      pointer-events: none;
+    }
+    /* Linha de baixo: espuma pingando sobre a cerveja */
+    .hero.admin-hero::after {
+      z-index: 2;
+      height: 13px;
+      background:
+        radial-gradient(circle at 7px 4px, var(--pb-espuma) 4.4px, transparent 4.9px) 0 0 / 14px 13px repeat-x,
+        radial-gradient(circle at 3px 6px, var(--pb-espuma) 2.4px, transparent 2.9px) 4px 0 / 21px 13px repeat-x,
+        linear-gradient(180deg, var(--pb-espuma) 0 4px, #f2b632 4px, var(--pb-lager) 60%, #c98a0c 100%);
+      opacity: 1;
+    }
+    .hero-bolhas { position: absolute !important; inset: 0 0 13px auto !important; z-index: 0 !important; width: 52%; overflow: hidden; pointer-events: none; }
+    .hero-bolhas i {
+      position: absolute;
+      bottom: -14px;
+      width: var(--t, 7px);
+      height: var(--t, 7px);
+      border: 1px solid rgba(255, 248, 231, 0.6);
+      border-radius: 50%;
+      background: radial-gradient(circle at 30% 30%, rgba(255, 255, 255, 0.7), rgba(255, 255, 255, 0.06) 60%);
+      opacity: 0;
+      animation: pb-bolha var(--d, 6s) linear var(--a, 0s) 3;
+    }
+    .hero-bolhas i:nth-child(1)  { left: 12%; --t: 6px;  --d: 5.5s; --a: 0s; }
+    .hero-bolhas i:nth-child(2)  { left: 24%; --t: 9px;  --d: 7s;   --a: .8s; }
+    .hero-bolhas i:nth-child(3)  { left: 33%; --t: 5px;  --d: 5s;   --a: 1.6s; }
+    .hero-bolhas i:nth-child(4)  { left: 45%; --t: 8px;  --d: 6.5s; --a: .3s; }
+    .hero-bolhas i:nth-child(5)  { left: 54%; --t: 4px;  --d: 4.8s; --a: 2.1s; }
+    .hero-bolhas i:nth-child(6)  { left: 63%; --t: 7px;  --d: 6s;   --a: 1.1s; }
+    .hero-bolhas i:nth-child(7)  { left: 71%; --t: 10px; --d: 7.5s; --a: .5s; }
+    .hero-bolhas i:nth-child(8)  { left: 80%; --t: 5px;  --d: 5.2s; --a: 2.6s; }
+    .hero-bolhas i:nth-child(9)  { left: 88%; --t: 6px;  --d: 6.2s; --a: 1.4s; }
+    .hero-bolhas i:nth-child(10) { left: 95%; --t: 4px;  --d: 4.6s; --a: .9s; }
+    @keyframes pb-bolha {
+      0%   { transform: translate(0, 0) scale(.6); opacity: 0; }
+      15%  { opacity: .95; }
+      55%  { transform: translate(5px, -80px) scale(1); }
+      100% { transform: translate(-3px, -170px) scale(1.1); opacity: 0; }
+    }
+    @media (prefers-reduced-motion: reduce) { .hero-bolhas { display: none; } }
+
+    .hero.admin-hero .hero-brand .brand-symbol, .hero.admin-hero .hero-brand svg { filter: drop-shadow(0 2px 6px rgba(10, 16, 40, 0.35)); }
+    .hero.admin-hero .hero-title { display: grid; gap: .1rem; font-size: clamp(1.3rem, 0.95rem + 1.5vw, 1.95rem); font-weight: 800; letter-spacing: -0.015em; line-height: 1.05; }
+    .hero.admin-hero .hero-selo { color: #f6c453; font-size: clamp(.78rem, .7rem + .3vw, .95rem); font-weight: 700; letter-spacing: 0; }
+    .hero.admin-hero .hero-subtitle { color: var(--pb-azul-claro); }
+    .hero.admin-hero .hero-metric { background: rgba(34, 49, 107, 0.55); border-color: rgba(233, 237, 248, 0.24); }
+    .hero.admin-hero .hero-metric .k { color: var(--pb-azul-claro); }
+
+    @media (max-width: 576px) {
+      body .hero.admin-hero { min-height: 104px; padding: .8rem .9rem 1.2rem; }
+      .hero.admin-hero::before { right: .4rem; width: 46%; height: calc(100% - 1.1rem); }
+      .hero-bolhas { width: 60%; }
+    }
+    @media print {
+      .hero.admin-hero::before, .hero-bolhas { display: none; }
+    }
+
+    /* ── Navegação: o item aberto ganha a "linha de cerveja" dourada ─────────── */
+    .panel-group-btn.active,
+    .nav-pills .nav-link.active { background: var(--pb-azul); border-color: var(--pb-azul); box-shadow: inset 0 -3px 0 var(--pb-lager); }
+    body[data-theme="dark"] .panel-group-btn.active,
+    body[data-theme="dark"] .nav-pills .nav-link.active { color: #fff; background: #4359b0; border-color: #4359b0; }
+    .nav-celular-link[aria-current="page"] { position: relative; }
+    @media (max-width: 767.98px) {
+      .nav-celular-menu { border-top: 2px solid var(--pb-lager); }
+      .nav-celular-link[aria-current="page"]::before {
+        content: "";
+        position: absolute;
+        top: -.35rem;
+        left: 24%;
+        right: 24%;
+        height: 4px;
+        border-radius: 0 0 4px 4px;
+        background: var(--pb-lager);
+      }
+    }
+
+    /* ── Telas vazias: a bebida da aba (fotos em 00-fotos-bebidas.css) ─────── */
+    .empty-state::before,
+    tbody > tr:only-child > td[colspan].text-center.text-secondary::before { content: ""; display: block; }
+    .empty-state { text-align: center; }
+
+    /* Carregando: o círculo gira no dourado da cerveja (dentro de botões continua na cor do texto) */
+    .spinner-border:not(.btn .spinner-border):not(.spinner-border-sm) { color: var(--accent); }
+
+    /* ── Faixa de marcas: os cartões oficiais, como no site da Bebidas ─────── */
+    .marca--brahma { background-image: var(--pb-marca-brahma); }
+    .marca--skol { background-image: var(--pb-marca-skol); }
+    .marca--antarctica { background-image: var(--pb-marca-antarctica); }
+    .marca--original { background-image: var(--pb-marca-original); }
+    .marca--budweiser { background-image: var(--pb-marca-budweiser); }
+    .marca--stella-artois { background-image: var(--pb-marca-stella-artois); }
+    .marca--corona { background-image: var(--pb-marca-corona); }
+    .marca--spaten { background-image: var(--pb-marca-spaten); }
+    .marca--guarana-antarctica { background-image: var(--pb-marca-guarana-antarctica); }
+    .marca--pepsi { background-image: var(--pb-marca-pepsi); }
+    .marca--h2oh { background-image: var(--pb-marca-h2oh); }
+    .marca--gatorade { background-image: var(--pb-marca-gatorade); }
+    .marca--red-bull { background-image: var(--pb-marca-red-bull); }
+    .hero.admin-hero .faixa-marcas {
+      flex: 1 0 100%;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      max-width: 56%;
+      margin: .55rem 0 0;
+      padding: 0;
+      list-style: none;
+    }
+    .hero.admin-hero .marca {
+      width: 34px;
+      height: 34px;
+      border-radius: 9px;
+      background-size: cover;
+      box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.18), 0 3px 8px rgba(10, 16, 40, 0.35);
+      transition: transform .15s ease;
+    }
+    .hero.admin-hero .marca:hover { transform: translateY(-2px) rotate(-3deg); }
+    body.panel-simple-mode .hero.admin-hero .faixa-marcas { margin-top: .35rem; }
+    @media (max-width: 767.98px) {
+      .hero.admin-hero .faixa-marcas { max-width: 54%; gap: 4px; flex-wrap: nowrap; overflow: hidden; }
+      .hero.admin-hero .marca { flex: 0 0 26px; width: 26px; height: 26px; border-radius: 7px; }
+    }
+
+    /* ── Componentes no jeito do site: cantos mais redondos, cabeçalhos em azul-claro ── */
+    :root { --radius-sm: 10px; --radius-md: 16px; }
+    .panel-card, .dataset-card, .ops-bar, .admin-tabs-card { box-shadow: 0 1px 2px rgba(34, 49, 107, 0.06), 0 8px 24px rgba(34, 49, 107, 0.06); }
+    body[data-theme="dark"] .panel-card, body[data-theme="dark"] .dataset-card, body[data-theme="dark"] .ops-bar, body[data-theme="dark"] .admin-tabs-card { box-shadow: 0 1px 2px rgba(0, 0, 0, 0.3), 0 10px 26px rgba(0, 0, 0, 0.25); }
+    .btn-primary, .btn-success, .btn-danger, .btn-outline-primary, .btn-outline-secondary { font-weight: 700; }
+    .form-control, .form-select { border-radius: 12px; }
+    .input-group > .form-control, .input-group > .form-select, .input-group > .btn, .input-group > .input-group-text { border-radius: 12px; }
+    .input-group > :not(:last-child):not(.dropdown-toggle):not(.dropdown-menu) { border-top-right-radius: 0; border-bottom-right-radius: 0; }
+    .input-group > :not(:first-child):not(.dropdown-menu) { border-top-left-radius: 0; border-bottom-left-radius: 0; }
+    .table-scroll thead th, .table thead th { color: var(--pb-azul-escuro); background: var(--pb-azul-claro); border-bottom-color: #c9d2ec; }
+    body[data-theme="dark"] .table-scroll thead th, body[data-theme="dark"] .table thead th { color: #c9d0e6; background: #18224a; border-bottom-color: var(--line-strong); }
+
+    /* Título de seção ("Fila do dia"): sem caixa alta, ícone dentro de um círculo azul-claro */
+    .pedido-step { color: var(--pb-azul); font-size: var(--fs-sm); font-weight: 700; letter-spacing: 0; text-transform: none; }
+    .pedido-step i { border: 0; color: var(--pb-azul); background: var(--pb-azul-claro); }
+    body[data-theme="dark"] .pedido-step { color: #b4c1ee; }
+    body[data-theme="dark"] .pedido-step i { color: #b4c1ee; background: #23306a; }
+
+    /* Cada aba mostra uma bebida diferente */
+    .tab-pane { --pb-sabor: var(--pb-sabor-guarana); }
+    #pedidosPane, #clientesPane, #fichaClientePane { --pb-sabor: var(--pb-sabor-pepsi); }
+    #estoquePane, #armazemPane, #giroPane { --pb-sabor: var(--pb-sabor-gatorade); }
+    #criticaPane, #gerarCriticaPane, #relatoriosPane { --pb-sabor: var(--pb-sabor-h2oh); }
+    #entregaPane, #conferenciaPane, #recolhasPane, #operacaoPane, #promaxPane { --pb-sabor: var(--pb-sabor-redbull); }
+    #financeiroPane, #protestosPane, #payipPane { --pb-sabor: var(--pb-sabor-sukita); }
+    .empty-state::before,
+    tbody > tr:only-child > td[colspan].text-center.text-secondary::before {
+      width: 46px;
+      height: 72px;
+      margin: .35rem auto .6rem;
+      background: var(--pb-sabor, var(--pb-sabor-guarana)) center bottom / contain no-repeat;
+      filter: drop-shadow(0 6px 8px rgba(34, 49, 107, 0.22));
+    }

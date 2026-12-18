@@ -4,7 +4,7 @@
 `<!--#include caminho -->` é trocada pelo arquivo indicado quando o painel é
 servido (`services/admin_templates.py`, função `montar_template`).
 
-- `estilos/` — CSS, em ordem: `01-base`, `02-entrega` (paleta escura da Liga), `03-componentes`.
+- `estilos/` — CSS, em ordem: `00-fotos-bebidas` (foto das cervejas em data:, usada no topo e no login), `01-base`, `02-entrega` (paleta escura da Liga), `03-componentes`, `04-tema-bebidas` (paleta e topo da Pau Brasil Bebidas; vem por último e só troca tokens).
   A ordem importa para a cascata: regra nova vai no arquivo e na posição de onde ela pertence.
 - `abas/` — HTML de cada aba (uma `tab-pane` por arquivo).
 - `modais.html` — janelas modais compartilhadas.
