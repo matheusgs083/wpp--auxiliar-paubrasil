@@ -16,6 +16,10 @@ R03114902 = "03114902_BOT"
 # A planilha de jornada desconta 1h de almoço da jornada total.
 ALMOCO_MINUTOS = 60
 MINUTOS_DIA = 24 * 60
+ROTA_NAO_INFORMADA = "Não informada"
+ROTA_CARGA_EXTRA = "Carga extra"
+
+
 class JornadaMapasIndicadoresService:
     """Cruza planejamento 03.11.49.02 com execução 03.08.05 por mapa."""
 
@@ -26,8 +30,10 @@ class JornadaMapasIndicadoresService:
         justificativas_service: Any | None = None,
         pallets_service: Any | None = None,
         frota_service: Any | None = None,
+        dclientes_query_service: Any | None = None,
     ) -> None:
         self.raw_sql_import_service = raw_sql_import_service
+        self.dclientes_query_service = dclientes_query_service
         self.justificativas_service = justificativas_service
         self.pallets_service = pallets_service
         self.frota_service = frota_service
@@ -50,7 +56,7 @@ class JornadaMapasIndicadoresService:
             item = {
                 "competencia": comp or data[:7], "data": data, "filial": filial, "mapa": mapa,
                 "placa": self._pick(row, "Placa"), "motorista": self._code(self._pick(row, "Motorista")),
-                "rota": self._pick(row, "Cidades +Entregas", "Região +Entregas", "Regiao +Entregas") or "Não informada",
+                "rota": self._pick(row, "Cidades +Entregas", "Região +Entregas", "Regiao +Entregas") or ROTA_NAO_INFORMADA,
                 "peso_kg": self._number(self._pick(row, "Total peso", "PesoCargaKG")),
                 "capacidade_kg": None, "ocupacao_percentual": None,
                 "entregas": self._integer(self._pick(row, "Entregas")),
@@ -86,7 +92,7 @@ class JornadaMapasIndicadoresService:
             if target is None:
                 target = {
                     "competencia": comp or data[:7], "data": data, "filial": filial, "mapa": mapa,
-                    "placa": "", "motorista": "", "rota": "Não informada", "peso_kg": None,
+                    "placa": "", "motorista": "", "rota": ROTA_NAO_INFORMADA, "peso_kg": None,
                     "capacidade_kg": None, "ocupacao_percentual": None,
                     "entregas": None, "tempo_previsto": "", "tempo_previsto_030805": "", "pernoite_confirmado_031120": None,
                     "saida_data_031120": "", "entrada_data_031120": "",
@@ -97,6 +103,9 @@ class JornadaMapasIndicadoresService:
                 maps[(data, filial, mapa)] = target
                 by_branch_map.setdefault((filial, mapa), []).append(target)
             target["tem_030805"] = True
+            # "Roteriz" ou "Extra": carga extra não passa pela roteirização e
+            # por isso nunca aparece na 03.11.49.02.
+            target["carga_atual"] = self._pick(row, "CargaAtual")
             target["placa"] = target["placa"] or self._pick(row, "Placa")
             target["motorista"] = target["motorista"] or self._code(self._pick(row, "CdMot", "Motorista"))
             target["peso_kg"] = target["peso_kg"] if target["peso_kg"] is not None else self._number(self._pick(row, "PesoCargaKG", "Total peso"))
@@ -124,6 +133,7 @@ class JornadaMapasIndicadoresService:
             target["cx_entregues"] = delivered
             target["devolucao_caixas"] = round(max(loaded - delivered, 0), 2) if loaded is not None and delivered is not None else None
 
+        self._aplicar_rotas_pelas_entregas(maps.values(), comp)
         self._aplicar_pernoites_portaria(maps.values(), portaria)
         for item in maps.values():
             item.update(self._jornada(item))
@@ -164,6 +174,74 @@ class JornadaMapasIndicadoresService:
                 "031120": "Pernoite confirmado pela data de entrada posterior à saída do mapa.",
             },
         }
+
+    def _aplicar_rotas_pelas_entregas(self, items: Any, competencia: str) -> None:
+        """Monta a rota dos mapas que a 03.11.49.02 não lista.
+
+        A 03.11.49.02 só traz mapas roteirizados. Carga extra e mapa montado
+        fora da roteirização ficavam como "Não informada". Para esses, a rota
+        sai das cidades dos clientes atendidos no mapa: a 03.02.37 liga mapa
+        a cliente e o dClientes dá a cidade. O formato segue o da 03.11.49.02,
+        "CIDADE (clientes) / CIDADE (clientes)", da cidade com mais clientes
+        para a com menos.
+        """
+        pendentes = [
+            item for item in items
+            if not item.get("tem_03114902") and item.get("rota") in ("", ROTA_NAO_INFORMADA)
+        ]
+        if not pendentes:
+            return
+        chaves: dict[tuple[str, str], list[dict[str, Any]]] = {}
+        for item in pendentes:
+            filial = codigo_da_operacao(str(item.get("filial") or "")) or re.sub(r"\D", "", str(item.get("filial") or "")).lstrip("0")
+            mapa = re.sub(r"\D", "", str(item.get("mapa") or "")).lstrip("0")
+            if filial and mapa:
+                chaves.setdefault((filial, mapa), []).append(item)
+
+        clientes_por_mapa: dict[tuple[str, str], set[str]] = {}
+        buscar = getattr(self.raw_sql_import_service, "fetch_030237_map_clients", None)
+        if callable(buscar) and chaves:
+            competencias = sorted({
+                competencia or str(item.get("competencia") or "") or str(item.get("data") or "")[:7]
+                for lista in chaves.values() for item in lista
+            })
+            for comp in competencias:
+                if not comp:
+                    continue
+                try:
+                    achados = buscar(competencia=comp, keys=list(chaves))
+                except Exception:
+                    achados = {}
+                for chave, clientes in (achados or {}).items():
+                    clientes_por_mapa.setdefault(chave, set()).update(clientes)
+
+        cidades: dict[tuple[str, str], dict[str, str]] = {}
+        consultar = getattr(self.dclientes_query_service, "lookup_liga_clientes", None)
+        pares = sorted({(filial, cliente) for (filial, _mapa), clientes in clientes_por_mapa.items() for cliente in clientes})
+        if callable(consultar) and pares:
+            try:
+                cidades = consultar(pares) or {}
+            except Exception:
+                cidades = {}
+
+        for chave, lista in chaves.items():
+            filial = chave[0]
+            contagem: dict[str, int] = {}
+            for cliente in clientes_por_mapa.get(chave, set()):
+                cidade = str((cidades.get((filial, cliente)) or {}).get("cidade") or "").strip().upper()
+                if cidade:
+                    contagem[cidade] = contagem.get(cidade, 0) + 1
+            rota = " / ".join(
+                f"{cidade} ({quantidade})"
+                for cidade, quantidade in sorted(contagem.items(), key=lambda par: (-par[1], par[0]))
+            )
+            for item in lista:
+                if rota:
+                    item["rota"] = rota
+                    item["rota_fonte"] = "030237"
+                elif self._normal(str(item.get("carga_atual") or "")).startswith("extra"):
+                    item["rota"] = ROTA_CARGA_EXTRA
+                    item["rota_fonte"] = "030805"
 
     def _aplicar_pernoites_portaria(self, items: Any, rows: list[dict[str, Any]]) -> None:
         """Confirma pernoite somente pela entrada da 03.11.20.

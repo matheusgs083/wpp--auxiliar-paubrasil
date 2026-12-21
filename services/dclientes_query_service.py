@@ -289,7 +289,8 @@ class DClientesQueryService:
         query = sql.SQL(
             """
             SELECT filial, cod_pdv, nome_fantasia, razao_social,
-                   setor_vde, area_vde, gv_vde, gv_vde_resolved
+                   setor_vde, area_vde, gv_vde, gv_vde_resolved,
+                   payload ->> 'Cidade' AS cidade
             FROM {schema}.dclientes_latest
             WHERE {where}
             """
@@ -313,6 +314,7 @@ class DClientesQueryService:
                     "rn": str(row.get("setor_vde") or "").strip(),
                     "area": str(row.get("area_vde") or "").strip(),
                     "gv": str(row.get("gv_vde_resolved") or row.get("gv_vde") or "").strip(),
+                    "cidade": str(row.get("cidade") or "").strip(),
                 }
         return result
 

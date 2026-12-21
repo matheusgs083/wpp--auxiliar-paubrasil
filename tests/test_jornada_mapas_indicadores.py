@@ -115,3 +115,60 @@ def test_justificativa_de_ocupacao_e_separada_da_de_jornada(tmp_path: Path):
 def test_tipo_de_justificativa_invalido():
     with pytest.raises(ValueError):
         jornada_mapa_id({"competencia": "2026-11", "data": "2026-11-07", "filial": "PATOS", "mapa": "1"}, "outro")
+
+
+class FakeRawSqlComEntregas(FakeRawSql):
+    def __init__(self, rows, clientes_por_mapa):
+        super().__init__(rows)
+        self.clientes_por_mapa = clientes_por_mapa
+        self.chamadas = []
+
+    def fetch_030237_map_clients(self, *, competencia, keys):
+        self.chamadas.append((competencia, list(keys)))
+        return {chave: set(clientes) for chave, clientes in self.clientes_por_mapa.items() if chave in keys}
+
+
+class FakeDClientes:
+    def __init__(self, cidades):
+        self.cidades = cidades
+
+    def lookup_liga_clientes(self, keys):
+        return {chave: {"cidade": self.cidades[chave]} for chave in keys if chave in self.cidades}
+
+
+def _dashboard_extra(linha, clientes_por_mapa, cidades):
+    raw = FakeRawSqlComEntregas({"030805_LIGA": [linha]}, clientes_por_mapa)
+    service = JornadaMapasIndicadoresService(raw_sql_import_service=raw, dclientes_query_service=FakeDClientes(cidades))
+    return service.build_dashboard(competencia="2026-12"), raw
+
+
+def test_carga_extra_ganha_rota_pelas_cidades_dos_clientes_entregues():
+    linha = _linha_030805(Data="16122026", Mapa="098197", CargaAtual="Extra")
+    clientes = {("3", "98197"): {"9983", "100", "200", "300"}}
+    cidades = {("3", "9983"): "Varzea", ("3", "100"): "PATOS", ("3", "200"): "PATOS", ("3", "300"): "SAO MAMEDE"}
+    dashboard, raw = _dashboard_extra(linha, clientes, cidades)
+    row = dashboard["rows"][0]
+    assert row["rota"] == "PATOS (2) / SAO MAMEDE (1) / VARZEA (1)"
+    assert row["rota_fonte"] == "030237"
+    assert raw.chamadas == [("2026-12", [("3", "98197")])]
+
+
+def test_carga_extra_sem_entregas_na_030237_vira_carga_extra():
+    linha = _linha_030805(Data="16122026", Mapa="098207", CargaAtual="Extra")
+    row = _dashboard_extra(linha, {}, {})[0]["rows"][0]
+    assert row["rota"] == "Carga extra"
+    assert row["rota_fonte"] == "030805"
+
+
+def test_mapa_roteirizado_sem_entregas_continua_nao_informado():
+    linha = _linha_030805(Data="16122026", Mapa="098300", CargaAtual="Roteriz")
+    row = _dashboard_extra(linha, {}, {})[0]["rows"][0]
+    assert row["rota"] == "Não informada"
+
+
+def test_mapa_da_031149_nao_consulta_as_entregas():
+    planejado = {"Filial": "3", "Mapa": "29240", "Data Entrega": "07/11/2026", "Cidades +Entregas": "MONTEIRO (57)"}
+    raw = FakeRawSqlComEntregas({"03114902_BOT": [planejado], "030805_LIGA": [_linha_030805()]}, {})
+    row = JornadaMapasIndicadoresService(raw_sql_import_service=raw, dclientes_query_service=FakeDClientes({})).build_dashboard(competencia="2026-11")["rows"][0]
+    assert row["rota"] == "MONTEIRO (57)"
+    assert raw.chamadas == []

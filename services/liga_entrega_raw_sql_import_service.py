@@ -391,6 +391,72 @@ class LigaEntregaRawSqlImportService:
         except Exception:
             return []
 
+    def fetch_030237_map_clients(
+        self,
+        *,
+        competencia: str,
+        keys: Iterable[tuple[str, str]],
+    ) -> dict[tuple[str, str], set[str]]:
+        """Clientes atendidos por mapa na última 03.02.37 da competência.
+
+        Usado para montar a rota dos mapas que a 03.11.49.02 não lista (carga
+        extra). Recebe os pares (filial, mapa) já normalizados em dígitos e
+        devolve {(filial, mapa): {cliente, ...}}. Notas canceladas (status C)
+        ficam de fora; entregues e devolvidas contam como cliente da rota.
+        """
+        if not self.database_url or not re.fullmatch(r"\d{4}-(0[1-9]|1[0-2])", str(competencia or "")):
+            return {}
+        wanted: list[tuple[str, str]] = []
+        for filial, mapa in keys:
+            branch = re.sub(r"\D", "", str(filial or "")).lstrip("0")
+            map_code = re.sub(r"\D", "", str(mapa or "")).lstrip("0")
+            if branch and map_code and (branch, map_code) not in wanted:
+                wanted.append((branch, map_code))
+        if not wanted:
+            return {}
+        pairs = sql.SQL(", ").join(sql.SQL("(%s, %s)") for _ in wanted)
+        params: list[Any] = [str(competencia), str(competencia)]
+        for branch, map_code in wanted:
+            params.extend([branch, map_code])
+        result: dict[tuple[str, str], set[str]] = {}
+        try:
+            with self._connect() as conn:
+                self._ensure_schema(conn)
+                with conn.cursor() as cur:
+                    cur.execute(
+                        sql.SQL(
+                            """
+                            WITH latest_files AS (
+                                SELECT DISTINCT ON (filename) filename, source_key
+                                FROM {}.liga_entrega_raw_rows
+                                WHERE routine = '030237' AND period = 'atual' AND competencia = %s
+                                ORDER BY filename, imported_at DESC, source_key DESC
+                            ),
+                            linhas AS (
+                                SELECT
+                                    NULLIF(ltrim(regexp_replace(COALESCE(r.payload->>'Filial', ''), '[^0-9]', '', 'g'), '0'), '') AS filial,
+                                    NULLIF(ltrim(regexp_replace(COALESCE(r.payload->>'Mapa', ''), '[^0-9]', '', 'g'), '0'), '') AS mapa,
+                                    NULLIF(ltrim(regexp_replace(COALESCE(r.payload->>'Cliente', ''), '[^0-9]', '', 'g'), '0'), '') AS cliente,
+                                    upper(trim(COALESCE(r.payload->>'Status', ''))) AS status
+                                FROM {}.liga_entrega_raw_rows r
+                                JOIN latest_files f ON f.source_key = r.source_key
+                                WHERE r.routine = '030237' AND r.period = 'atual' AND r.competencia = %s
+                            )
+                            SELECT DISTINCT filial, mapa, cliente
+                            FROM linhas
+                            WHERE (filial, mapa) IN ({})
+                              AND cliente IS NOT NULL
+                              AND status <> 'C'
+                            """
+                        ).format(sql.Identifier(self.schema), sql.Identifier(self.schema), pairs),
+                        params,
+                    )
+                    for filial, mapa, cliente in cur.fetchall():
+                        result.setdefault((str(filial), str(mapa)), set()).add(str(cliente))
+        except Exception:
+            return {}
+        return result
+
     def lookup_doperacoes(self, codes: Iterable[str]) -> dict[str, str]:
         """Resolve os códigos da 03.02.37 para o nome da doperacoes."""
         values = sorted({str(code or "").strip() for code in codes if str(code or "").strip()})

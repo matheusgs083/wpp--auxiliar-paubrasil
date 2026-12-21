@@ -1163,6 +1163,29 @@
       }
     }
 
+    function aplicarJustificativaJornadaSalva(key, tipo, item) {
+      if (!item || !key) return;
+      const campoId = tipo === "ocupacao" ? "ocupacao_justificativa_id" : "justificativa_id";
+      const campo = tipo === "ocupacao" ? "ocupacao_justificativa" : "justificativa";
+      const marcador = tipo === "ocupacao" ? "ocupacao_justificada" : "justificada";
+      const rows = state.ligaJornadaMapas?.rows || [];
+      let alterou = false;
+      rows.forEach(row => {
+        if (String(row?.[campoId] || "") !== key) return;
+        row[campo] = item;
+        row[marcador] = Boolean(String(item.text || "").trim());
+        alterou = true;
+      });
+      if (!alterou) return;
+      const resumo = state.ligaJornadaMapas.summary;
+      if (resumo && tipo !== "ocupacao") {
+        resumo.justificados = rows.filter(row => row.justificada).length;
+        resumo.pendentes = rows.length - resumo.justificados;
+      }
+      renderJornadaMapas(state.ligaJornadaMapas);
+      renderOcupacaoVeiculos(state.ligaJornadaMapas);
+    }
+
     async function saveJornadaMapaJustificativa(button) {
       const key = String(button?.dataset?.key || "");
       const tipo = button?.dataset?.tipo === "ocupacao" ? "ocupacao" : "jornada";
@@ -1172,9 +1195,13 @@
       button.disabled = true;
       try {
         const competencia = ensureLigaMesFilter();
-        await req(`${CONFIG.endpoints.ligaEntrega.jornadaMapas}/${encodeURIComponent(key)}/justificativa`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ competencia, texto, tipo, version: input.dataset.version || "" }) });
+        const resposta = await req(`${CONFIG.endpoints.ligaEntrega.jornadaMapas}/${encodeURIComponent(key)}/justificativa`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ competencia, texto, tipo, version: input.dataset.version || "" }) });
         addLog(tipo === "ocupacao" ? "Justificativa de ocupação salva." : "Justificativa de jornada salva.", "ok");
-        await syncJornadaMapas({ silent: true });
+        // A recarga abaixo usava o cache da aba: a tabela voltava a mostrar o
+        // mapa como pendente e com a versão antiga, e o próximo salvamento dava
+        // conflito. Aplica o que o servidor devolveu e força a recarga.
+        aplicarJustificativaJornadaSalva(key, tipo, resposta?.item);
+        await syncJornadaMapas({ silent: true, force: true });
       } catch (err) { addLog(err.message || "Não foi possível salvar a justificativa.", "err"); }
       finally { button.disabled = false; }
     }

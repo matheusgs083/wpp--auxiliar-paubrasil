@@ -239,6 +239,7 @@ def create_admin_liga_entrega_router(
             justificativas_service=jornada_mapas_justificativas_service,
             pallets_service=entrega_pallets_service,
             frota_service=entrega_frota_service,
+            dclientes_query_service=dclientes_query_service,
         ).build_dashboard(competencia=selected)
 
     @router.get("/api/admin/liga-entrega/indicadores/jornada-mapas")
