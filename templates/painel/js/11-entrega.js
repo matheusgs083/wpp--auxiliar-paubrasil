@@ -891,30 +891,36 @@
         ["Jornada média", opsDuration(resumo.jornada_media_min), `prevista média ${opsDuration(resumo.prevista_media_min)}`],
         ["Acima de 12h", fmtNumber(resumo.acima_12h), `${fmtNumber(resumo.pernoites)} pernoite(s)`],
       ]);
-      const linhas = (pessoa.mapas || []).map(row => {
+      // Colunas na ordem da ficha de integração, do primeiro mapa para o último.
+      const mapas = [...(pessoa.mapas || [])].sort((a, b) => String(a.data || "").localeCompare(String(b.data || "")) || Number(a.mapa || 0) - Number(b.mapa || 0));
+      const vazio = '<span class="text-secondary">—</span>';
+      const linhas = mapas.map(row => {
         const jornada = opsJourneyAssessment(row);
         const temJornada = row.jornada_min !== null && row.jornada_min !== undefined;
+        const vuc = row.vuc === true ? "Sim" : row.vuc === false ? "Não" : '<span class="text-secondary" title="Caminhão sem descrição na aba Caminhões">—</span>';
         const ocupacao = row.ocupacao_pct === null || row.ocupacao_pct === undefined
-          ? '<span class="text-secondary">—</span>'
-          : `${escapeHtml(pct(row.ocupacao_pct))}${row.ocupacao_fonte === "peso" ? ' <small class="text-secondary" title="Sem itens na 03.02.37: ocupação pelo peso da 03.08.05">peso</small>' : ""}`;
+          ? ""
+          : ` <small class="text-secondary" title="${row.ocupacao_fonte === "peso" ? "Ocupação pelo peso da 03.08.05" : "Pallets ÷ capacidade do caminhão"}">(${escapeHtml(pct(row.ocupacao_pct))}${row.ocupacao_fonte === "peso" ? " peso" : ""})</small>`;
+        const caixas = row.caixas === null || row.caixas === undefined ? vazio : escapeHtml(fmtNumber(row.caixas));
         return `<tr>
-          <td>${escapeHtml(opsDay(row.data))}</td>
-          <td>${escapeHtml(opsBranch(row.filial))}</td>
-          <td class="mono">${escapeHtml(row.mapa || "-")}</td>
+          <td class="text-nowrap">${escapeHtml(opsDay(row.data))}</td>
+          <td class="text-center">${vuc}</td>
           <td class="mono">${escapeHtml(row.placa || "-")}</td>
-          <td class="ops-wrap">${escapeHtml(row.rota || "-")}</td>
-          <td class="text-end">${ocupacao}</td>
+          <td class="text-end text-nowrap">${caixas}${ocupacao}</td>
           <td class="text-end">${row.entregas === null || row.entregas === undefined ? "—" : escapeHtml(fmtNumber(row.entregas))}</td>
           <td class="text-center">${escapeHtml(opsDuration(row.prevista_min))}</td>
-          <td class="text-center">${temJornada ? opsValor(opsDuration(row.jornada_min), jornada.tone, jornada.label) : '<span class="text-secondary">—</span>'}</td>
-          <td class="ops-wrap small">${row.justificativa ? escapeHtml(row.justificativa) : '<span class="text-secondary">—</span>'}</td>
+          <td class="text-center">${temJornada ? opsValor(opsDuration(row.jornada_min), jornada.tone, jornada.label) : vazio}</td>
+          <td class="ops-wrap small">${row.justificativa ? escapeHtml(row.justificativa) : vazio}</td>
+          <td class="mono">${escapeHtml(row.mapa || "-")}</td>
+          <td>${escapeHtml(opsBranch(row.filial))}</td>
+          <td class="ops-wrap">${escapeHtml(row.rota || "-")}</td>
         </tr>`;
-      }).join("") || '<tr><td colspan="10" class="text-center text-secondary py-4">Nenhum mapa no mês.</td></tr>';
+      }).join("") || '<tr><td colspan="11" class="text-center text-secondary py-4">Nenhum mapa no mês.</td></tr>';
       E.entregaAcompanhamentoResultado.innerHTML = `
         <h3 class="h6 fw-bold mb-2">${escapeHtml(pessoa.nome)} <span class="text-secondary fw-normal">· ${escapeHtml(pessoa.codigo)} · ${escapeHtml(acompanhamentoFuncao(pessoa.funcao))} · ${escapeHtml(opsBranch(pessoa.operacao))}</span></h3>
         <div class="recolha-dashboard-grid mb-3">${cards}</div>
         <div class="ops-legend mb-2"><span>Jornada:</span><span class="ops-val ok">até 12h</span><span class="ops-val warn">12h a 15h</span><span class="ops-val bad">acima de 15h</span><span class="ops-val pernoite">pernoite confirmado</span></div>
-        <div class="table-scroll" style="max-height:min(70vh,720px)"><table class="table table-sm table-hover align-middle mb-0 ops-table"><caption class="visually-hidden">Mapas de ${escapeHtml(pessoa.nome)} no mês</caption><thead><tr><th>Dia</th><th>Op</th><th>Mapa</th><th>Placa</th><th>Rota</th><th class="text-end">Ocupação</th><th class="text-end">Entregas</th><th class="text-center">Prevista</th><th class="text-center">Realizada</th><th>Justificativa</th></tr></thead><tbody>${linhas}</tbody></table></div>`;
+        <div class="table-scroll" style="max-height:min(70vh,720px)"><table class="table table-sm table-hover align-middle mb-0 ops-table"><caption class="visually-hidden">Mapas de ${escapeHtml(pessoa.nome)} no mês</caption><thead><tr><th>Data</th><th class="text-center">VUC</th><th>Placa</th><th class="text-end">Ocupação (CX)</th><th class="text-end">Qtd. entregas</th><th class="text-center">Jornada prevista</th><th class="text-center">Jornada realizada</th><th>Anomalia</th><th>Mapa</th><th>Op</th><th>Rota</th></tr></thead><tbody>${linhas}</tbody></table></div>`;
     }
 
     function renderOcupacaoVeiculos(payload = {}) {

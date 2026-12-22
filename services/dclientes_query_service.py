@@ -279,22 +279,27 @@ class DClientesQueryService:
         if not normalized or not self.database_url:
             return {}
 
-        predicates: list[sql.Composed] = []
+        # Os pares entram como uma lista para JOIN: cada cliente da base é
+        # normalizado uma vez só. Com um OR por par, o banco repetia a regex
+        # para cada par em cada linha e a consulta do mês levava minutos.
         params: list[Any] = []
         for filial_code, client_code in normalized:
-            predicates.append(
-                sql.SQL("(COALESCE(NULLIF(LTRIM(REGEXP_REPLACE(COALESCE(filial, ''), '[^0-9]', '', 'g'), '0'), ''), '0') = %s AND COALESCE(NULLIF(LTRIM(REGEXP_REPLACE(COALESCE(cod_pdv, ''), '[^0-9]', '', 'g'), '0'), ''), '0') = %s)")
-            )
             params.extend([filial_code, client_code])
         query = sql.SQL(
             """
-            SELECT filial, cod_pdv, nome_fantasia, razao_social,
-                   setor_vde, area_vde, gv_vde, gv_vde_resolved,
-                   payload ->> 'Cidade' AS cidade
-            FROM {schema}.dclientes_latest
-            WHERE {where}
+            WITH chaves (filial_norm, cod_norm) AS (VALUES {pares})
+            SELECT d.filial, d.cod_pdv, d.nome_fantasia, d.razao_social,
+                   d.setor_vde, d.area_vde, d.gv_vde, d.gv_vde_resolved,
+                   d.payload ->> 'Cidade' AS cidade
+            FROM {schema}.dclientes_latest d
+            JOIN chaves k
+              ON k.filial_norm = COALESCE(NULLIF(LTRIM(REGEXP_REPLACE(COALESCE(d.filial, ''), '[^0-9]', '', 'g'), '0'), ''), '0')
+             AND k.cod_norm = COALESCE(NULLIF(LTRIM(REGEXP_REPLACE(COALESCE(d.cod_pdv, ''), '[^0-9]', '', 'g'), '0'), ''), '0')
             """
-        ).format(schema=sql.Identifier(self.schema), where=sql.SQL(" OR ").join(predicates))
+        ).format(
+            schema=sql.Identifier(self.schema),
+            pares=sql.SQL(", ").join(sql.SQL("(%s::text, %s::text)") for _ in normalized),
+        )
         try:
             with self._connect(row_factory=dict_row) as conn:
                 with conn.cursor() as cur:

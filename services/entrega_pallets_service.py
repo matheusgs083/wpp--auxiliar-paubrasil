@@ -1,6 +1,9 @@
 from __future__ import annotations
 
 from collections import defaultdict
+from collections.abc import Iterator
+import csv
+from pathlib import Path
 from threading import RLock
 from time import monotonic
 from typing import Any
@@ -10,7 +13,6 @@ from bot_api.services.liga_entrega_dashboard_service import (
     filial_from_name,
     norm_header,
     norm_mapa,
-    rows_from,
     stored_files,
     text_encoding,
     to_float,
@@ -100,29 +102,44 @@ class EntregaPalletsService:
         return False
 
     @staticmethod
-    def _campo(row: dict[str, str], nome: str) -> str:
-        # Só o nome exato da coluna. A busca aproximada da Liga confundiria, numa
-        # 03.02.37 sem itens, "Produto" com "NF Venda AG/Produto/Material".
-        return str(row.get(norm_header(nome)) or "")
+    def _linhas(path: Path) -> Iterator[tuple[str, ...]]:
+        """(status, produto, mapa, unidade, qtde) de cada linha da 03.02.37.
+
+        O arquivo tem 117 colunas e uma linha por produto: ler só as cinco
+        usadas evita montar um dicionário completo por linha. Vale só o nome
+        exato da coluna; a busca aproximada da Liga confundiria, numa 03.02.37
+        sem itens, "Produto" com "NF Venda AG/Produto/Material".
+        """
+        with path.open("r", encoding=text_encoding(path), errors="replace", newline="") as handle:
+            linhas = (linha for linha in handle if linha.strip())
+            head = next(linhas, "")
+            if not head:
+                return
+            delimiter = ";" if head.count(";") >= max(head.count(","), head.count("\t")) else ("\t" if head.count("\t") > head.count(",") else ",")
+            posicoes = {norm_header(nome): indice for indice, nome in enumerate(next(csv.reader([head], delimiter=delimiter)))}
+            indices = [posicoes.get(nome, -1) for nome in ("status", "produto", "mapa", "unidade", "qtde")]
+            for valores in csv.reader(linhas, delimiter=delimiter):
+                total = len(valores)
+                yield tuple(valores[indice].strip() if 0 <= indice < total else "" for indice in indices)
 
     def _calcular(self, manifest: dict[str, Any]) -> dict[str, Any]:
         itens: list[tuple[str, str, str, str, float]] = []
         com_itens = False
         for file in stored_files(manifest):
             filial = filial_from_name(file["filename"])
-            for row in rows_from(file["path"]):
-                if self._campo(row, "Status").strip().upper() not in STATUS_ENTREGUES:
+            for status, codigo_produto, mapa, unidade, qtde in self._linhas(file["path"]):
+                if status.upper() not in STATUS_ENTREGUES:
                     continue
-                produto = normalize_numeric_code(self._campo(row, "Produto"))
+                produto = normalize_numeric_code(codigo_produto)
                 if not produto:
                     continue
                 com_itens = True
                 itens.append((
                     filial,
-                    norm_mapa(self._campo(row, "Mapa")),
+                    norm_mapa(mapa),
                     produto,
-                    self._campo(row, "Unidade").strip(),
-                    to_float(self._campo(row, "Qtde")),
+                    unidade,
+                    to_float(qtde),
                 ))
         if not com_itens:
             return {"mapas": {}, "batch_id": manifest.get("batch_id", ""), "warnings": ["A última 03.02.37 importada não tem itens (Produto/Qtde)."]}

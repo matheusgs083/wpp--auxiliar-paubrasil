@@ -55,3 +55,13 @@ def test_sem_busca_nao_lista_ninguem():
 def test_codigo_sem_cadastro_aparece_como_sem_cadastro():
     result = consultar(DASH, busca="1111", motoristas=MOTORISTAS, ajudantes=AJUDANTES)
     assert result["colaboradores"][0]["nome"] == "Sem cadastro"
+
+
+def test_linha_traz_caixas_e_vuc_para_a_ficha_de_integracao():
+    dash = {"competencia": "2026-11", "rows": [
+        _row("1", "7502", cx_carregadas=320.0, caixas=300.0, caminhao_descricao="Vuc 3/4"),
+        _row("2", "7502", caixas=410.5, caminhao_descricao="Truck"),
+        _row("3", "7502"),
+    ]}
+    pessoa = consultar(dash, busca="joao da silva", motoristas=MOTORISTAS, ajudantes={})["colaboradores"][0]
+    assert [(m["mapa"], m["caixas"], m["vuc"]) for m in pessoa["mapas"]] == [("3", None, None), ("2", 410.5, False), ("1", 320.0, True)]

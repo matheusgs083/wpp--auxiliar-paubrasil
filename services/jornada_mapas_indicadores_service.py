@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from datetime import date, datetime, timedelta
+from functools import lru_cache
 import logging
 import re
 from threading import Lock
@@ -24,14 +25,23 @@ ROTA_CARGA_EXTRA = "Carga extra"
 # Rotinas cuja importação muda a tabela. Quando uma delas é reimportada a
 # assinatura muda e o cache da competência é refeito na hora.
 ROTINAS_DA_JORNADA = (R03114902, R030805, R031120, "030237")
-# Pallets e frota não entram na assinatura; mudanças neles aparecem em até
-# esse tempo.
-CACHE_SEGUNDOS = 300
+# Reimportar a 03.02.37 (pallets) muda a assinatura e salvar a frota limpa o
+# cache. Só o cadastro de produtos (01.11) e o de clientes esperam esse tempo.
+CACHE_SEGUNDOS = 1800
 
 LOGGER = logging.getLogger(__name__)
 _CACHE_LOCK = Lock()
+# Uma montagem por vez: consultas simultâneas esperam a primeira e usam o cache.
+_MONTAGEM_LOCK = Lock()
 # competencia -> (criado_em, assinatura, linhas sem justificativa, avisos de ocupação)
 _CACHE_BASE: dict[str, tuple[float, Any, list[dict[str, Any]], list[str]]] = {}
+
+
+@lru_cache(maxsize=4096)
+def _normalizar_texto(texto: str) -> str:
+    # Em cache porque os mesmos nomes de coluna se repetem em todas as linhas.
+    decomposto = unicodedata.normalize("NFD", texto)
+    return "".join(char for char in decomposto if unicodedata.category(char) != "Mn").casefold().replace(" ", "").replace("_", "").replace(".", "")
 
 
 def limpar_cache_jornada() -> None:
@@ -65,24 +75,33 @@ class JornadaMapasIndicadoresService:
         cada chamada, então um motivo salvo aparece na hora.
         """
         comp = str(competencia or "").strip()
-        assinatura = self._assinatura(comp)
-        base: tuple[list[dict[str, Any]], list[str]] | None = None
-        if assinatura is not None:
-            with _CACHE_LOCK:
-                cached = _CACHE_BASE.get(comp)
-            if cached and cached[1] == assinatura and monotonic() - cached[0] < CACHE_SEGUNDOS:
-                base = (cached[2], cached[3])
+        base = self._base_em_cache(comp, self._assinatura(comp))
         if base is None:
-            inicio = monotonic()
-            base = self._montar_base(comp)
-            duracao = monotonic() - inicio
-            if duracao > 2:
-                LOGGER.info("Jornada %s montada em %.1fs (%s mapas).", comp, duracao, len(base[0]))
-            if assinatura is not None:
-                with _CACHE_LOCK:
-                    _CACHE_BASE[comp] = (monotonic(), assinatura, base[0], base[1])
+            with _MONTAGEM_LOCK:
+                # Outra consulta pode ter montado a tabela durante a espera.
+                assinatura = self._assinatura(comp)
+                base = self._base_em_cache(comp, assinatura)
+                if base is None:
+                    inicio = monotonic()
+                    base = self._montar_base(comp)
+                    duracao = monotonic() - inicio
+                    if duracao > 2:
+                        LOGGER.warning("Jornada %s montada em %.1fs (%s mapas).", comp, duracao, len(base[0]))
+                    if assinatura is not None:
+                        with _CACHE_LOCK:
+                            _CACHE_BASE[comp] = (monotonic(), assinatura, base[0], base[1])
         rows = [dict(row) for row in base[0]]
         return self._finalizar(comp, rows, list(base[1]))
+
+    @staticmethod
+    def _base_em_cache(comp: str, assinatura: Any) -> tuple[list[dict[str, Any]], list[str]] | None:
+        if assinatura is None:
+            return None
+        with _CACHE_LOCK:
+            cached = _CACHE_BASE.get(comp)
+        if cached and cached[1] == assinatura and monotonic() - cached[0] < CACHE_SEGUNDOS:
+            return cached[2], cached[3]
+        return None
 
     def _assinatura(self, comp: str) -> Any:
         """Marca da última importação das rotinas da jornada, ou None sem cache."""
@@ -472,8 +491,7 @@ class JornadaMapasIndicadoresService:
 
     @staticmethod
     def _normal(value: Any) -> str:
-        text = unicodedata.normalize("NFD", str(value or ""))
-        return "".join(char for char in text if unicodedata.category(char) != "Mn").casefold().replace(" ", "").replace("_", "").replace(".", "")
+        return _normalizar_texto(str(value or ""))
 
     @classmethod
     def _pick(cls, row: Mapping[str, Any], *names: str) -> str:

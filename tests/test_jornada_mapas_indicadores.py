@@ -236,3 +236,30 @@ def test_jornada_guarda_os_ajudantes_da_030805():
     linha = _linha_030805(CdAju1="07343", CdAju2="00000")
     row = JornadaMapasIndicadoresService(raw_sql_import_service=FakeRawSql({"030805_LIGA": [linha]})).build_dashboard(competencia="2026-11")["rows"][0]
     assert row["ajudantes"] == ["7343"]
+
+
+def test_consultas_simultaneas_montam_a_tabela_uma_vez_so():
+    from concurrent.futures import ThreadPoolExecutor
+    from time import sleep
+
+    from bot_api.services import jornada_mapas_indicadores_service as modulo
+
+    class Raw:
+        def latest_import_marker(self, **_kwargs):
+            return (("030805_LIGA", "2026-12-22"),)
+
+    montagens = []
+
+    class Servico(modulo.JornadaMapasIndicadoresService):
+        def _montar_base(self, comp):
+            montagens.append(comp)
+            sleep(0.1)
+            return [], []
+
+    modulo.limpar_cache_jornada()
+    try:
+        with ThreadPoolExecutor(4) as executor:
+            list(executor.map(lambda _i: Servico(raw_sql_import_service=Raw()).build_dashboard(competencia="2026-12"), range(4)))
+        assert montagens == ["2026-12"]
+    finally:
+        modulo.limpar_cache_jornada()

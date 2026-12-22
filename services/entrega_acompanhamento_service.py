@@ -32,6 +32,20 @@ def _ocupacao(row: Mapping[str, Any]) -> tuple[float | None, str]:
     return None, ""
 
 
+def _caixas(row: Mapping[str, Any]) -> float | None:
+    """Caixas do caminhão: carregadas na 03.08.05 ou, sem ela, itens da 03.02.37."""
+    for campo in ("cx_carregadas", "caixas"):
+        if row.get(campo) is not None:
+            return float(row[campo])
+    return None
+
+
+def _vuc(row: Mapping[str, Any]) -> bool | None:
+    """VUC pela descrição do caminhão na aba Caminhões; None se não há descrição."""
+    descricao = _normal(row.get("caminhao_descricao"))
+    return bool(re.search(r"\bVUC\b", descricao)) if descricao else None
+
+
 def _media(valores: Iterable[float | None]) -> float | None:
     lista = [float(valor) for valor in valores if valor is not None]
     return round(sum(lista) / len(lista), 2) if lista else None
@@ -102,6 +116,9 @@ def consultar(
                 "mapa": row.get("mapa") or "",
                 "placa": row.get("placa") or "",
                 "rota": row.get("rota") or "",
+                "vuc": _vuc(row),
+                "caminhao_descricao": row.get("caminhao_descricao") or "",
+                "caixas": _caixas(row),
                 "ocupacao_pct": ocupacao,
                 "ocupacao_fonte": fonte,
                 "entregas": row.get("entregas"),

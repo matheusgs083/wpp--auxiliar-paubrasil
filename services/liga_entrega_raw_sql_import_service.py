@@ -443,10 +443,11 @@ class LigaEntregaRawSqlImportService:
                 wanted.append((branch, map_code))
         if not wanted:
             return {}
-        pairs = sql.SQL(", ").join(sql.SQL("(%s, %s)") for _ in wanted)
-        params: list[Any] = [str(competencia), str(competencia)]
+        pairs = sql.SQL(", ").join(sql.SQL("(%s::text, %s::text)") for _ in wanted)
+        params: list[Any] = [str(competencia)]
         for branch, map_code in wanted:
             params.extend([branch, map_code])
+        params.append(str(competencia))
         result: dict[tuple[str, str], set[str]] = {}
         try:
             with self._connect() as conn:
@@ -461,23 +462,24 @@ class LigaEntregaRawSqlImportService:
                                 WHERE routine = '030237' AND period = 'atual' AND competencia = %s
                                 ORDER BY filename, imported_at DESC, source_key DESC
                             ),
+                            chaves (filial, mapa) AS (VALUES {}),
                             linhas AS (
-                                SELECT
-                                    NULLIF(ltrim(regexp_replace(COALESCE(r.payload->>'Filial', ''), '[^0-9]', '', 'g'), '0'), '') AS filial,
-                                    NULLIF(ltrim(regexp_replace(COALESCE(r.payload->>'Mapa', ''), '[^0-9]', '', 'g'), '0'), '') AS mapa,
-                                    NULLIF(ltrim(regexp_replace(COALESCE(r.payload->>'Cliente', ''), '[^0-9]', '', 'g'), '0'), '') AS cliente,
-                                    upper(trim(COALESCE(r.payload->>'Status', ''))) AS status
+                                SELECT k.filial, k.mapa,
+                                    NULLIF(ltrim(regexp_replace(COALESCE(r.payload->>'Cliente', ''), '[^0-9]', '', 'g'), '0'), '') AS cliente
                                 FROM {}.liga_entrega_raw_rows r
                                 JOIN latest_files f ON f.source_key = r.source_key
+                                -- Mesmas expressões do índice 030237_route_v2.
+                                JOIN chaves k
+                                  ON k.filial = NULLIF(ltrim(trim(COALESCE(r.payload->>'Filial', '')), '0'), '')
+                                 AND k.mapa = NULLIF(ltrim(regexp_replace(COALESCE(r.payload->>'Mapa', ''), '[^0-9]', '', 'g'), '0'), '')
                                 WHERE r.routine = '030237' AND r.period = 'atual' AND r.competencia = %s
+                                  AND upper(trim(COALESCE(r.payload->>'Status', ''))) <> 'C'
                             )
                             SELECT DISTINCT filial, mapa, cliente
                             FROM linhas
-                            WHERE (filial, mapa) IN ({})
-                              AND cliente IS NOT NULL
-                              AND status <> 'C'
+                            WHERE cliente IS NOT NULL
                             """
-                        ).format(sql.Identifier(self.schema), sql.Identifier(self.schema), pairs),
+                        ).format(sql.Identifier(self.schema), pairs, sql.Identifier(self.schema)),
                         params,
                     )
                     for filial, mapa, cliente in cur.fetchall():
