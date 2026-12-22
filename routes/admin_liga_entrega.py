@@ -18,7 +18,7 @@ from bot_api.services.liga_entrega_operational_maps_service import LigaEntregaOp
 from bot_api.services.liga_entrega_operational_maps_pdf_service import build_liga_entrega_operational_maps_pdf
 from bot_api.services.devolucoes_operacionais_service import build_devolucoes_operacionais_dashboard, list_dsetores_catalog
 from bot_api.services.devolucoes_justificativas_service import devolucao_id, JustificativaConflict
-from bot_api.services.jornada_mapas_indicadores_service import JornadaMapasIndicadoresService
+from bot_api.services.jornada_mapas_indicadores_service import JornadaMapasIndicadoresService, limpar_cache_jornada
 from bot_api.services.entrega_pallets_service import EntregaPalletsService
 from bot_api.services.jornada_mapas_justificativas_service import jornada_mapa_id, JornadaMapaJustificativaConflict
 
@@ -255,6 +255,33 @@ def create_admin_liga_entrega_router(
         record_security_event(request, channel="api", event_type="admin_liga_indicadores_jornada", decision="allowed", reason=f"mapas={result['summary']['mapas']}")
         return result
 
+    @router.get("/api/admin/liga-entrega/acompanhamento")
+    def api_admin_liga_entrega_acompanhamento(
+        request: Request,
+        colaborador: str = Query(default=""),
+        competencia: str | None = Query(default=None),
+        filial: str = Query(default=""),
+        authorization: str | None = Header(default=None),
+        x_api_token: str | None = Header(default=None),
+        x_admin_token: str | None = Header(default=None),
+    ) -> dict[str, Any]:
+        """Mapas de um colaborador (motorista ou ajudante) na competência.
+
+        Só responde a uma busca: sem código ou nome não lista ninguém.
+        """
+        require_liga_context(request=request, authorization=authorization, x_api_token=x_api_token, x_admin_token=x_admin_token)
+        from bot_api.services.entrega_acompanhamento_service import consultar
+        from bot_api.services.liga_entrega_dashboard_service import equipe_da_liga
+
+        dashboard = jornada_mapas_source(competencia)
+        motoristas, ajudantes = equipe_da_liga()
+        try:
+            result = consultar(dashboard, busca=colaborador, motoristas=motoristas, ajudantes=ajudantes, filial=filial)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        record_security_event(request, channel="api", event_type="admin_liga_acompanhamento", decision="allowed", reason=f"encontrados={result['total_encontrados']}")
+        return result
+
     @router.put("/api/admin/liga-entrega/indicadores/jornada-mapas/{key}/justificativa")
     def save_jornada_mapa_justificativa(
         key: str,
@@ -407,6 +434,8 @@ def create_admin_liga_entrega_router(
             raise HTTPException(status_code=503, detail="Cadastro de caminhões indisponível.")
         try:
             result = entrega_frota_service.replace(payload.model_dump(), actor=actor_from_context(context))
+            # Capacidade e meta entram na ocupação da jornada, que fica em cache.
+            limpar_cache_jornada()
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         record_panel_action(request, context, action="salvar_frota_entrega", target_type="cadastro_frota", target_id="caminhoes-metas", metadata={"caminhoes": len(result["caminhoes"]), "metas": len(result["metas"])})

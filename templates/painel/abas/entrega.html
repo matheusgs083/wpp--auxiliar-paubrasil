@@ -4,6 +4,7 @@
             <span class="entrega-module-nav-label">Operação</span>
             <button class="btn btn-primary entrega-module-tab" id="entregaLigaModuleTab" data-entrega-module="liga" type="button" role="tab" aria-selected="true" aria-controls="entregaLigaModule">Liga Entrega</button>
             <button class="btn btn-outline-primary entrega-module-tab" id="entregaIndicadoresModuleTab" data-entrega-module="indicadores" type="button" role="tab" aria-selected="false" aria-controls="entregaIndicadoresModule">Indicadores</button>
+            <button class="btn btn-outline-primary entrega-module-tab" id="entregaAcompanhamentoModuleTab" data-entrega-module="acompanhamento" type="button" role="tab" aria-selected="false" aria-controls="entregaAcompanhamentoModule">Acompanhamento</button>
             <button class="btn btn-outline-primary entrega-module-tab" id="entregaFechamentoModuleTab" data-entrega-module="fechamento" type="button" role="tab" aria-selected="false" aria-controls="entregaFechamentoModule">Fechamento</button>
             <button class="btn btn-outline-primary entrega-module-tab" id="entregaDevolucoesModuleTab" data-entrega-module="devolucoes" type="button" role="tab" aria-selected="false" aria-controls="entregaDevolucoesModule">Devoluções</button>
           </div>
@@ -147,6 +148,20 @@
             <div class="d-flex flex-wrap gap-2 align-items-start justify-content-between mb-3"><div><h2 class="h6 fw-bold mb-1"><i class="bi bi-geo-alt me-2 text-primary"></i>Cidades por mapa · mensal</h2><div class="form-text" id="entregaMapasMensaisStatus">Card independente da 03.11.49.02. Carrega ao chegar nesta seção.</div></div><button class="btn btn-outline-primary btn-sm" id="entregaMapasMensaisRefreshBtn" type="button"><i class="bi bi-arrow-repeat me-1"></i>Atualizar</button></div>
             <div class="recolha-dashboard-grid mb-3" id="entregaMapasMensaisCards"></div>
             <div class="table-scroll"><table class="table table-sm table-hover align-middle mb-0"><thead><tr><th>Filial</th><th>Mapa</th><th>Cidade</th><th>Data</th></tr></thead><tbody id="entregaMapasMensaisBody"><tr><td colspan="4" class="text-center text-secondary py-4">Aguardando o lote mensal.</td></tr></tbody></table></div>
+          </section>
+        </div>
+
+        <div id="entregaAcompanhamentoModule" class="d-none" role="tabpanel" aria-labelledby="entregaAcompanhamentoModuleTab">
+          <section class="panel-card p-3 mb-3">
+            <div class="mb-3"><h2 class="h6 fw-bold mb-1"><i class="bi bi-person-badge me-2 text-primary"></i>Acompanhamento por colaborador</h2><div class="form-text" id="entregaAcompanhamentoStatus">Busque um motorista ou ajudante pelo código ou pelo nome para ver os mapas dele no mês.</div></div>
+            <form class="d-flex flex-wrap align-items-end gap-2 mb-3" id="entregaAcompanhamentoForm" aria-label="Consulta de colaborador">
+              <div class="flex-grow-1" style="min-width:220px;max-width:380px"><label class="form-label small mb-1" for="entregaAcompanhamentoBusca">Colaborador</label><input class="form-control form-control-sm" id="entregaAcompanhamentoBusca" placeholder="Código (ex.: 7502) ou nome" autocomplete="off" required></div>
+              <div><label class="form-label small mb-1" for="entregaAcompanhamentoMes">Mês</label><input class="form-control form-control-sm" id="entregaAcompanhamentoMes" type="month" required></div>
+              <div><label class="form-label small mb-1" for="entregaAcompanhamentoFilial">Operação</label><select class="form-select form-select-sm" id="entregaAcompanhamentoFilial"><option value="">Todas</option><option value="SOUSA">Sousa</option><option value="ITAPORANGA">Itaporanga</option><option value="PATOS">Patos</option><option value="SUME">Sumé</option><option value="GUARABIRA">Guarabira</option><option value="BRUMADO">Brumado</option><option value="BARRA">Barra</option><option value="CACULE">Caculé</option></select></div>
+              <button class="btn btn-primary btn-sm" id="entregaAcompanhamentoBtn" type="submit"><i class="bi bi-search me-1"></i>Consultar</button>
+            </form>
+            <div class="d-flex flex-wrap gap-2 mb-3" id="entregaAcompanhamentoPessoas" role="group" aria-label="Colaboradores encontrados"></div>
+            <div id="entregaAcompanhamentoResultado"></div>
           </section>
         </div>
 

@@ -517,6 +517,12 @@
       }
       if (E.entregaLigaModuleTab) E.entregaLigaModuleTab.addEventListener("click", () => setEntregaModule("liga"));
       if (E.entregaIndicadoresModuleTab) E.entregaIndicadoresModuleTab.addEventListener("click", () => setEntregaModule("indicadores"));
+      if (E.entregaAcompanhamentoModuleTab) E.entregaAcompanhamentoModuleTab.addEventListener("click", () => setEntregaModule("acompanhamento"));
+      if (E.entregaAcompanhamentoForm) E.entregaAcompanhamentoForm.addEventListener("submit", event => { event.preventDefault(); consultarAcompanhamento(); });
+      if (E.entregaAcompanhamentoPessoas) E.entregaAcompanhamentoPessoas.addEventListener("click", event => {
+        const botao = event.target.closest("[data-acompanhamento-pessoa]");
+        if (botao) mostrarAcompanhamentoPessoa(Number(botao.dataset.acompanhamentoPessoa));
+      });
       if (E.entregaFechamentoModuleTab) E.entregaFechamentoModuleTab.addEventListener("click", () => setEntregaModule("fechamento"));
       if (E.entregaIndicadoresRefreshBtn) E.entregaIndicadoresRefreshBtn.addEventListener("click", () => syncIndicadores({ silent: false, force: true }));
       [E.entregaIndicadoresFilial, E.entregaIndicadoresSituacao].forEach(input => input?.addEventListener("change", () => renderIndicadores(state.ligaIndicadores || {})));

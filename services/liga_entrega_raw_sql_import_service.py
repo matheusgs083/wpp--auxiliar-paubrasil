@@ -391,6 +391,35 @@ class LigaEntregaRawSqlImportService:
         except Exception:
             return []
 
+    def latest_import_marker(self, *, routines: Iterable[str], competencia: str) -> tuple[tuple[str, str], ...] | None:
+        """Última importação de cada rotina na competência (consulta leve, pelo índice).
+
+        Serve de assinatura para caches de leitura: muda sempre que um arquivo
+        dessas rotinas é reimportado. Retorna None quando o banco não responde,
+        e aí quem chama não usa cache.
+        """
+        nomes = [str(item) for item in routines if str(item or "").strip()]
+        if not self.database_url or not nomes or not competencia:
+            return None
+        try:
+            with self._connect() as conn:
+                self._ensure_schema(conn)
+                with conn.cursor() as cur:
+                    marcas = []
+                    for nome in nomes:
+                        cur.execute(
+                            sql.SQL(
+                                "SELECT max(imported_at) FROM {}.liga_entrega_raw_rows "
+                                "WHERE routine = %s AND period = 'atual' AND competencia = %s"
+                            ).format(sql.Identifier(self.schema)),
+                            [nome, str(competencia)],
+                        )
+                        ultimo = (cur.fetchone() or (None,))[0]
+                        marcas.append((nome, ultimo.isoformat() if ultimo else ""))
+                    return tuple(marcas)
+        except Exception:
+            return None
+
     def fetch_030237_map_clients(
         self,
         *,

@@ -2,7 +2,10 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from datetime import date, datetime, timedelta
+import logging
 import re
+from threading import Lock
+from time import monotonic
 import unicodedata
 from pathlib import Path
 from typing import Any
@@ -18,6 +21,22 @@ ALMOCO_MINUTOS = 60
 MINUTOS_DIA = 24 * 60
 ROTA_NAO_INFORMADA = "Não informada"
 ROTA_CARGA_EXTRA = "Carga extra"
+# Rotinas cuja importação muda a tabela. Quando uma delas é reimportada a
+# assinatura muda e o cache da competência é refeito na hora.
+ROTINAS_DA_JORNADA = (R03114902, R030805, R031120, "030237")
+# Pallets e frota não entram na assinatura; mudanças neles aparecem em até
+# esse tempo.
+CACHE_SEGUNDOS = 300
+
+LOGGER = logging.getLogger(__name__)
+_CACHE_LOCK = Lock()
+# competencia -> (criado_em, assinatura, linhas sem justificativa, avisos de ocupação)
+_CACHE_BASE: dict[str, tuple[float, Any, list[dict[str, Any]], list[str]]] = {}
+
+
+def limpar_cache_jornada() -> None:
+    with _CACHE_LOCK:
+        _CACHE_BASE.clear()
 
 
 class JornadaMapasIndicadoresService:
@@ -39,7 +58,43 @@ class JornadaMapasIndicadoresService:
         self.frota_service = frota_service
 
     def build_dashboard(self, *, competencia: str | None = None) -> dict[str, Any]:
+        """Monta a tabela da competência.
+
+        A parte pesada (ler as rotinas do mês, rotas da carga extra, pallets e
+        frota) fica em cache por competência. As justificativas são aplicadas a
+        cada chamada, então um motivo salvo aparece na hora.
+        """
         comp = str(competencia or "").strip()
+        assinatura = self._assinatura(comp)
+        base: tuple[list[dict[str, Any]], list[str]] | None = None
+        if assinatura is not None:
+            with _CACHE_LOCK:
+                cached = _CACHE_BASE.get(comp)
+            if cached and cached[1] == assinatura and monotonic() - cached[0] < CACHE_SEGUNDOS:
+                base = (cached[2], cached[3])
+        if base is None:
+            inicio = monotonic()
+            base = self._montar_base(comp)
+            duracao = monotonic() - inicio
+            if duracao > 2:
+                LOGGER.info("Jornada %s montada em %.1fs (%s mapas).", comp, duracao, len(base[0]))
+            if assinatura is not None:
+                with _CACHE_LOCK:
+                    _CACHE_BASE[comp] = (monotonic(), assinatura, base[0], base[1])
+        rows = [dict(row) for row in base[0]]
+        return self._finalizar(comp, rows, list(base[1]))
+
+    def _assinatura(self, comp: str) -> Any:
+        """Marca da última importação das rotinas da jornada, ou None sem cache."""
+        marcar = getattr(self.raw_sql_import_service, "latest_import_marker", None)
+        if not comp or not callable(marcar):
+            return None
+        try:
+            return marcar(routines=ROTINAS_DA_JORNADA, competencia=comp)
+        except Exception:
+            return None
+
+    def _montar_base(self, comp: str) -> tuple[list[dict[str, Any]], list[str]]:
         planned = self._rows(R03114902, comp)
         operational = self._rows(R030805, comp)
         portaria = self._rows(R031120, comp)
@@ -108,6 +163,12 @@ class JornadaMapasIndicadoresService:
             target["carga_atual"] = self._pick(row, "CargaAtual")
             target["placa"] = target["placa"] or self._pick(row, "Placa")
             target["motorista"] = target["motorista"] or self._code(self._pick(row, "CdMot", "Motorista"))
+            ajudantes = list(target.get("ajudantes") or [])
+            for coluna in ("CdAju1", "CdAju2", "Ajudante 1", "Ajudante 2"):
+                codigo = self._code(self._pick(row, coluna))
+                if codigo and codigo != "0" and codigo not in ajudantes:
+                    ajudantes.append(codigo)
+            target["ajudantes"] = ajudantes
             target["peso_kg"] = target["peso_kg"] if target["peso_kg"] is not None else self._number(self._pick(row, "PesoCargaKG", "Total peso"))
             capacity = self._number(self._pick(row, "CapacidadeVeiculoKG"))
             target["capacidade_kg"] = capacity if capacity and capacity > 0 else target.get("capacidade_kg")
@@ -139,6 +200,9 @@ class JornadaMapasIndicadoresService:
             item.update(self._jornada(item))
         ocupacao_avisos = self._aplicar_pallets(maps.values(), comp)
         rows = sorted(maps.values(), key=lambda item: (item["data"], item["filial"], self._map_sort(item["mapa"])), reverse=True)
+        return rows, ocupacao_avisos
+
+    def _finalizar(self, comp: str, rows: list[dict[str, Any]], ocupacao_avisos: list[str]) -> dict[str, Any]:
         if self.justificativas_service is not None:
             self.justificativas_service.annotate(rows)
         for row in rows:

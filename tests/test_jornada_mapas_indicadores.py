@@ -172,3 +172,67 @@ def test_mapa_da_031149_nao_consulta_as_entregas():
     row = JornadaMapasIndicadoresService(raw_sql_import_service=raw, dclientes_query_service=FakeDClientes({})).build_dashboard(competencia="2026-11")["rows"][0]
     assert row["rota"] == "MONTEIRO (57)"
     assert raw.chamadas == []
+
+
+class FakeRawSqlComMarca(FakeRawSql):
+    def __init__(self, rows):
+        super().__init__(rows)
+        self.marca = ("v1",)
+        self.leituras = 0
+
+    def rows_for_routine(self, **kwargs):
+        self.leituras += 1
+        return super().rows_for_routine(**kwargs)
+
+    def latest_import_marker(self, *, routines, competencia):
+        return self.marca
+
+
+class FakeJustificativas:
+    def __init__(self):
+        self.texto = ""
+
+    def annotate(self, rows):
+        for row in rows:
+            row["justificativa_id"] = "k"
+            row["justificativa"] = {"text": self.texto} if self.texto else None
+            row["ocupacao_justificativa_id"] = "o"
+            row["ocupacao_justificativa"] = None
+
+
+def test_jornada_reaproveita_a_montagem_e_aplica_justificativa_nova():
+    from bot_api.services import jornada_mapas_indicadores_service as modulo
+
+    modulo.limpar_cache_jornada()
+    raw = FakeRawSqlComMarca({"030805_LIGA": [_linha_030805()]})
+    justificativas = FakeJustificativas()
+    service = modulo.JornadaMapasIndicadoresService(raw_sql_import_service=raw, justificativas_service=justificativas)
+
+    primeira = service.build_dashboard(competencia="2026-11")
+    leituras = raw.leituras
+    justificativas.texto = "Chuva na rota"
+    segunda = service.build_dashboard(competencia="2026-11")
+
+    assert raw.leituras == leituras
+    assert primeira["rows"][0]["justificada"] is False
+    assert segunda["rows"][0]["justificada"] is True
+    assert segunda["summary"]["justificados"] == 1
+
+
+def test_jornada_remonta_quando_uma_rotina_e_reimportada():
+    from bot_api.services import jornada_mapas_indicadores_service as modulo
+
+    modulo.limpar_cache_jornada()
+    raw = FakeRawSqlComMarca({"030805_LIGA": [_linha_030805()]})
+    service = modulo.JornadaMapasIndicadoresService(raw_sql_import_service=raw)
+    service.build_dashboard(competencia="2026-11")
+    leituras = raw.leituras
+    raw.marca = ("v2",)
+    service.build_dashboard(competencia="2026-11")
+    assert raw.leituras > leituras
+
+
+def test_jornada_guarda_os_ajudantes_da_030805():
+    linha = _linha_030805(CdAju1="07343", CdAju2="00000")
+    row = JornadaMapasIndicadoresService(raw_sql_import_service=FakeRawSql({"030805_LIGA": [linha]})).build_dashboard(competencia="2026-11")["rows"][0]
+    assert row["ajudantes"] == ["7343"]

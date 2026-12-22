@@ -818,6 +818,105 @@
       renderOcupacaoVeiculos(payload);
     }
 
+    // Acompanhamento: mapas de um colaborador (motorista ou ajudante) no mês.
+    // A tela só mostra quem foi buscado; não existe listagem da equipe toda.
+    function prepararAcompanhamento() {
+      if (E.entregaAcompanhamentoMes && !E.entregaAcompanhamentoMes.value) {
+        const liga = ensureLigaMesFilter();
+        const agora = new Date();
+        E.entregaAcompanhamentoMes.value = liga || `${agora.getFullYear()}-${String(agora.getMonth() + 1).padStart(2, "0")}`;
+      }
+      E.entregaAcompanhamentoBusca?.focus();
+    }
+
+    async function consultarAcompanhamento() {
+      const busca = String(E.entregaAcompanhamentoBusca?.value || "").trim();
+      const competencia = String(E.entregaAcompanhamentoMes?.value || "").trim();
+      const filial = String(E.entregaAcompanhamentoFilial?.value || "").trim();
+      if (!busca) { E.entregaAcompanhamentoBusca?.focus(); return; }
+      const botao = E.entregaAcompanhamentoBtn;
+      const original = botao ? botao.innerHTML : "";
+      if (botao) { botao.disabled = true; botao.innerHTML = '<span class="spinner-border spinner-border-sm me-1" aria-hidden="true"></span>Consultando'; }
+      if (E.entregaAcompanhamentoStatus) E.entregaAcompanhamentoStatus.textContent = "Consultando… a primeira consulta do mês pode levar alguns segundos.";
+      if (E.entregaAcompanhamentoPessoas) E.entregaAcompanhamentoPessoas.innerHTML = "";
+      if (E.entregaAcompanhamentoResultado) E.entregaAcompanhamentoResultado.innerHTML = "";
+      try {
+        const params = new URLSearchParams({ colaborador: busca, competencia });
+        if (filial) params.set("filial", filial);
+        const data = await req(`${CONFIG.endpoints.ligaEntrega.acompanhamento}?${params}`, { timeoutMs: 180000 });
+        state.entregaAcompanhamento = data || {};
+        renderAcompanhamentoPessoas();
+      } catch (err) {
+        state.entregaAcompanhamento = null;
+        if (E.entregaAcompanhamentoStatus) E.entregaAcompanhamentoStatus.textContent = `Falha na consulta: ${err.message}`;
+      } finally {
+        if (botao) { botao.disabled = false; botao.innerHTML = original; }
+      }
+    }
+
+    function acompanhamentoFuncao(funcao) {
+      return funcao === "AJUDANTE" ? "Ajudante" : "Motorista";
+    }
+
+    function renderAcompanhamentoPessoas() {
+      const data = state.entregaAcompanhamento || {};
+      const pessoas = Array.isArray(data.colaboradores) ? data.colaboradores : [];
+      if (!pessoas.length) {
+        if (E.entregaAcompanhamentoStatus) E.entregaAcompanhamentoStatus.textContent = `Nenhum mapa encontrado para "${data.busca || ""}" em ${data.competencia || "—"}. Confira o código, o nome ou o mês.`;
+        return;
+      }
+      if (E.entregaAcompanhamentoStatus) E.entregaAcompanhamentoStatus.textContent = pessoas.length === 1
+        ? `${data.competencia} · 03.11.49.02 + 03.08.05`
+        : `${data.total_encontrados} colaborador(es) encontrados para "${data.busca}"${data.limitado ? ` (mostrando ${pessoas.length}; refine a busca)` : ""}. Escolha um:`;
+      if (E.entregaAcompanhamentoPessoas) E.entregaAcompanhamentoPessoas.innerHTML = pessoas.length === 1 ? "" : pessoas.map((pessoa, indice) => `<button class="btn btn-sm btn-outline-secondary" type="button" data-acompanhamento-pessoa="${indice}" aria-pressed="false">${escapeHtml(pessoa.nome)} <span class="opacity-75 fw-normal">· ${escapeHtml(pessoa.codigo)} · ${escapeHtml(acompanhamentoFuncao(pessoa.funcao))} · ${escapeHtml(opsBranch(pessoa.operacao))} · ${escapeHtml(String(pessoa.resumo?.mapas || 0))} mapa(s)</span></button>`).join("");
+      mostrarAcompanhamentoPessoa(0);
+    }
+
+    function mostrarAcompanhamentoPessoa(indice) {
+      const pessoas = state.entregaAcompanhamento?.colaboradores || [];
+      const pessoa = pessoas[indice];
+      if (!pessoa || !E.entregaAcompanhamentoResultado) return;
+      E.entregaAcompanhamentoPessoas?.querySelectorAll("[data-acompanhamento-pessoa]").forEach(botao => {
+        const ativo = Number(botao.dataset.acompanhamentoPessoa) === indice;
+        botao.classList.toggle("btn-primary", ativo);
+        botao.classList.toggle("btn-outline-secondary", !ativo);
+        botao.setAttribute("aria-pressed", String(ativo));
+      });
+      const fmtNumber = value => Number(value || 0).toLocaleString("pt-BR", { maximumFractionDigits: 2 });
+      const pct = value => value === null || value === undefined ? "—" : `${fmtNumber(value)}%`;
+      const resumo = pessoa.resumo || {};
+      const cards = opsMetricCards([
+        ["Mapas", fmtNumber(resumo.mapas), `${fmtNumber(resumo.entregas)} entrega(s) no mês`],
+        ["Ocupação média", pct(resumo.ocupacao_media_pct), "pallets ÷ capacidade do caminhão"],
+        ["Jornada média", opsDuration(resumo.jornada_media_min), `prevista média ${opsDuration(resumo.prevista_media_min)}`],
+        ["Acima de 12h", fmtNumber(resumo.acima_12h), `${fmtNumber(resumo.pernoites)} pernoite(s)`],
+      ]);
+      const linhas = (pessoa.mapas || []).map(row => {
+        const jornada = opsJourneyAssessment(row);
+        const temJornada = row.jornada_min !== null && row.jornada_min !== undefined;
+        const ocupacao = row.ocupacao_pct === null || row.ocupacao_pct === undefined
+          ? '<span class="text-secondary">—</span>'
+          : `${escapeHtml(pct(row.ocupacao_pct))}${row.ocupacao_fonte === "peso" ? ' <small class="text-secondary" title="Sem itens na 03.02.37: ocupação pelo peso da 03.08.05">peso</small>' : ""}`;
+        return `<tr>
+          <td>${escapeHtml(opsDay(row.data))}</td>
+          <td>${escapeHtml(opsBranch(row.filial))}</td>
+          <td class="mono">${escapeHtml(row.mapa || "-")}</td>
+          <td class="mono">${escapeHtml(row.placa || "-")}</td>
+          <td class="ops-wrap">${escapeHtml(row.rota || "-")}</td>
+          <td class="text-end">${ocupacao}</td>
+          <td class="text-end">${row.entregas === null || row.entregas === undefined ? "—" : escapeHtml(fmtNumber(row.entregas))}</td>
+          <td class="text-center">${escapeHtml(opsDuration(row.prevista_min))}</td>
+          <td class="text-center">${temJornada ? opsValor(opsDuration(row.jornada_min), jornada.tone, jornada.label) : '<span class="text-secondary">—</span>'}</td>
+          <td class="ops-wrap small">${row.justificativa ? escapeHtml(row.justificativa) : '<span class="text-secondary">—</span>'}</td>
+        </tr>`;
+      }).join("") || '<tr><td colspan="10" class="text-center text-secondary py-4">Nenhum mapa no mês.</td></tr>';
+      E.entregaAcompanhamentoResultado.innerHTML = `
+        <h3 class="h6 fw-bold mb-2">${escapeHtml(pessoa.nome)} <span class="text-secondary fw-normal">· ${escapeHtml(pessoa.codigo)} · ${escapeHtml(acompanhamentoFuncao(pessoa.funcao))} · ${escapeHtml(opsBranch(pessoa.operacao))}</span></h3>
+        <div class="recolha-dashboard-grid mb-3">${cards}</div>
+        <div class="ops-legend mb-2"><span>Jornada:</span><span class="ops-val ok">até 12h</span><span class="ops-val warn">12h a 15h</span><span class="ops-val bad">acima de 15h</span><span class="ops-val pernoite">pernoite confirmado</span></div>
+        <div class="table-scroll" style="max-height:min(70vh,720px)"><table class="table table-sm table-hover align-middle mb-0 ops-table"><caption class="visually-hidden">Mapas de ${escapeHtml(pessoa.nome)} no mês</caption><thead><tr><th>Dia</th><th>Op</th><th>Mapa</th><th>Placa</th><th>Rota</th><th class="text-end">Ocupação</th><th class="text-end">Entregas</th><th class="text-center">Prevista</th><th class="text-center">Realizada</th><th>Justificativa</th></tr></thead><tbody>${linhas}</tbody></table></div>`;
+    }
+
     function renderOcupacaoVeiculos(payload = {}) {
       const branch = String(E.entregaOcupacaoVeiculosFilial?.value || "").toUpperCase();
       const group = entregaGrupoSelecionado("entregaOcupacaoVeiculosGrupo");
@@ -1407,7 +1506,10 @@
       const remuneracao = module === "remuneracao";
       const colaboradores = module === "colaboradores";
       const alimentacao = module === "alimentacao";
-      if (E.entregaLigaModule) E.entregaLigaModule.classList.toggle("d-none", indicadores || fechamento || devolucoes || devolucoesCadastros || frota || metas || remuneracao || colaboradores || alimentacao);
+      const acompanhamento = module === "acompanhamento";
+      if (E.entregaLigaModule) E.entregaLigaModule.classList.toggle("d-none", indicadores || fechamento || devolucoes || devolucoesCadastros || frota || metas || remuneracao || colaboradores || alimentacao || acompanhamento);
+      if (E.entregaAcompanhamentoModule) E.entregaAcompanhamentoModule.classList.toggle("d-none", !acompanhamento);
+      if (E.entregaAcompanhamentoModuleTab) E.entregaAcompanhamentoModuleTab.className = `btn ${acompanhamento ? "btn-primary" : "btn-outline-primary"} entrega-module-tab`;
       if (E.entregaAlimentacaoModule) E.entregaAlimentacaoModule.classList.toggle("d-none", !alimentacao);
       if (E.entregaAlimentacaoModuleTab) E.entregaAlimentacaoModuleTab.className = `btn ${alimentacao ? "btn-primary" : "btn-outline-primary"} entrega-module-tab`;
       if (E.entregaColaboradoresModule) E.entregaColaboradoresModule.classList.toggle("d-none", !colaboradores);
@@ -1422,7 +1524,7 @@
       if (E.entregaFechamentoModule) E.entregaFechamentoModule.classList.toggle("d-none", !fechamento);
       if (E.entregaDevolucoesModule) E.entregaDevolucoesModule.classList.toggle("d-none", !devolucoes);
       if (E.entregaDevolucoesCadastrosModule) E.entregaDevolucoesCadastrosModule.classList.toggle("d-none", !devolucoesCadastros);
-      if (E.entregaLigaModuleTab) E.entregaLigaModuleTab.className = `btn ${!indicadores && !fechamento && !devolucoes && !devolucoesCadastros && !frota && !metas && !colaboradores && !alimentacao ? "btn-primary" : "btn-outline-primary"} entrega-module-tab`;
+      if (E.entregaLigaModuleTab) E.entregaLigaModuleTab.className = `btn ${!indicadores && !fechamento && !devolucoes && !devolucoesCadastros && !frota && !metas && !remuneracao && !colaboradores && !alimentacao && !acompanhamento ? "btn-primary" : "btn-outline-primary"} entrega-module-tab`;
       if (E.entregaIndicadoresModuleTab) E.entregaIndicadoresModuleTab.className = `btn ${indicadores ? "btn-primary" : "btn-outline-primary"} entrega-module-tab`;
       if (E.entregaFechamentoModuleTab) E.entregaFechamentoModuleTab.className = `btn ${fechamento ? "btn-primary" : "btn-outline-primary"} entrega-module-tab`;
       if (E.entregaDevolucoesModuleTab) E.entregaDevolucoesModuleTab.className = `btn ${devolucoes ? "btn-primary" : "btn-outline-primary"} entrega-module-tab`;
@@ -1444,6 +1546,7 @@
       if (fechamento) syncMapasOperacionais({ silent: true });
       if (colaboradores) syncColaboradores();
       if (alimentacao) syncAlimentacao();
+      if (acompanhamento) prepararAcompanhamento();
       if (devolucoes) syncDevolucoesOperacionais({ silent: true });
       if (frota) Promise.all([syncEntregaFrota(), syncJornadaMapas({ silent: true })]).then(() => renderEntregaFrota()).catch(err => { if (E.entregaFrotaDetails) E.entregaFrotaDetails.textContent = `Falha ao carregar caminhões: ${err.message}`; });
       if (devolucoesCadastros) Promise.all([syncDevolucoesOperacionais({ silent: true }), syncDevolucoesCadastros()]).then(() => renderDevolucoesCadastros()).catch(err => { if (E.entregaDevolucoesCadastrosDetails) E.entregaDevolucoesCadastrosDetails.textContent = `Falha ao carregar cadastros: ${err.message}`; });
