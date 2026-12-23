@@ -169,9 +169,13 @@ class AdminPanelUserService:
         gv_scopes: list[str] | tuple[str, ...] = (),
         is_active: bool = True,
         temporary_password: str | None = None,
+        exigir_troca: bool = True,
     ) -> dict[str, Any]:
         """Sem ``temporary_password``, sorteia uma. Com ela (criação em lote), usa a informada,
-        que pode ser mais curta que uma senha definitiva: o usuário troca no primeiro acesso.
+        que pode ser mais curta que uma senha definitiva.
+
+        O usuário troca a senha no primeiro acesso, a não ser com ``exigir_troca=False`` (senha
+        fixa dos vendedores). Administrador sempre troca.
         """
         normalized_username = self._normalize_username(username)
         clean_display_name = self._clean_display_name(display_name)
@@ -196,7 +200,7 @@ class AdminPanelUserService:
                                 username, display_name, password_hash, must_change_password,
                                 is_active, is_admin, filiais, seller_scopes, gv_scopes, feature_permissions
                             )
-                            VALUES (%s, %s, %s, TRUE, %s, %s, %s, %s, %s, %s)
+                            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                             RETURNING id, username, display_name, is_active, is_admin, filiais, seller_scopes, gv_scopes,
                                       feature_permissions, must_change_password, failed_login_count,
                                       locked_until, last_login_at, created_at, updated_at
@@ -206,6 +210,7 @@ class AdminPanelUserService:
                             normalized_username,
                             clean_display_name,
                             password_hash,
+                            bool(exigir_troca) or bool(is_admin),
                             bool(is_active),
                             bool(is_admin),
                             clean_filiais,
@@ -271,14 +276,16 @@ class AdminPanelUserService:
         temp_password = self.generate_temporary_password()
         return self._set_temporary_password(user_id=user_id, temporary_password=temp_password)
 
-    def reset_password_to(self, *, user_id: int, temporary_password: str) -> dict[str, Any]:
-        """Redefine a senha temporária informada por um fluxo administrativo confiável."""
+    def reset_password_to(self, *, user_id: int, temporary_password: str, exigir_troca: bool = True) -> dict[str, Any]:
+        """Redefine a senha informada por um fluxo administrativo confiável.
+
+        Com ``exigir_troca=False`` a senha é fixa; administrador sempre troca."""
         value = str(temporary_password or "").strip()
         if len(value) < TEMPORARY_PASSWORD_MIN_LENGTH:
             raise ValueError(f"A senha inicial deve ter pelo menos {TEMPORARY_PASSWORD_MIN_LENGTH} caracteres.")
-        return self._set_temporary_password(user_id=user_id, temporary_password=value)
+        return self._set_temporary_password(user_id=user_id, temporary_password=value, exigir_troca=exigir_troca)
 
-    def _set_temporary_password(self, *, user_id: int, temporary_password: str) -> dict[str, Any]:
+    def _set_temporary_password(self, *, user_id: int, temporary_password: str, exigir_troca: bool = True) -> dict[str, Any]:
         password_hash = self.hash_password(temporary_password)
         with self._connect(row_factory=dict_row) as conn:
             with conn.cursor() as cur:
@@ -288,7 +295,7 @@ class AdminPanelUserService:
                         UPDATE {}.panel_users
                         SET password_hash = %s,
                             password_version = password_version + 1,
-                            must_change_password = TRUE,
+                            must_change_password = (%s OR is_admin),
                             failed_login_count = 0,
                             locked_until = NULL,
                             updated_at = NOW()
@@ -298,7 +305,7 @@ class AdminPanelUserService:
                                   locked_until, last_login_at, created_at, updated_at
                         """
                     ).format(sql.Identifier(self.schema)),
-                    (password_hash, int(user_id)),
+                    (password_hash, bool(exigir_troca), int(user_id)),
                 )
                 row = cur.fetchone()
             conn.commit()

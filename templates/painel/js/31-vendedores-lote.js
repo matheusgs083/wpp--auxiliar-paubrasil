@@ -73,7 +73,7 @@
     function baixarSenhasVendedores() {
       if (!vendedoresLote.criados.length) return;
       const celula = valor => `"${String(valor ?? "").replace(/"/g, '""')}"`;
-      const linhas = [["Login", "Nome", "Operação", "Carteira", "Senha temporária"]]
+      const linhas = [["Login", "Nome", "Operação", "Carteira", "Senha"]]
         .concat(vendedoresLote.criados.map(c => [c.login, c.nome, c.operacao, c.carteira, c.senha_temporaria]));
       const texto = "﻿" + linhas.map(l => l.map(celula).join(";")).join("\r\n");
       const url = URL.createObjectURL(new Blob([texto], { type: "text/csv;charset=utf-8" }));
@@ -91,7 +91,7 @@
       const resetarExistentes = Boolean(document.getElementById("vendedoresLoteResetarExistentes")?.checked);
       const acao = resetarExistentes ? "Criar ou redefinir" : "Criar";
       const aviso = resetarExistentes ? " Usuários existentes selecionados terão a senha substituída pelo padrão da revenda e setor." : "";
-      if (!(await askConfirmation(`${acao} ${carteiras.length} usuário(s) de vendedor?${aviso} As senhas temporárias vêm numa planilha que só pode ser baixada agora, nesta tela.`))) return;
+      if (!(await askConfirmation(`${acao} ${carteiras.length} usuário(s) de vendedor?${aviso} As senhas vêm numa planilha que só pode ser baixada agora, nesta tela.`))) return;
       const botao = document.getElementById("vendedoresLoteCriarBtn");
       if (botao) { botao.disabled = true; botao.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>Criando'; }
       try {
@@ -105,7 +105,7 @@
         if (typeof syncPanelUsers === "function") syncPanelUsers();
         const ignorados = resposta.ignorados || [];
         const extra = ignorados.length ? ` ${ignorados.length} ficaram de fora: ${ignorados.slice(0, 5).map(i => `${i.carteira} (${i.motivo})`).join("; ")}${ignorados.length > 5 ? "…" : ""}` : "";
-        vendedoresLoteResumo(`${Number((resposta.criados || []).length)} criado(s) e ${Number((resposta.resetados || []).length)} redefinido(s); a planilha com as senhas foi baixada. No próximo acesso cada vendedor troca a senha.${extra}`, ignorados.length ? "" : "ok");
+        vendedoresLoteResumo(`${Number((resposta.criados || []).length)} criado(s) e ${Number((resposta.resetados || []).length)} redefinido(s); a planilha com as senhas foi baixada.${senhaRevenda ? " A senha da revenda é fixa." : " Quem recebeu senha sorteada troca no primeiro acesso."}${extra}`, ignorados.length ? "" : "ok");
       } catch (err) {
         vendedoresLoteResumo(`Não criou os usuários: ${err.message}`, "err");
         vendedoresLoteAtualizarBotao();

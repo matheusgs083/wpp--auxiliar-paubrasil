@@ -2,8 +2,8 @@
 
 Cada setor do dSetores vira um usuário: login ``v<filial>-<setor>`` (ex.: ``v3-400``),
 carteira ``<filial>-<setor>``, a operação do setor e as telas do vendedor. Setor que já
-tem usuário (pelo login ou pela carteira) fica de fora. A senha é temporária e o
-vendedor troca no primeiro acesso, como em qualquer usuário criado no painel.
+tem usuário (pelo login ou pela carteira) fica de fora. A senha da revenda (``patos400``)
+é fixa: o vendedor não é obrigado a trocá-la. A senha sorteada continua temporária.
 """
 from __future__ import annotations
 
@@ -122,7 +122,7 @@ class VendedoresLoteService:
 
     def criar(self, carteiras: Iterable[str], senha_revenda: bool = False, resetar_existentes: bool = False) -> dict[str, Any]:
         """Com ``senha_revenda``, a senha inicial é o nome da revenda + o setor (``patos400``,
-        ``sume400``); sem, cada um ganha uma senha sorteada. Troca no primeiro acesso."""
+        ``sume400``) e é fixa; sem, cada um ganha uma senha sorteada e troca no primeiro acesso."""
         pedidas = {str(c).strip() for c in carteiras if str(c).strip()}
         if not pedidas:
             raise ValueError("Escolha ao menos um setor.")
@@ -146,6 +146,7 @@ class VendedoresLoteService:
                         resultado = self.usuarios.reset_password_to(
                             user_id=int(usuario.get("id") or 0),
                             temporary_password=senha_inicial(setor),
+                            exigir_troca=False,
                         )
                     except ValueError as exc:
                         ignorados.append({"carteira": carteira, "motivo": str(exc)})
@@ -174,6 +175,7 @@ class VendedoresLoteService:
                     filiais=[setor.filial],
                     seller_scopes=[carteira],
                     temporary_password=senha_inicial(setor) if senha_revenda else None,
+                    exigir_troca=not senha_revenda,
                 )
             except ValueError as exc:
                 ignorados.append({"carteira": carteira, "motivo": str(exc)})

@@ -94,6 +94,12 @@ class SenhaRevendaTests(unittest.TestCase):
         usuarios = _Usuarios()
         _Servico("x", "reports", usuarios).criar(["3-400", "4-500"], senha_revenda=True)
         self.assertEqual([c["temporary_password"] for c in usuarios.criados], ["patos400", "sume500"])
+        self.assertEqual([c["exigir_troca"] for c in usuarios.criados], [False, False])
+
+    def test_senha_sorteada_continua_temporaria(self) -> None:
+        usuarios = _Usuarios()
+        _Servico("x", "reports", usuarios).criar(["3-400"])
+        self.assertTrue(usuarios.criados[0]["exigir_troca"])
 
     def test_previa_mostra_a_senha_inicial(self) -> None:
         previa = {s["carteira"]: s for s in _Servico("x", "reports", _Usuarios()).previa()}
@@ -104,7 +110,7 @@ class SenhaRevendaTests(unittest.TestCase):
         resultado = _Servico("x", "reports", usuarios).criar(["3-401"], resetar_existentes=True)
         self.assertEqual(resultado["criados"], [])
         self.assertEqual(resultado["resetados"][0]["senha_temporaria"], "patos401")
-        self.assertEqual(usuarios.redefinidos, [{"user_id": 41, "temporary_password": "patos401"}])
+        self.assertEqual(usuarios.redefinidos, [{"user_id": 41, "temporary_password": "patos401", "exigir_troca": False}])
 
 
 class VendedoresLoteRotasTests(unittest.TestCase):
