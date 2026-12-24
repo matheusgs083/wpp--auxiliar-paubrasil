@@ -32,7 +32,7 @@
         const detail = String(job.detail || "").trim();
         const message = detail || String(job.message || "Aguardando execução.");
         const caption = isFailure ? (detail ? "Motivo da recusa" : "Resultado da digitação") : "Resultado da digitação";
-        return `<article class="pedido-queue-row"><span class="pedido-queue-status" data-status="${escapeHtml(status.key)}">${escapeHtml(status.label)}</span><div class="pedido-queue-main"><strong>Pedido do NB ${escapeHtml(job.cliente || "-")}</strong><span>${job.motivo_digitacao ? `Motivo: ${escapeHtml(job.motivo_digitacao)}` : "Motivo não informado"}</span></div><span class="pedido-queue-message${isFailure ? " is-error" : ""}"><small>${escapeHtml(caption)}</small>${escapeHtml(message)}</span><time class="pedido-queue-time" datetime="${escapeHtml(String(time || ""))}">${time ? escapeHtml(formatDateTime(time)) : "—"}</time>${job.pode_refazer ? `<button class="btn btn-outline-primary btn-sm pedido-refazer" type="button" data-job="${escapeHtml(job.id)}"><i class="bi bi-pencil-square me-1" aria-hidden="true"></i>Refazer e editar</button>` : ""}</article>`;
+        return `<article class="pedido-queue-row"><span class="pedido-queue-status" data-status="${escapeHtml(status.key)}">${escapeHtml(status.label)}</span><div class="pedido-queue-main"><strong>Pedido do NB ${escapeHtml(job.cliente || "-")}</strong><span>${job.motivo_digitacao ? `Motivo: ${escapeHtml(job.motivo_digitacao)}` : "Motivo não informado"}</span></div><span class="pedido-queue-message${isFailure ? " is-error" : ""}"><small>${escapeHtml(caption)}</small>${escapeHtml(message)}${job.orientacao ? `<span class="d-block mt-1 fw-normal" style="color:var(--ink-800)">${escapeHtml(job.orientacao)}</span>` : ""}</span><time class="pedido-queue-time" datetime="${escapeHtml(String(time || ""))}">${time ? escapeHtml(formatDateTime(time)) : "—"}</time>${job.pode_refazer ? `<button class="btn btn-outline-primary btn-sm pedido-refazer" type="button" data-job="${escapeHtml(job.id)}"><i class="bi bi-pencil-square me-1" aria-hidden="true"></i>Refazer e editar</button>${job.itens_sem_estoque ? `<button class="btn btn-primary btn-sm pedido-refazer" type="button" data-job="${escapeHtml(job.id)}" data-sem-estoque="1"><i class="bi bi-box-seam me-1" aria-hidden="true"></i>Refazer com o disponível</button>` : ""}` : ""}</article>`;
       }).join("");
       target.querySelectorAll(".pedido-refazer").forEach(button => button.addEventListener("click", () => refazerPedido(button.dataset.job, button)));
     }
@@ -41,7 +41,7 @@
       if (pedidosUi.items.some(item => item.produto) && !await askConfirmation("Carregar o pedido com erro? Os itens que estão sendo digitados agora serão substituídos.")) return;
       if (button) button.disabled = true;
       try {
-        const resposta = await req(`/api/admin/pedidos/jobs/${encodeURIComponent(jobId)}/refazer`);
+        const resposta = await req(`/api/admin/pedidos/jobs/${encodeURIComponent(jobId)}/refazer${button?.dataset.semEstoque ? "?sem_estoque=true" : ""}`);
         const pedido = resposta.pedido;
         const filial = document.getElementById("pedidoFilial");
         if (!filial || ![...filial.options].some(option => option.value === pedido.filial)) throw new Error("A filial deste pedido não está disponível na sua carteira.");
@@ -164,11 +164,13 @@
       return new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" }).format(Number(value || 0));
     }
 
-    function renderPedidoManagerBars(targetId, items, emptyText) {
+    // Com "ver", cada barra vira botão e abre a auditoria filtrada por aquele motivo.
+    function renderPedidoManagerBars(targetId, items, emptyText, ver = false) {
       const target = document.getElementById(targetId);
       if (!target) return;
       const total = Math.max(...items.map(item => Number(item.value || 0)), 1);
-      target.innerHTML = items.length ? items.map(item => `<div class="pedido-manager-bar"><span title="${escapeHtml(item.label)}">${escapeHtml(item.label)}</span><div class="pedido-manager-bar-track"><i style="width:${Math.max(3, Number(item.value || 0) / total * 100)}%"></i></div><strong>${escapeHtml(String(item.value || 0))}</strong></div>`).join("") : `<div class="text-secondary small">${escapeHtml(emptyText)}</div>`;
+      const barra = item => `<span>${escapeHtml(item.label)}</span><span class="pedido-manager-bar-track"><i style="width:${Math.max(3, Number(item.value || 0) / total * 100)}%"></i></span><strong>${escapeHtml(formatStockNumber(item.value))}</strong>`;
+      target.innerHTML = items.length ? items.map(item => ver ? `<button class="pedido-manager-bar" type="button" data-gerencial-erro="${escapeHtml(item.label)}" title="Ver pedidos">${barra(item)}<i class="bi bi-arrow-right" aria-hidden="true"></i></button>` : `<div class="pedido-manager-bar">${barra(item)}</div>`).join("") : `<div class="text-secondary small">${escapeHtml(emptyText)}</div>`;
     }
 
     function renderPedidoManagerLine(items = []) {
@@ -183,6 +185,22 @@
       target.innerHTML = `<svg viewBox="0 0 ${width} ${height}" role="img" aria-label="Pedidos por dia"><defs><linearGradient id="pedidoTrendFill" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="#7c5cff"/><stop offset="1" stop-color="#7c5cff" stop-opacity="0"/></linearGradient></defs><line class="trend-grid" x1="${pad.left}" x2="${pad.left + innerW}" y1="${pad.top + innerH}" y2="${pad.top + innerH}"/><polygon class="trend-area" fill="url(#pedidoTrendFill)" points="${area}"/><polyline class="trend-line" points="${points}"/>${dots}${labels}</svg>`;
     }
 
+    // Um dia só não forma tendência: mostra as horas em barras.
+    function renderPedidoManagerPeriodo(porDia, rows) {
+      const titulo = document.getElementById("pedidoGerencialDiaTitulo"); const target = document.getElementById("pedidoGerencialDiaChart");
+      if (!titulo || !target) return;
+      titulo.textContent = "Pedidos por dia";
+      if (porDia.length !== 1) { renderPedidoManagerLine(porDia); return; }
+      const horas = rows.map(row => new Date(row.criado_em).getHours()).filter(Number.isInteger);
+      if (!horas.length) { renderPedidoManagerLine([]); return; }
+      titulo.textContent = `Pedidos por hora · ${formatDate(porDia[0].date)}`;
+      const inicio = Math.min(...horas); const total = Math.max(...horas) - inicio + 1;
+      const valores = Array.from({ length: total }, (_, indice) => horas.filter(hora => hora === inicio + indice).length);
+      const largura = 360; const base = 150; const passo = largura / total; const max = Math.max(...valores);
+      const barras = valores.map((valor, indice) => { const altura = valor / max * 118; const x = indice * passo; const meio = (x + passo / 2).toFixed(1); return `<rect class="trend-bar" x="${(x + passo * .16).toFixed(1)}" y="${(base - altura).toFixed(1)}" width="${(passo * .68).toFixed(1)}" height="${altura.toFixed(1)}" rx="3"/><text x="${meio}" y="${(base - altura - 6).toFixed(1)}" text-anchor="middle">${valor}</text><text x="${meio}" y="168" text-anchor="middle">${inicio + indice}h</text>`; }).join("");
+      target.innerHTML = `<svg viewBox="0 0 ${largura} 172" role="img" aria-label="Pedidos por hora: ${valores.map((valor, indice) => `${inicio + indice}h, ${valor}`).join("; ")}"><line class="trend-grid" x1="0" x2="${largura}" y1="${base}" y2="${base}"/>${barras}</svg>`;
+    }
+
     function fillPedidoManagerFilter(id, values, placeholder) {
       const select = document.getElementById(id); if (!select) return;
       const current = select.value;
@@ -192,28 +210,234 @@
       if (current) select.value = current;
     }
 
+    function formatPedidoHl(value) {
+      return `${Number(value || 0).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} HL`;
+    }
+
+    // Medida escolhida no gerencial: "valor" (R$) ou "hl" (hectolitros).
+    function pedidoMedida() {
+      if (!pedidosUi.medida) {
+        try { pedidosUi.medida = localStorage.getItem("pedidoGerencialMedida") === "hl" ? "hl" : "valor"; } catch (error) { pedidosUi.medida = "valor"; }
+      }
+      return pedidosUi.medida;
+    }
+
+    function formatPedidoMedida(valor, hl) {
+      return pedidoMedida() === "hl" ? formatPedidoHl(hl) : formatPedidoMoney(valor);
+    }
+
+    function setPedidoMedida(medida) {
+      pedidosUi.medida = medida === "hl" ? "hl" : "valor";
+      try { localStorage.setItem("pedidoGerencialMedida", pedidosUi.medida); } catch (error) { /* sem armazenamento: vale só nesta visita */ }
+      if (pedidosUi.auditPayload) renderPedidoManagerAudit(pedidosUi.auditPayload);
+    }
+
+    function renderPedidoMedida() {
+      const hl = pedidoMedida() === "hl";
+      document.querySelectorAll("[data-gerencial-medida]").forEach(botao => {
+        const ativo = botao.dataset.gerencialMedida === pedidoMedida();
+        botao.classList.toggle("btn-primary", ativo); botao.classList.toggle("btn-outline-primary", !ativo);
+        botao.setAttribute("aria-pressed", String(ativo));
+      });
+      document.querySelectorAll("[data-medida-titulo]").forEach(titulo => { titulo.textContent = `${hl ? "HL" : "Valor"} ${titulo.dataset.medidaTitulo}`.trim(); });
+    }
+
+    function pedidoSituacaoBadge(row) {
+      return `<span class="pedido-queue-status" data-status="${escapeHtml(row.situacao || "")}">${escapeHtml(row.situacao_label || "-")}</span>`;
+    }
+
+    function renderPedidoManagerRanking(gerentes) {
+      const body = document.getElementById("pedidoGerencialRanking");
+      if (!body) return;
+      const medida = pedidoMedida();
+      const ordenados = [...gerentes].sort((a, b) => Number(b[medida] || 0) - Number(a[medida] || 0));
+      body.innerHTML = ordenados.length ? ordenados.map((item, indice) => `<tr><td class="mono">${indice + 1}</td><td class="cartao-titulo"><strong>${escapeHtml(item.gerente)}</strong><div class="small text-secondary">${escapeHtml((item.operacoes || []).join(", "))}</div></td><td class="mono text-end" data-rotulo="Pedidos">${escapeHtml(formatStockNumber(item.pedidos))}</td><td class="mono text-end text-success" data-rotulo="Passaram">${escapeHtml(formatStockNumber(item.passaram))}</td><td class="mono text-end ${item.falharam ? "text-danger" : ""}" data-rotulo="Falharam">${escapeHtml(formatStockNumber(item.falharam))}</td><td class="mono text-end" data-rotulo="% que passou">${item.aproveitamento_pct === null || item.aproveitamento_pct === undefined ? "—" : `${escapeHtml(Number(item.aproveitamento_pct).toLocaleString("pt-BR"))}%`}</td><td class="mono text-end" data-rotulo="Caixas">${escapeHtml(formatStockNumber(item.caixas))}</td><td class="mono text-end fw-bold" data-rotulo="Passou">${escapeHtml(formatPedidoMedida(item.valor, item.hl))}</td><td class="mono text-end text-secondary" data-rotulo="Falhou">${escapeHtml(formatPedidoMedida(item.valor_falhou, item.hl_falhou))}</td></tr>`).join("") : '<tr><td colspan="9" class="text-secondary text-center py-3">Nenhum pedido encontrado neste filtro.</td></tr>';
+    }
+
+    function renderPedidoManagerComparacao(atual, anterior) {
+      const alvo = document.getElementById("pedidoGerencialComparado");
+      if (!alvo) return;
+      if (!anterior) { alvo.textContent = "Escolha um período para comparar com o anterior."; return; }
+      const dia = iso => String(iso || "").split("-").reverse().slice(0, 2).join("/");
+      const quando = anterior.de === anterior.ate ? dia(anterior.de) : `${dia(anterior.de)} a ${dia(anterior.ate)}`;
+      if (!Number(anterior.pedidos)) { alvo.textContent = `Sem pedidos em ${quando}${anterior.mesma_hora ? " até esta mesma hora" : ""} para comparar.`; return; }
+      const variacao = (novo, antes) => !Number(antes) ? "" : ` (${Number(novo) >= Number(antes) ? "+" : ""}${Math.round((Number(novo) - Number(antes)) / Number(antes) * 100)}%)`;
+      alvo.textContent = `Comparado com ${quando}${anterior.mesma_hora ? ", até esta mesma hora" : ""}: passaram ${formatStockNumber(anterior.passaram)}${variacao(atual.passaram, anterior.passaram)} · falharam ${formatStockNumber(anterior.falhos)}${variacao(atual.falhos, anterior.falhos)} · valor ${formatPedidoMoney(anterior.valor)}${variacao(atual.valor, anterior.valor)} · volume ${formatPedidoHl(anterior.hl)}${variacao(atual.hl, anterior.hl)}`;
+    }
+
+    function renderPedidoManagerFaltas(produtos) {
+      const body = document.getElementById("pedidoGerencialFaltas"); const botao = document.getElementById("pedidoGerencialFaltasBtn");
+      if (!body) return;
+      const visiveis = pedidosUi.faltasTodas ? produtos : produtos.slice(0, 10);
+      if (botao) { botao.hidden = produtos.length <= 10; botao.textContent = pedidosUi.faltasTodas ? "Mostrar só os 10 primeiros" : `Mostrar todos (${produtos.length})`; }
+      body.innerHTML = visiveis.length ? visiveis.map(item => `<tr><td class="cartao-titulo"><span class="mono">${escapeHtml(item.produto)}</span>${item.descricao ? `<div class="small text-secondary">${escapeHtml(item.descricao)}</div>` : ""}</td><td data-rotulo="Operação">${escapeHtml(item.operacao || "-")}</td><td class="mono text-end" data-rotulo="Clientes">${escapeHtml(formatStockNumber(item.clientes))}</td><td class="mono text-end" data-rotulo="Recusas">${escapeHtml(formatStockNumber(item.recusas))}</td><td class="mono text-end" data-rotulo="Qtd. pedida">${escapeHtml(formatStockNumber(item.pedida))}</td><td class="mono text-end" data-rotulo="Disponível">${item.disponivel === null || item.disponivel === undefined ? "—" : escapeHtml(String(item.disponivel))}</td></tr>`).join("") : '<tr><td colspan="6" class="text-secondary text-center py-3">Nenhum produto recusado por estoque neste filtro.</td></tr>';
+    }
+
+    function renderPedidoManagerBonificacoes(dados) {
+      const alvo = document.getElementById("pedidoGerencialBonificacoes");
+      if (!alvo) return;
+      if (!dados.pedidos) { alvo.innerHTML = '<div class="text-secondary small">Nenhuma bonificação neste filtro.</div>'; return; }
+      const tabela = (titulo, linhas) => `<div class="col-12 col-lg-6"><div class="table-scroll"><table class="table table-sm align-middle mb-0"><thead><tr><th>${titulo}</th><th class="text-end">Pedidos</th><th class="text-end">Caixas</th><th class="text-end">${pedidoMedida() === "hl" ? "HL" : "Valor de tabela"}</th></tr></thead><tbody>${(linhas || []).map(item => `<tr><td>${escapeHtml(item.nome)}</td><td class="mono text-end">${escapeHtml(formatStockNumber(item.pedidos))}</td><td class="mono text-end">${escapeHtml(formatStockNumber(item.caixas))}</td><td class="mono text-end">${escapeHtml(formatPedidoMedida(item.valor, item.hl))}</td></tr>`).join("") || '<tr><td colspan="4" class="text-secondary text-center py-3">Nenhuma passou no Promax.</td></tr>'}</tbody></table></div></div>`;
+      alvo.innerHTML = `<div class="mb-3"><strong>${escapeHtml(formatStockNumber(dados.passaram))}</strong> passaram e <strong>${escapeHtml(formatStockNumber(dados.falharam))}</strong> falharam · <strong>${escapeHtml(formatStockNumber(dados.caixas))}</strong> caixa(s) · <strong>${escapeHtml(formatPedidoMoney(dados.valor))}</strong> · <strong>${escapeHtml(formatPedidoHl(dados.hl))}</strong></div><div class="row g-3">${tabela("Gerente", dados.gerentes)}${tabela("Motivo", dados.motivos)}</div>`;
+    }
+
+    function setPedidoGerencialAba(aba) {
+      document.querySelectorAll("[data-gerencial-parte]").forEach(parte => { parte.hidden = !parte.dataset.gerencialParte.split(" ").includes(aba); });
+      document.querySelectorAll("[data-gerencial-aba]").forEach(botao => {
+        const ativo = botao.dataset.gerencialAba === aba;
+        botao.classList.toggle("is-active", ativo);
+        botao.setAttribute("aria-pressed", String(ativo));
+      });
+    }
+
+    const PEDIDO_FILTROS = [["grupo", "pedidoGerencialGrupo", "Grupo"], ["filial", "pedidoGerencialFilial", "Revenda"], ["status", "pedidoGerencialStatus", "Resultado"], ["gerente", "pedidoGerencialGerente", "Gerente"], ["rn", "pedidoGerencialRn", "RN"], ["condicao", "pedidoGerencialCondicao", "Condição"], ["motivo", "pedidoGerencialMotivo", "Motivo da digitação"], ["erro", "pedidoGerencialErro", "Motivo da falha"]];
+
+    function setPedidoFiltro(id, valor) {
+      const select = document.getElementById(id); if (!select) return;
+      if (valor && ![...select.options].some(option => option.value === valor)) select.add(new Option(valor, valor));
+      select.value = valor;
+    }
+
+    // Mesmos grupos da Liga: a revenda mostra só as do grupo e perde a escolha que ficou fora.
+    function aplicarPedidoGrupo() {
+      const grupo = document.getElementById("pedidoGerencialGrupo")?.value || ""; const revenda = document.getElementById("pedidoGerencialFilial");
+      if (!revenda) return "";
+      const opcoes = [...revenda.options].filter(option => option.value);
+      opcoes.forEach(option => { option.hidden = option.disabled = !entregaOperacaoNoGrupo(option.value, grupo); });
+      if (revenda.selectedOptions[0]?.disabled) revenda.value = "";
+      return revenda.value || (grupo ? opcoes.filter(option => !option.disabled).map(option => option.value).join(",") : "");
+    }
+
+    // O que está filtrando fica sempre à vista, inclusive o que está em "Mais filtros".
+    function renderPedidoFiltrosAtivos() {
+      const alvo = document.getElementById("pedidoGerencialFiltrosAtivos"); if (!alvo) return;
+      const ativos = PEDIDO_FILTROS.map(([, id, nome]) => ({ id, nome, select: document.getElementById(id) })).filter(item => item.select?.value);
+      const escondidos = ativos.filter(item => item.select.closest("#pedidoGerencialMaisFiltros")).length;
+      document.getElementById("pedidoGerencialMaisTexto").textContent = `Mais filtros${escondidos ? ` (${escondidos})` : ""}`;
+      alvo.hidden = !ativos.length;
+      alvo.innerHTML = ativos.map(item => { const valor = item.select.selectedOptions[0]?.textContent || item.select.value; return `<button class="btn btn-outline-secondary btn-sm" type="button" data-limpar-filtro="${item.id}" aria-label="Remover filtro ${escapeHtml(item.nome)}: ${escapeHtml(valor)}">${escapeHtml(item.nome)}: ${escapeHtml(valor)} <i class="bi bi-x-lg" aria-hidden="true"></i></button>`; }).join("") + (ativos.length ? '<button class="btn btn-link btn-sm" type="button" data-limpar-filtro="todos">Limpar filtros</button>' : "");
+    }
+
+    function limparPedidoFiltro(id) {
+      PEDIDO_FILTROS.filter(([, filtro]) => id === "todos" || filtro === id).forEach(([, filtro]) => setPedidoFiltro(filtro, ""));
+      document.getElementById("pedidoGerencialStatus")?.focus();
+      return atualizarPedidoAuditoria();
+    }
+
+    // Do número para a lista: abre a auditoria já filtrada.
+    function verPedidosNaAuditoria({ status = "", erro = "" }) {
+      setPedidoFiltro("pedidoGerencialStatus", status);
+      setPedidoFiltro("pedidoGerencialErro", erro);
+      const busca = document.getElementById("pedidoGerencialBusca"); if (busca) busca.value = "";
+      setPedidoGerencialAba("pedidos");
+      document.querySelector('[data-gerencial-aba="pedidos"]')?.focus();
+      return atualizarPedidoAuditoria();
+    }
+
+    function setPedidoGerencialPeriodo(periodo) {
+      const iso = data => `${data.getFullYear()}-${String(data.getMonth() + 1).padStart(2, "0")}-${String(data.getDate()).padStart(2, "0")}`;
+      const hoje = new Date(); const antes = dias => new Date(hoje.getFullYear(), hoje.getMonth(), hoje.getDate() - dias);
+      const [de, ate] = { hoje: [iso(hoje), iso(hoje)], ontem: [iso(antes(1)), iso(antes(1))], "7dias": [iso(antes(6)), iso(hoje)], mes: [iso(new Date(hoje.getFullYear(), hoje.getMonth(), 1)), iso(hoje)], tudo: ["", ""] }[periodo];
+      document.getElementById("pedidoGerencialDataDe").value = de;
+      document.getElementById("pedidoGerencialDataAte").value = ate;
+      marcarPedidoGerencialPeriodo(periodo);
+    }
+
+    // Sem argumento desmarca todos: a pessoa escolheu as datas na mão.
+    function marcarPedidoGerencialPeriodo(periodo = "") {
+      document.querySelectorAll("[data-gerencial-periodo]").forEach(botao => { const ativo = botao.dataset.gerencialPeriodo === periodo; botao.classList.toggle("active", ativo); botao.setAttribute("aria-pressed", String(ativo)); });
+    }
+
+    function pedidoItensModal() {
+      let modal = document.getElementById("pedidoItensModal");
+      if (modal) return modal;
+      modal = document.createElement("div");
+      modal.className = "modal fade"; modal.id = "pedidoItensModal"; modal.tabIndex = -1;
+      modal.setAttribute("aria-labelledby", "pedidoItensTitulo"); modal.setAttribute("aria-hidden", "true");
+      modal.innerHTML = '<div class="modal-dialog modal-lg modal-dialog-scrollable modal-fullscreen-md-down"><div class="modal-content"><div class="modal-header"><h2 class="modal-title h6 fw-bold" id="pedidoItensTitulo">Pedido</h2><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Fechar"></button></div><div class="modal-body" id="pedidoItensCorpo"></div></div></div>';
+      document.body.appendChild(modal);
+      return modal;
+    }
+
+    async function abrirPedidoItens(row) {
+      const modal = pedidoItensModal();
+      const titulo = document.getElementById("pedidoItensTitulo"); const corpo = document.getElementById("pedidoItensCorpo");
+      titulo.textContent = `Pedido do cliente ${row.cliente || "-"}`;
+      corpo.innerHTML = '<div class="text-secondary py-4 text-center" role="status">Carregando itens...</div>';
+      window.bootstrap.Modal.getOrCreateInstance(modal).show();
+      const chamada = pedidosUi.itensChamada = (pedidosUi.itensChamada || 0) + 1;
+      try {
+        const resposta = await req(`/api/admin/pedidos/gerencial/auditoria/${encodeURIComponent(row.job_id)}?ref=${encodeURIComponent(row.ref || "")}`);
+        // Clicaram em outro pedido enquanto este carregava.
+        if (chamada !== pedidosUi.itensChamada) return;
+        const p = resposta.pedido || {};
+        const dado = (rotulo, valor) => `<div class="col-6 col-md-3"><div class="small text-secondary">${escapeHtml(rotulo)}</div><div class="fw-semibold">${escapeHtml(valor || "—")}</div></div>`;
+        const itens = (p.itens || []).map(item => `<tr${item.erro ? ' class="table-danger"' : ""}><td class="mono" data-rotulo="Produto">${escapeHtml(item.produto)}</td><td class="cartao-titulo">${escapeHtml(item.descricao || "—")}${item.erro ? `<div class="small fw-semibold text-danger">Recusado: ${escapeHtml(item.erro)}</div>` : ""}</td><td class="mono text-end" data-rotulo="Qtd.">${escapeHtml(formatStockNumber(item.quantidade))}</td><td class="mono text-end" data-rotulo="HL">${escapeHtml(formatPedidoHl(item.hl).replace(" HL", ""))}</td><td class="mono text-end" data-rotulo="Preço">${escapeHtml(item.preco ? `R$ ${item.preco}` : "Tabela")}</td><td class="mono text-end" data-rotulo="Total">${escapeHtml(item.preco ? formatPedidoMoney(item.total) : "—")}</td></tr>`).join("");
+        const alerta = p.erro ? `<div class="alert ${p.situacao === "falhou" ? "alert-danger" : "alert-warning"} py-2 mb-3"><strong>${p.situacao === "conferir" ? "Confira no Promax antes de refazer: " : "Motivo: "}</strong>${escapeHtml(p.erro)}${p.orientacao ? `<div class="mt-1">${escapeHtml(p.orientacao)}</div>` : ""}${p.erro_promax && p.erro_promax !== p.erro ? `<details class="small mt-1"><summary>Mensagem do Promax</summary>${escapeHtml(p.erro_promax)}</details>` : ""}</div>` : "";
+        corpo.innerHTML = `<div class="mb-3">${pedidoSituacaoBadge(p)}${p.bonificacao ? ' <span class="pill">Bonificação</span>' : ""}</div>${alerta}<div class="row g-2 mb-3">${dado("Pedido no Promax", p.pedido_promax)}${dado("Mapa", p.mapa)}${dado("Operação", p.operacao_nome)}${dado("Cliente", p.cliente)}${dado("Gerente", p.gerente)}${dado("RN", p.criado_por)}${dado("Condição", p.condicao)}${dado("Motivo", p.motivo)}${dado("Enviado", p.criado_em ? formatDateTime(p.criado_em) : "")}${dado("Finalizado", p.finalizado_em ? formatDateTime(p.finalizado_em) : "")}</div><div class="table-responsive"><table class="table table-sm align-middle pedido-cartoes pedido-itens-tabela mb-0"><thead><tr><th>Produto</th><th>Descrição</th><th class="text-end">Qtd.</th><th class="text-end">HL</th><th class="text-end">Preço</th><th class="text-end">Total</th></tr></thead><tbody>${itens || '<tr><td colspan="6" class="text-secondary text-center py-3">Pedido sem itens registrados.</td></tr>'}</tbody><tfoot><tr class="fw-bold"><td colspan="2">Total do pedido</td><td class="mono text-end" data-rotulo="Qtd.">${escapeHtml(formatStockNumber(p.caixas))}</td><td class="mono text-end" data-rotulo="HL">${escapeHtml(formatPedidoHl(p.hl).replace(" HL", ""))}</td><td class="cartao-vazio"></td><td class="mono text-end" data-rotulo="Total">${escapeHtml(formatPedidoMoney(p.valor))}</td></tr></tfoot></table></div>`;
+      } catch (error) {
+        if (chamada === pedidosUi.itensChamada) corpo.innerHTML = `<div class="alert alert-danger mb-0">${escapeHtml(error.message || "Não foi possível carregar os itens.")}</div>`;
+      }
+    }
+
+    // O título já diz o motivo; embaixo vai só o que falta saber.
+    function pedidoErroHtml(row) {
+      if (!row.erro) return '<span class="text-secondary">—</span>';
+      const mesmoTexto = String(row.erro_label || "").toLowerCase() === String(row.erro).toLowerCase();
+      const detalhe = ["verba", "preco"].includes(row.erro_tipo) && (row.recusados || []).length ? row.recusados.map(item => `Produto ${item.produto}`).join(", ") : mesmoTexto ? "" : row.erro;
+      return `${row.erro_label ? `<strong class="d-block">${escapeHtml(row.erro_label)}</strong>` : ""}${escapeHtml(detalhe)}`;
+    }
+
+    const PEDIDOS_POR_PAGINA = 50;
+
+    function renderPedidoAuditoriaTabela() {
+      const table = document.getElementById("pedidoGerencialTabela"); if (!table) return;
+      const payload = pedidosUi.auditPayload || {};
+      const termo = (document.getElementById("pedidoGerencialBusca")?.value || "").trim().toLowerCase();
+      const linhas = (pedidosUi.audit || []).map((row, indice) => ({ row, indice })).filter(({ row }) => !termo || [row.cliente, row.pedido_promax, row.criado_por, row.gerente, row.produtos].some(valor => String(valor || "").toLowerCase().includes(termo)));
+      const paginas = Math.max(1, Math.ceil(linhas.length / PEDIDOS_POR_PAGINA));
+      pedidosUi.auditPagina = Math.min(Math.max(1, pedidosUi.auditPagina || 1), paginas);
+      const inicio = (pedidosUi.auditPagina - 1) * PEDIDOS_POR_PAGINA;
+      const visiveis = linhas.slice(inicio, inicio + PEDIDOS_POR_PAGINA);
+      document.getElementById("pedidoGerencialAnterior").disabled = pedidosUi.auditPagina <= 1;
+      document.getElementById("pedidoGerencialProxima").disabled = pedidosUi.auditPagina >= paginas;
+      document.getElementById("pedidoGerencialAuditoriaMeta").textContent = linhas.length ? `${formatStockNumber(inicio + 1)} a ${formatStockNumber(inicio + visiveis.length)} de ${formatStockNumber(linhas.length)} pedido(s)${payload.limitado ? ` · só os últimos ${formatStockNumber(payload.limite_jobs)}; filtre por data` : ""}` : "Nenhum pedido";
+      table.innerHTML = visiveis.length ? visiveis.map(({ row, indice }) => `<tr data-pedido-indice="${indice}"><td>${escapeHtml(row.criado_em ? formatDateTime(row.criado_em) : "-")}</td><td>${pedidoSituacaoBadge(row)}</td><td class="pedido-erro small${row.erro ? "" : " sem-erro"}">${pedidoErroHtml(row)}</td><td class="mono" data-rotulo="Cliente">${escapeHtml(row.cliente || "-")}</td><td class="mono" data-rotulo="Pedido">${escapeHtml(row.pedido_promax || "—")}</td><td data-rotulo="Gerente">${escapeHtml(row.gerente || "-")}<div class="small text-secondary">${escapeHtml(row.operacao || row.filial || "-")}</div></td><td data-rotulo="RN">${escapeHtml(row.criado_por || "-")}</td><td data-rotulo="Motivo da digitação">${escapeHtml(row.motivo || "-")}<div class="small text-secondary">Condição ${escapeHtml(row.condicao || "Padrão")}</div></td><td class="mono text-end" data-rotulo="Caixas e total">${escapeHtml(formatStockNumber(row.caixas))}<span class="d-md-none"> cx · ${escapeHtml(formatPedidoMedida(row.valor, row.hl))}</span></td><td class="mono text-end d-none d-md-table-cell">${escapeHtml(formatPedidoMedida(row.valor, row.hl))}</td><td class="text-end"><button class="btn btn-outline-primary btn-sm" type="button" aria-label="Ver itens do pedido do cliente ${escapeHtml(row.cliente || "-")}">Ver itens</button></td></tr>`).join("") : `<tr><td colspan="11" class="text-secondary text-center py-4">Nenhum pedido encontrado ${termo ? "nesta busca" : "neste filtro"}.</td></tr>`;
+    }
+
     function renderPedidoManagerAudit(payload) {
+      pedidosUi.auditPayload = payload;
+      renderPedidoMedida();
       const summary = payload.summary || {};
-      document.getElementById("pedidoGerencialPedidos").textContent = formatStockNumber(summary.pedidos);
-      document.getElementById("pedidoGerencialCaixas").textContent = formatStockNumber(summary.caixas);
+      const total = Number(summary.pedidos || 0);
+      const decididos = Number(summary.passaram || 0) + Number(summary.falhos || 0);
+      document.getElementById("pedidoGerencialPassaram").textContent = formatStockNumber(summary.passaram);
+      document.getElementById("pedidoGerencialPassaramDetalhe").textContent = `${decididos ? `${Math.round(Number(summary.passaram || 0) / decididos * 100)}% dos processados · ` : ""}${formatStockNumber(total)} enviado(s)`;
+      document.getElementById("pedidoGerencialFalharam").textContent = formatStockNumber(summary.falhos);
+      document.getElementById("pedidoGerencialFalharamDetalhe").textContent = `${formatPedidoMoney(summary.valor_falhos)} · ${formatPedidoHl(summary.hl_falhos)}`;
+      document.getElementById("pedidoGerencialCaixas").textContent = `${formatStockNumber(summary.caixas)} caixa(s)`;
       document.getElementById("pedidoGerencialValor").textContent = formatPedidoMoney(summary.valor);
-      document.getElementById("pedidoGerencialExcecoes").textContent = formatStockNumber(Number(summary.pendentes || 0) + Number(summary.falhos || 0));
-      document.getElementById("pedidoGerencialExcecoesDetalhe").textContent = `${formatStockNumber(Number(summary.pendentes || 0))} na fila ou em digitação · ${formatStockNumber(Number(summary.falhos || 0))} com falha, parcial ou cancelado`;
+      document.getElementById("pedidoGerencialHl").textContent = formatPedidoHl(summary.hl);
+      const semHecto = payload.produtos_sem_hecto || [];
+      document.getElementById("pedidoGerencialHlDetalhe").textContent = semHecto.length ? `${semHecto.length} produto(s) sem fator ficam fora: ${semHecto.slice(0, 5).join(", ")}${semHecto.length > 5 ? "…" : ""}` : "Quantidade × fator hecto da 01.11";
+      document.getElementById("pedidoGerencialExcecoes").textContent = formatStockNumber(Number(summary.pendentes || 0) + Number(summary.conferir || 0));
+      document.getElementById("pedidoGerencialExcecoesDetalhe").textContent = `${formatStockNumber(summary.pendentes || 0)} em andamento · ${formatStockNumber(summary.conferir || 0)} a conferir · ${formatStockNumber(summary.cancelados || 0)} cancelado(s)`;
+      renderPedidoManagerRanking(payload.gerentes || []);
+      renderPedidoManagerComparacao(summary, payload.comparacao);
+      renderPedidoManagerFaltas(payload.produtos_em_falta || []);
+      renderPedidoManagerBonificacoes(payload.bonificacoes || {});
       renderPedidoManagerBars("pedidoGerencialMotivosChart", payload.motivos || [], "Não há pedidos no filtro.");
-      renderPedidoManagerBars("pedidoGerencialStatusChart", payload.statuses || [], "Não há status no filtro.");
+      renderPedidoManagerBars("pedidoGerencialErrosChart", payload.erros || [], "Nenhuma falha no filtro.", true);
       renderPedidoManagerBars("pedidoGerencialUsuariosChart", (payload.usuarios || []).slice(0, 8), "Não há usuários no filtro.");
-      renderPedidoManagerLine(payload.por_dia || []);
+      renderPedidoManagerPeriodo(payload.por_dia || [], payload.rows || []);
       const filters = payload.filters || {};
-      fillPedidoManagerFilter("pedidoGerencialGv", filters.gvs, "Todos");
+      fillPedidoManagerFilter("pedidoGerencialGerente", filters.gerentes, "Todos");
+      fillPedidoManagerFilter("pedidoGerencialErro", filters.erros, "Todos");
       fillPedidoManagerFilter("pedidoGerencialRn", filters.rns, "Todos");
       fillPedidoManagerFilter("pedidoGerencialCondicao", filters.condicoes, "Todas");
-      const rows = Array.isArray(payload.rows) ? payload.rows : [];
-      pedidosUi.audit = rows;
-      const table = document.getElementById("pedidoGerencialTabela");
-      const meta = document.getElementById("pedidoGerencialAuditoriaMeta");
-      if (meta) meta.textContent = `${rows.length} pedido(s) no recorte`;
-      if (!table) return;
-      table.innerHTML = rows.length ? rows.map(row => `<tr><td>${escapeHtml(row.criado_em ? formatDateTime(row.criado_em) : "-")}</td><td><span class="pedido-queue-status" data-status="${escapeHtml(String(row.status || ""))}">${escapeHtml(pedidoQueueStatus(row.status).label)}</span></td><td>${escapeHtml(row.filial || "-")}</td><td class="mono">${escapeHtml(row.cliente || "-")}</td><td class="mono">${escapeHtml(row.mapa || "-")}</td><td>${escapeHtml(row.vendedor || "-")}</td><td>${escapeHtml(row.criado_por || "-")}</td><td class="mono">${escapeHtml(row.condicao || "Padrão")}</td><td>${escapeHtml(row.motivo || "-")}</td><td class="mono text-end">${escapeHtml(formatStockNumber(row.caixas))}</td><td class="mono text-end">${escapeHtml(formatPedidoMoney(row.valor))}</td><td class="mono">${escapeHtml(row.produtos || "-")}</td></tr>`).join("") : '<tr><td colspan="12" class="text-secondary text-center py-4">Nenhum pedido encontrado neste filtro.</td></tr>';
+      pedidosUi.audit = Array.isArray(payload.rows) ? payload.rows : [];
+      renderPedidoAuditoriaTabela();
+      renderPedidoFiltrosAtivos();
     }
 
     function renderPedidoManagerConfig(config) {
@@ -231,7 +455,7 @@
       const horarioBloqueio = document.getElementById("pedidoGerencialHorarioBloqueio");
       if (horarioBloqueio && !document.getElementById("pedidoGerencialHorarioAbertura")) {
         const campo = document.createElement("div");
-        campo.className = "col-12 col-md-2";
+        campo.className = "col-12 col-lg-4";
         campo.innerHTML = '<label class="form-label small mb-1" for="pedidoGerencialHorarioAbertura">Liberar novos pedidos a partir de</label><input class="form-control mono" id="pedidoGerencialHorarioAbertura" type="time" step="60" aria-describedby="pedidoGerencialHorarioAjuda">';
         horarioBloqueio.parentElement.before(campo);
         const ajuda = document.getElementById("pedidoGerencialHorarioAjuda");
@@ -243,8 +467,8 @@
       if (meta) meta.textContent = config.updated_at ? `Atualizado por ${config.updated_by || "admin"} em ${formatDateTime(config.updated_at)}` : "Regra padrão";
       if (motivoFilter) {
         const current = motivoFilter.value;
-        motivoFilter.innerHTML = `<option value="">Todos</option>${(config.motivos || []).map(motivo => `<option value="${escapeHtml(motivo)}">${escapeHtml(motivo)}</option>`).join("")}`;
-        if ((config.motivos || []).includes(current)) motivoFilter.value = current;
+        motivoFilter.innerHTML = `<option value="">Todos</option>${[...new Set([...(config.motivos || []), ...(config.motivos_bonificacao || [])])].map(motivo => `<option value="${escapeHtml(motivo)}">${escapeHtml(motivo)}</option>`).join("")}`;
+        if ([...motivoFilter.options].some(option => option.value === current)) motivoFilter.value = current;
       }
       pedidosUi.productLimits = Array.isArray(config.limites_por_produto) ? config.limites_por_produto.map(item => ({ ...item })) : [];
       renderPedidoProductLimits();
@@ -253,7 +477,7 @@
     function renderPedidoProductLimits() {
       const table = document.getElementById("pedidoGerencialLimitesTabela");
       if (!table) return;
-      table.innerHTML = pedidosUi.productLimits.length ? pedidosUi.productLimits.map((item, index) => `<tr><td class="mono">${escapeHtml(item.produto)}</td><td>${escapeHtml(item.descricao || "-")}</td><td class="text-end mono">${escapeHtml(formatStockNumber(item.limite))}</td><td class="text-end"><button class="btn btn-outline-danger btn-sm pedido-gerencial-limit-remove" data-index="${index}" type="button"><i class="bi bi-trash"></i><span class="visually-hidden">Remover</span></button></td></tr>`).join("") : '<tr><td colspan="4" class="text-secondary text-center py-3">Nenhum limite específico configurado.</td></tr>';
+      table.innerHTML = pedidosUi.productLimits.length ? pedidosUi.productLimits.map((item, index) => `<tr><td class="mono" data-rotulo="Produto">${escapeHtml(item.produto)}</td><td class="cartao-titulo">${escapeHtml(item.descricao || "-")}</td><td class="text-end mono" data-rotulo="Máx. caixas">${escapeHtml(formatStockNumber(item.limite))}</td><td class="text-end"><button class="btn btn-outline-danger btn-sm pedido-gerencial-limit-remove" data-index="${index}" type="button"><i class="bi bi-trash"></i><span class="visually-hidden">Remover</span></button></td></tr>`).join("") : '<tr><td colspan="4" class="text-secondary text-center py-3">Nenhum limite específico configurado.</td></tr>';
       table.querySelectorAll(".pedido-gerencial-limit-remove").forEach(button => button.addEventListener("click", () => { pedidosUi.productLimits.splice(Number(button.dataset.index), 1); renderPedidoProductLimits(); }));
     }
 
@@ -293,11 +517,30 @@
 
     async function syncPedidoManagerAudit() {
       const query = new URLSearchParams();
-      const controls = [["data_de", "pedidoGerencialDataDe"], ["data_ate", "pedidoGerencialDataAte"], ["filial", "pedidoGerencialFilial"], ["gv", "pedidoGerencialGv"], ["rn", "pedidoGerencialRn"], ["condicao", "pedidoGerencialCondicao"], ["motivo", "pedidoGerencialMotivo"], ["status", "pedidoGerencialStatus"]];
-      controls.forEach(([key, id]) => { const value = document.getElementById(id)?.value || ""; if (value) query.set(key, value); });
-      const response = await req(`/api/admin/pedidos/gerencial/auditoria?${query.toString()}`);
-      renderPedidoManagerAudit(response);
-      return response;
+      const controls = [["data_de", "pedidoGerencialDataDe"], ["data_ate", "pedidoGerencialDataAte"], ...PEDIDO_FILTROS];
+      const filiais = aplicarPedidoGrupo();
+      controls.filter(([key]) => key !== "grupo" && key !== "filial").forEach(([key, id]) => { const value = document.getElementById(id)?.value || ""; if (value) query.set(key, value); });
+      if (filiais) query.set("filial", filiais);
+      const aviso = document.getElementById("pedidoGerencialAtualizado");
+      const chamada = pedidosUi.auditChamada = (pedidosUi.auditChamada || 0) + 1;
+      if (aviso) aviso.textContent = "Atualizando...";
+      try {
+        const response = await req(`/api/admin/pedidos/gerencial/auditoria?${query.toString()}`);
+        // Trocaram o filtro enquanto esta resposta vinha.
+        if (chamada !== pedidosUi.auditChamada) return response;
+        pedidosUi.auditPagina = 1;
+        renderPedidoManagerAudit(response);
+        if (aviso) aviso.textContent = `${formatStockNumber(response.summary?.pedidos)} pedido(s) · atualizado às ${new Date().toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}`;
+        return response;
+      } catch (error) {
+        if (chamada === pedidosUi.auditChamada && aviso) aviso.textContent = `Não foi possível atualizar: ${error.message || "tente de novo"}`;
+        throw error;
+      }
+    }
+
+    // Para os filtros: o erro já aparece no aviso ao lado de Atualizar.
+    async function atualizarPedidoAuditoria() {
+      try { await syncPedidoManagerAudit(); } catch (error) { /* mostrado no aviso */ }
     }
 
     async function syncPedidoManager({ silent = false } = {}) {
@@ -315,9 +558,9 @@
     }
 
     function exportPedidoManagerAudit() {
-      const rows = pedidosUi.audit || [];
-      if (!rows.length) { document.getElementById("pedidoGerencialConfigStatus").textContent = "Não há pedidos no filtro para exportar."; return; }
-      const columns = [["criado_em", "Criado em"], ["status", "Status"], ["filial", "Filial"], ["cliente", "NB"], ["mapa", "Mapa"], ["vendedor", "GV"], ["criado_por", "RN"], ["condicao", "Condição"], ["motivo", "Motivo"], ["caixas", "Caixas"], ["valor", "Valor informado"], ["produtos", "Produtos"]];
+      const rows = (pedidosUi.audit || []).map(row => ({ ...row, tipo: row.bonificacao ? "Bonificação" : "Venda" }));
+      if (!rows.length) { document.getElementById("pedidoGerencialAtualizado").textContent = "Não há pedidos no filtro para exportar."; return; }
+      const columns = [["criado_em", "Criado em"], ["situacao_label", "Resultado"], ["erro_label", "Tipo do erro"], ["erro", "Motivo do erro"], ["erro_promax", "Mensagem do Promax"], ["filial", "Filial"], ["operacao", "Operação"], ["cliente", "NB"], ["pedido_promax", "Pedido Promax"], ["vendedor", "GV"], ["gerente", "Gerente"], ["criado_por", "RN"], ["condicao", "Condição"], ["motivo", "Motivo"], ["tipo", "Tipo"], ["caixas", "Caixas"], ["valor", "Valor informado"], ["hl", "Hectolitros"], ["produtos", "Produtos"]];
       const escapeCsv = value => `"${String(value ?? "").replaceAll('"', '""')}"`;
       const csv = "\uFEFF" + [columns.map(([, label]) => escapeCsv(label)).join(";"), ...rows.map(row => columns.map(([key]) => escapeCsv(row[key])).join(";"))].join("\r\n");
       const link = document.createElement("a"); link.href = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" })); link.download = `auditoria-pedidos-${new Date().toISOString().slice(0, 10)}.csv`; link.click(); URL.revokeObjectURL(link.href);
@@ -348,6 +591,11 @@
       document.getElementById("pedidoDigitacaoWorkspace").hidden = isManager;
       document.getElementById("pedidoGerencialPane").hidden = !isManager;
       document.querySelectorAll(".pedido-subtab").forEach(button => { const active = button.dataset.pedidoSubtab === (isManager ? "gerencial" : "digitacao"); button.classList.toggle("is-active", active); if (active) button.setAttribute("aria-current", "page"); else button.removeAttribute("aria-current"); });
+      if (isManager && !pedidosUi.gerencialAberto) {
+        // Abre no dia de hoje; depois respeita o período que a pessoa escolheu.
+        pedidosUi.gerencialAberto = true;
+        setPedidoGerencialPeriodo("hoje");
+      }
       if (isManager) syncPedidoManager();
     }
 
@@ -730,9 +978,28 @@
       });
       document.querySelectorAll(".pedido-subtab").forEach(button => button.addEventListener("click", () => setPedidoSubtab(button.dataset.pedidoSubtab || "digitacao")));
       document.getElementById("pedidoGerencialAtualizarBtn")?.addEventListener("click", () => syncPedidoManager());
+      document.querySelectorAll("[data-gerencial-aba]").forEach(botao => botao.addEventListener("click", () => setPedidoGerencialAba(botao.dataset.gerencialAba)));
+      document.querySelectorAll("[data-gerencial-medida]").forEach(botao => botao.addEventListener("click", () => setPedidoMedida(botao.dataset.gerencialMedida)));
+      document.querySelectorAll("[data-gerencial-periodo]").forEach(botao => botao.addEventListener("click", () => { setPedidoGerencialPeriodo(botao.dataset.gerencialPeriodo); syncPedidoManager(); }));
+      ["pedidoGerencialDataDe", "pedidoGerencialDataAte"].forEach(id => document.getElementById(id)?.addEventListener("change", () => marcarPedidoGerencialPeriodo()));
       document.getElementById("pedidoGerencialSalvarBtn")?.addEventListener("click", salvarPedidoManagerConfig);
       document.getElementById("pedidoGerencialExportarBtn")?.addEventListener("click", exportPedidoManagerAudit);
-      ["pedidoGerencialDataDe", "pedidoGerencialDataAte", "pedidoGerencialFilial", "pedidoGerencialGv", "pedidoGerencialRn", "pedidoGerencialCondicao", "pedidoGerencialMotivo", "pedidoGerencialStatus"].forEach(id => document.getElementById(id)?.addEventListener("change", () => syncPedidoManagerAudit()));
+      document.getElementById("pedidoGerencialTabela")?.addEventListener("click", event => {
+        const linha = event.target.closest("[data-pedido-indice]");
+        const pedido = linha && (pedidosUi.audit || [])[Number(linha.dataset.pedidoIndice)];
+        if (pedido) abrirPedidoItens(pedido);
+      });
+      ["pedidoGerencialDataDe", "pedidoGerencialDataAte", ...PEDIDO_FILTROS.map(([, id]) => id)].forEach(id => document.getElementById(id)?.addEventListener("change", () => atualizarPedidoAuditoria()));
+      document.getElementById("pedidoGerencialPane")?.addEventListener("click", event => {
+        const card = event.target.closest("[data-gerencial-ver]"); const barra = event.target.closest("[data-gerencial-erro]"); const limpar = event.target.closest("[data-limpar-filtro]");
+        if (card) verPedidosNaAuditoria({ status: card.dataset.gerencialVer });
+        if (barra) verPedidosNaAuditoria({ status: "falhou", erro: barra.dataset.gerencialErro });
+        if (limpar) limparPedidoFiltro(limpar.dataset.limparFiltro);
+      });
+      document.getElementById("pedidoGerencialMaisBtn")?.addEventListener("click", event => { const painel = document.getElementById("pedidoGerencialMaisFiltros"); painel.hidden = !painel.hidden; event.currentTarget.setAttribute("aria-expanded", String(!painel.hidden)); });
+      document.getElementById("pedidoGerencialFaltasBtn")?.addEventListener("click", () => { pedidosUi.faltasTodas = !pedidosUi.faltasTodas; renderPedidoManagerFaltas(pedidosUi.auditPayload?.produtos_em_falta || []); });
+      document.getElementById("pedidoGerencialBusca")?.addEventListener("input", () => { pedidosUi.auditPagina = 1; renderPedidoAuditoriaTabela(); });
+      [["pedidoGerencialAnterior", -1], ["pedidoGerencialProxima", 1]].forEach(([id, passo]) => document.getElementById(id)?.addEventListener("click", () => { pedidosUi.auditPagina = (pedidosUi.auditPagina || 1) + passo; renderPedidoAuditoriaTabela(); document.getElementById("pedidoAuditoriaTitulo")?.scrollIntoView({ block: "start" }); }));
       document.getElementById("pedidoGerencialProdutoBusca")?.addEventListener("input", () => { clearTimeout(pedidosUi.managerProductTimer); pedidosUi.managerProductTimer = setTimeout(searchPedidoLimitProduct, 450); });
       document.getElementById("pedidoGerencialProdutoFilial")?.addEventListener("change", () => { pedidosUi.selectedLimitProduct = null; document.getElementById("pedidoGerencialProdutoBusca").value = ""; document.getElementById("pedidoGerencialProdutoResultadosWrap").hidden = true; document.getElementById("pedidoGerencialProdutoAdicionarBtn").disabled = true; });
       document.getElementById("pedidoGerencialProdutoAdicionarBtn")?.addEventListener("click", addPedidoProductLimit);

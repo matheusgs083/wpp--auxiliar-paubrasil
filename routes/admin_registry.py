@@ -287,6 +287,8 @@ def _register_admin_pedidos_routes(app: FastAPI, *, deps: dict[str, Any]) -> Non
             pedido_liberacoes_service=deps.get("pedido_liberacoes_service"),
             dprecos_import_service=deps.get("dprecos_import_service"),
             dprecos_ba_import_service=deps.get("dprecos_ba_import_service"),
+            gerentes_vendas_service=deps.get("gerentes_vendas_service"),
+            dprodutos_import_service=deps.get("dprodutos_import_service"),
         )
     )
     if deps.get("pedido_liberacoes_service") is None:

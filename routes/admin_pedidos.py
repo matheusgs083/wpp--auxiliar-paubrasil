@@ -13,6 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_validator, 
 
 from bot_api.services.clientes_escopo import EscopoClientes, escopo_do_contexto
 from bot_api.services.filial_labels import FILIAL_LABELS
+from bot_api.services.pedido_auditoria import MAX_JOBS, SITUACAO_LABELS, ajustar_ao_estoque, antes_de, aplicar_hectolitros, bonificacoes, buscar_jobs, codigo_condicao, codigo_produto, comparacao, condicao_fora_da_lista, dia_local, erro_do_pedido, itens_recusados, nome_do_gerente, produtos_em_falta, ranking_gerentes, resultado_do_pedido, resumo, situacao_do_pedido, texto_da_recusa, valor_de_tabela
 from bot_api.services.pedido_caixa_fechada import DUZIAS_POR_CAIXA, exige_caixa_fechada, mensagem_caixa_fechada
 from bot_api.services.pedido_horario_bloqueio import normalizar_horario_abertura, normalizar_horario_bloqueio, situacao_bloqueio, validar_janela
 
@@ -163,6 +164,8 @@ def create_admin_pedidos_router(
     pedido_liberacoes_service: Any | None = None,
     dprecos_import_service: Any | None = None,
     dprecos_ba_import_service: Any | None = None,
+    gerentes_vendas_service: Any | None = None,
+    dprodutos_import_service: Any | None = None,
 ) -> APIRouter:
     router = APIRouter()
 
@@ -174,6 +177,24 @@ def create_admin_pedidos_router(
             return pedido_liberacoes_service.ativa(filial, cliente)
         except ValueError:
             return None
+
+    def nomes_dos_gerentes() -> dict[str, str]:
+        """Sem o cadastro, o ranking continua saindo pelo código do GV."""
+        if gerentes_vendas_service is None:
+            return {}
+        try:
+            return dict(gerentes_vendas_service.nomes())
+        except Exception:
+            return {}
+
+    def fatores_hecto(produtos: set[str]) -> dict[str, float]:
+        """Fator de hectolitros da 01.11. Sem o cadastro, o painel segue só com valores."""
+        if dprodutos_import_service is None or not produtos:
+            return {}
+        try:
+            return {codigo_produto(codigo): float(fator or 0) for codigo, fator in dprodutos_import_service.lookup_fatores_hecto(produtos).items()}
+        except Exception:
+            return {}
 
     def precos_da_filial(filial: str, codigos: list[str]) -> tuple[dict[str, Any], bool]:
         tabela = dprecos_import_service if filial in {"1", "2", "3", "4", "5"} else dprecos_ba_import_service if filial in {"6", "7", "8"} else None
@@ -425,12 +446,14 @@ def create_admin_pedidos_router(
         request: Request,
         data_de: str | None = Query(default=None, max_length=10),
         data_ate: str | None = Query(default=None, max_length=10),
-        filial: str | None = Query(default=None, max_length=8),
+        filial: str | None = Query(default=None, max_length=32),
         motivo: str | None = Query(default=None, max_length=80),
         status: str | None = Query(default=None, max_length=32),
         gv: str | None = Query(default=None, max_length=32),
         rn: str | None = Query(default=None, max_length=160),
         condicao: str | None = Query(default=None, max_length=16),
+        gerente: str | None = Query(default=None, max_length=160),
+        erro: str | None = Query(default=None, max_length=200),
         authorization: str | None = Header(default=None),
         x_api_token: str | None = Header(default=None),
         x_admin_token: str | None = Header(default=None),
@@ -443,69 +466,183 @@ def create_admin_pedidos_router(
             raise HTTPException(status_code=422, detail="Use datas no formato AAAA-MM-DD.") from exc
         if start and end and end < start:
             raise HTTPException(status_code=422, detail="A data final deve ser igual ou posterior à inicial.")
-        normalized_filial = str(filial or "").strip().lstrip("0") or None
+        # Um grupo de operações chega como várias filiais: "1,2".
+        normalized_filiais = {codigo.strip().lstrip("0") for codigo in str(filial or "").split(",")} - {""}
         normalized_motivo = str(motivo or "").strip() or None
         normalized_status = str(status or "").strip().lower() or None
         normalized_gv = str(gv or "").strip() or None
         normalized_rn = str(rn or "").strip() or None
-        normalized_condicao = str(condicao or "").strip() or None
-        rows: list[dict[str, Any]] = []
-        for job in promax_jobs_service.list_jobs(limit=500):
-            if job.get("job_type") != "digitacao_030104":
-                continue
-            payload = job.get("payload") if isinstance(job.get("payload"), Mapping) else {}
-            digitacao = payload.get("digitacao") if isinstance(payload.get("digitacao"), Mapping) else {}
-            unidade = str(digitacao.get("unidade") or "")
-            job_filial = next((code for code, unit in _UNIT_BY_FILIAL.items() if unit == unidade), "")
-            created_at = str(job.get("created_at") or "")
+        normalized_condicao = codigo_condicao(condicao) or None
+        normalized_gerente = str(gerente or "").strip() or None
+        normalized_erro = str(erro or "").strip() or None
+        nomes = nomes_dos_gerentes()
+
+        def montar_linhas(jobs: list[dict[str, Any]], inicio: date | None, fim: date | None) -> list[dict[str, Any]]:
+            rows: list[dict[str, Any]] = []
+            for job in jobs:
+                if job.get("job_type") != "digitacao_030104":
+                    continue
+                payload = job.get("payload") if isinstance(job.get("payload"), Mapping) else {}
+                digitacao = payload.get("digitacao") if isinstance(payload.get("digitacao"), Mapping) else {}
+                unidade = str(digitacao.get("unidade") or "")
+                job_filial = next((code for code, unit in _UNIT_BY_FILIAL.items() if unit == unidade), "")
+                created_at = str(job.get("created_at") or "")
+                created_day = dia_local(created_at)
+                if inicio and (created_day is None or created_day < inicio):
+                    continue
+                if fim and (created_day is None or created_day > fim):
+                    continue
+                if normalized_filiais and job_filial not in normalized_filiais:
+                    continue
+                pedidos = digitacao.get("pedidos") if isinstance(digitacao.get("pedidos"), list) else []
+                for pedido in pedidos:
+                    if not isinstance(pedido, Mapping):
+                        continue
+                    pedido_motivo = str(pedido.get("motivo_digitacao") or "Sem motivo registrado")
+                    if normalized_motivo and pedido_motivo != normalized_motivo:
+                        continue
+                    pedido_gv = str(pedido.get("gv") or pedido.get("vendedor") or "-")
+                    pedido_rn = str(job.get("created_by") or "-")
+                    pedido_condicao = codigo_condicao(pedido.get("cond_pagto")) or "Padrão"
+                    recusados = itens_recusados(job, pedido)
+                    situacao = situacao_do_pedido(job, pedido, _pedido_execution_detail(job.get("result") if isinstance(job.get("result"), Mapping) else {}, pedido))
+                    if normalized_status and normalized_status not in {situacao["situacao"], str(job.get("status") or "").lower()}:
+                        continue
+                    if normalized_gv and pedido_gv != normalized_gv:
+                        continue
+                    if normalized_rn and pedido_rn != normalized_rn:
+                        continue
+                    if normalized_condicao and pedido_condicao != normalized_condicao:
+                        continue
+                    pedido_gerente = nome_do_gerente(job_filial, str(pedido.get("gv") or ""), nomes)
+                    if normalized_gerente and pedido_gerente != normalized_gerente:
+                        continue
+                    falha = erro_do_pedido(situacao, recusados)
+                    if normalized_erro and falha["erro_label"] != normalized_erro:
+                        continue
+                    itens = pedido.get("itens") if isinstance(pedido.get("itens"), list) else []
+                    total_caixas = sum(int(item.get("quantidade") or 0) for item in itens if isinstance(item, Mapping))
+                    total_valor = sum(_item_total(item) for item in itens if isinstance(item, Mapping))
+                    rows.append({
+                        "job_id": str(job.get("id") or ""), "status": str(job.get("status") or "pending"),
+                        **situacao, **falha, "recusados": recusados, "situacao_label": SITUACAO_LABELS[situacao["situacao"]], "ref": str(pedido.get("ref") or ""),
+                        "gerente": pedido_gerente, "dia": created_day.isoformat() if created_day else "",
+                        "filial": job_filial, "operacao": FILIAL_LABELS.get(job_filial, job_filial), "unidade": unidade, "cliente": str(pedido.get("cliente") or "-"),
+                        "mapa": str(pedido.get("mapa") or "NOVO1"), "vendedor": pedido_gv, "condicao": pedido_condicao,
+                        "motivo": pedido_motivo, "criado_por": pedido_rn,
+                        "criado_em": created_at, "iniciado_em": job.get("started_at"), "finalizado_em": job.get("finished_at"),
+                        "bonificacao": str(pedido.get("operacao") or "1") == "2", "valor_tabela": valor_de_tabela(resultado_do_pedido(job, pedido)),
+                        "_itens": [(str(item.get("produto") or ""), int(item.get("quantidade") or 0)) for item in itens if isinstance(item, Mapping)],
+                        "itens": len(itens), "caixas": total_caixas, "valor": float(total_valor),
+                        "produtos": ", ".join(str(item.get("produto") or "-") for item in itens if isinstance(item, Mapping)),
+                    })
+            return rows
+
+        jobs, limitado = buscar_jobs(promax_jobs_service.list_jobs, start, end)
+        rows = montar_linhas(jobs, start, end)
+        anterior = comparacao(start, end)
+        comparado = None
+        linhas_anteriores: list[dict[str, Any]] = []
+        if anterior:
+            jobs_anteriores, _ = buscar_jobs(promax_jobs_service.list_jobs, anterior["inicio"], anterior["fim"])
+            linhas_anteriores = [row for row in montar_linhas(jobs_anteriores, anterior["inicio"], anterior["fim"]) if antes_de(row["criado_em"], anterior["limite"])]
+        fatores = fatores_hecto({codigo_produto(produto) for row in [*rows, *linhas_anteriores] for produto, _ in row["_itens"]})
+        sem_fator = aplicar_hectolitros(rows, fatores)
+        aplicar_hectolitros(linhas_anteriores, fatores)
+        if anterior:
+            comparado = {**resumo(linhas_anteriores), "de": anterior["inicio"].isoformat(), "ate": anterior["fim"].isoformat(), "mesma_hora": anterior["parcial"]}
+        faltas = produtos_em_falta(rows)[:30]
+        for codigo in {item["filial"] for item in faltas}:
+            da_filial = [item for item in faltas if item["filial"] == codigo]
             try:
-                created_day = date.fromisoformat(created_at[:10])
-            except ValueError:
-                created_day = None
-            if start and (created_day is None or created_day < start):
-                continue
-            if end and (created_day is None or created_day > end):
-                continue
-            if normalized_filial and normalized_filial != job_filial:
-                continue
-            if normalized_status and str(job.get("status") or "").lower() != normalized_status:
-                continue
-            pedidos = digitacao.get("pedidos") if isinstance(digitacao.get("pedidos"), list) else []
-            for pedido in pedidos:
-                if not isinstance(pedido, Mapping):
-                    continue
-                pedido_motivo = str(pedido.get("motivo_digitacao") or "Sem motivo registrado")
-                if normalized_motivo and pedido_motivo != normalized_motivo:
-                    continue
-                pedido_gv = str(pedido.get("gv") or pedido.get("vendedor") or "-")
-                pedido_rn = str(job.get("created_by") or "-")
-                pedido_condicao = str(pedido.get("cond_pagto") or "Padrão")
-                if normalized_gv and pedido_gv != normalized_gv:
-                    continue
-                if normalized_rn and pedido_rn != normalized_rn:
-                    continue
-                if normalized_condicao and pedido_condicao != normalized_condicao:
-                    continue
-                itens = pedido.get("itens") if isinstance(pedido.get("itens"), list) else []
-                total_caixas = sum(int(item.get("quantidade") or 0) for item in itens if isinstance(item, Mapping))
-                total_valor = sum(_item_total(item) for item in itens if isinstance(item, Mapping))
-                rows.append({
-                    "job_id": str(job.get("id") or ""), "status": str(job.get("status") or "pending"),
-                    "filial": job_filial, "unidade": unidade, "cliente": str(pedido.get("cliente") or "-"),
-                    "mapa": str(pedido.get("mapa") or "NOVO1"), "vendedor": pedido_gv, "condicao": pedido_condicao,
-                    "motivo": pedido_motivo, "criado_por": pedido_rn,
-                    "criado_em": created_at, "iniciado_em": job.get("started_at"), "finalizado_em": job.get("finished_at"),
-                    "itens": len(itens), "caixas": total_caixas, "valor": float(total_valor),
-                    "produtos": ", ".join(str(item.get("produto") or "-") for item in itens if isinstance(item, Mapping)),
-                })
+                grade = cora_estoque_query_service.availability(filial=codigo, products=[{"produto": item["produto"], "quantidade": 1} for item in da_filial])
+                cadastro = grade.get("produtos") if isinstance(grade.get("produtos"), Mapping) else {}
+            except Exception:
+                # A descrição é complementar: sem a grade, a lista mostra o código.
+                cadastro = {}
+            for item in da_filial:
+                item["descricao"] = str((cadastro.get(item["produto"]) or {}).get("descricao") or "")
         motivos = _group_count(rows, "motivo")
-        statuses = _group_count(rows, "status")
+        statuses = _group_count(rows, "situacao_label")
         usuarios = _group_count(rows, "criado_por")
         by_day = _group_count_by_day(rows)
-        filters = {"gvs": _filter_values(rows, "vendedor"), "rns": _filter_values(rows, "criado_por"), "condicoes": _filter_values(rows, "condicao"), "motivos": _filter_values(rows, "motivo")}
-        summary = {"pedidos": len(rows), "caixas": sum(row["caixas"] for row in rows), "valor": float(sum(Decimal(str(row["valor"])) for row in rows)), "pendentes": sum(1 for row in rows if row["status"] in {"pending", "running"}), "falhos": sum(1 for row in rows if row["status"] in {"failed", "partial_success", "cancelled"})}
+        filters = {"gvs": _filter_values(rows, "vendedor"), "gerentes": _filter_values(rows, "gerente"), "erros": _filter_values(rows, "erro_label"), "rns": _filter_values(rows, "criado_por"), "condicoes": _filter_values(rows, "condicao"), "motivos": _filter_values(rows, "motivo")}
+        summary = resumo(rows)
         record_security_event(request, channel="api", event_type="admin_pedidos_gerencial_auditoria", decision="allowed", reason=f"user={_pedido_created_by(context)};rows={len(rows)}")
-        return {"ok": True, "summary": summary, "motivos": motivos, "statuses": statuses, "usuarios": usuarios, "por_dia": by_day, "filters": filters, "rows": rows}
+        return {"ok": True, "summary": summary, "motivos": motivos, "statuses": statuses, "usuarios": usuarios, "por_dia": by_day, "gerentes": ranking_gerentes(rows), "comparacao": comparado, "produtos_sem_hecto": sem_fator, "produtos_em_falta": faltas, "bonificacoes": bonificacoes(rows), "erros": _group_count([row for row in rows if row["erro_label"]], "erro_label"), "filters": filters, "rows": rows, "limitado": limitado, "limite_jobs": MAX_JOBS}
+
+    @router.get("/api/admin/pedidos/gerencial/auditoria/{job_id}")
+    def detalhar_pedido_gerencial(
+        request: Request,
+        job_id: str,
+        ref: str = Query(default="", max_length=160),
+        authorization: str | None = Header(default=None),
+        x_api_token: str | None = Header(default=None),
+        x_admin_token: str | None = Header(default=None),
+    ) -> dict[str, Any]:
+        """Itens e resultado de um pedido, para a janela aberta pela auditoria."""
+        admin_context(request, authorization, x_api_token, x_admin_token)
+        try:
+            job = promax_jobs_service.get_job(job_id)
+        except (ValueError, LookupError) as exc:
+            raise HTTPException(status_code=404, detail="Pedido não encontrado.") from exc
+        if not isinstance(job, Mapping) or job.get("job_type") != "digitacao_030104":
+            raise HTTPException(status_code=404, detail="Pedido não encontrado.")
+        payload = job.get("payload") if isinstance(job.get("payload"), Mapping) else {}
+        digitacao = payload.get("digitacao") if isinstance(payload.get("digitacao"), Mapping) else {}
+        pedidos = [item for item in (digitacao.get("pedidos") or []) if isinstance(item, Mapping)]
+        pedido = next((item for item in pedidos if not ref or str(item.get("ref") or "") == ref), None)
+        if pedido is None:
+            raise HTTPException(status_code=404, detail="Pedido não encontrado.")
+        unidade = str(digitacao.get("unidade") or payload.get("unidade") or "")
+        filial = next((code for code, unit in _UNIT_BY_FILIAL.items() if unit == unidade), "")
+        itens = [item for item in (pedido.get("itens") or []) if isinstance(item, Mapping)]
+        try:
+            grade = cora_estoque_query_service.availability(filial=filial, products=[{"produto": str(item.get("produto") or ""), "quantidade": int(item.get("quantidade") or 0)} for item in itens])
+            cadastro = grade.get("produtos") if isinstance(grade.get("produtos"), Mapping) else {}
+        except Exception:
+            # A descrição é complementar: sem a grade, a janela mostra o código.
+            cadastro = {}
+        fatores = fatores_hecto({codigo_produto(item.get("produto")) for item in itens})
+
+        def hl_do_item(item: Mapping[str, Any]) -> float:
+            return round(fatores.get(codigo_produto(item.get("produto")), 0.0) * int(item.get("quantidade") or 0), 4)
+
+        result = job.get("result") if isinstance(job.get("result"), Mapping) else {}
+        situacao = situacao_do_pedido(job, pedido, _pedido_execution_detail(result, pedido))
+        linha = resultado_do_pedido(job, pedido)
+        lista_recusados = itens_recusados(job, pedido)
+        recusados = {item["produto"]: texto_da_recusa(item) for item in lista_recusados}
+        gv = str(pedido.get("gv") or "")
+        return {
+            "ok": True,
+            "pedido": {
+                **situacao,
+                **erro_do_pedido(situacao, lista_recusados),
+                "situacao_label": SITUACAO_LABELS[situacao["situacao"]],
+                "mapa": str(linha.get("mapa") or ""),
+                "filial": filial, "operacao_nome": FILIAL_LABELS.get(filial, filial), "cliente": str(pedido.get("cliente") or "-"),
+                "gerente": nome_do_gerente(filial, gv, nomes_dos_gerentes()), "criado_por": str(job.get("created_by") or "-"),
+                "condicao": codigo_condicao(pedido.get("cond_pagto")) or "Padrão", "motivo": str(pedido.get("motivo_digitacao") or ""),
+                "bonificacao": str(pedido.get("operacao") or "1") == "2",
+                "criado_em": job.get("created_at"), "finalizado_em": job.get("finished_at"),
+                "caixas": sum(int(item.get("quantidade") or 0) for item in itens),
+                "valor": float(sum((_item_total(item) for item in itens), Decimal("0"))),
+                "hl": round(sum(hl_do_item(item) for item in itens), 4),
+                "itens": [
+                    {
+                        "produto": str(item.get("produto") or "-"),
+                        "descricao": str((cadastro.get(str(item.get("produto") or "")) or {}).get("descricao") or ""),
+                        "quantidade": int(item.get("quantidade") or 0),
+                        "preco": str(item.get("preco") or ""),
+                        "total": float(_item_total(item)),
+                        "hl": hl_do_item(item),
+                        "erro": recusados.get(str(item.get("produto") or ""), ""),
+                    }
+                    for item in itens
+                ],
+            },
+        }
 
     @router.get("/api/admin/pedidos/jobs")
     def listar_meus_pedidos(
@@ -528,7 +665,14 @@ def create_admin_pedidos_router(
             pedido = pedidos[0] if pedidos and isinstance(pedidos[0], Mapping) else {}
             result = job.get("result") if isinstance(job.get("result"), Mapping) else {}
             detail = _pedido_execution_detail(result, pedido)
+            recusados = itens_recusados(job, pedido)
+            falha = erro_do_pedido(situacao_do_pedido(job, pedido, detail), recusados)
+            faltas = sum(item["tipo"] == "estoque" for item in recusados)
+            originais = [{"produto": str(item.get("produto") or ""), "quantidade": int(item.get("quantidade") or 0)} for item in (pedido.get("itens") or []) if isinstance(item, Mapping)]
             jobs.append({
+                "orientacao": falha["orientacao"],
+                # Só vale ajustar quando sobra algum item no pedido.
+                "itens_sem_estoque": faltas if faltas and ajustar_ao_estoque(originais, recusados) else 0,
                 "id": str(job.get("id") or ""),
                 "status": str(job.get("status") or "pending"),
                 "cliente": str(pedido.get("cliente") or "-"),
@@ -537,7 +681,7 @@ def create_admin_pedidos_router(
                 "started_at": job.get("started_at"),
                 "finished_at": job.get("finished_at"),
                 "message": str(result.get("message") or job.get("error") or job.get("failure_reason") or "Aguardando execução."),
-                "detail": detail,
+                "detail": falha.get("erro") or detail,
                 "pode_refazer": _pedido_pode_refazer(job, pedido),
             })
             if len(jobs) >= limit:
@@ -554,6 +698,7 @@ def create_admin_pedidos_router(
     @router.get("/api/admin/pedidos/jobs/{job_id}/refazer")
     def obter_pedido_para_refazer(
         request: Request, job_id: str,
+        sem_estoque: bool = Query(default=False),
         authorization: str | None = Header(default=None),
         x_api_token: str | None = Header(default=None),
         x_admin_token: str | None = Header(default=None),
@@ -578,6 +723,10 @@ def create_admin_pedidos_router(
         _load_authorized_client(dclientes_query_service, filial=filial, cliente=str(original.get("cliente") or ""), escopo=escopo_do_contexto(context))
         itens = original.get("itens") if isinstance(original.get("itens"), list) else []
         limpos = [{"produto": str(item.get("produto") or ""), "quantidade": int(item.get("quantidade") or 0), "preco": str(item.get("preco") or "")} for item in itens if isinstance(item, Mapping)]
+        if sem_estoque:
+            limpos = ajustar_ao_estoque(limpos, itens_recusados(job, original))
+            if not limpos:
+                raise HTTPException(status_code=409, detail="Todos os itens deste pedido estão sem estoque.")
         try:
             grade = cora_estoque_query_service.availability(filial=filial, products=limpos)
         except RuntimeError:
@@ -673,6 +822,16 @@ def create_admin_pedidos_router(
                     detail=(
                         f"Condição {payload.cond_pagto} não é permitida para este cliente. "
                         f"{_payment_condition_message(str(cliente.cond_pag_atual or ''), faixa, True)}"
+                    ),
+                )
+        if payload.operacao == "1" and payload.cond_pagto != "2":
+            condicao = payload.cond_pagto or str(cliente.cond_pag_atual or "").strip()
+            if condicao_fora_da_lista(condicao, _load_promax_conditions_catalog(unidade, promax_jobs_service)["condicoes"]):
+                raise HTTPException(
+                    status_code=422,
+                    detail=(
+                        f"A condição {condicao}{'' if payload.cond_pagto else ', padrão deste cliente,'} não está liberada nesta filial no Promax. "
+                        "Escolha outra condição de pagamento, por exemplo Dinheiro (2), ou peça a correção do cadastro do cliente."
                     ),
                 )
         produtos = [item.produto for item in payload.itens]
@@ -806,7 +965,7 @@ def _filter_values(rows: Sequence[Mapping[str, Any]], key: str) -> list[str]:
 def _group_count_by_day(rows: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
     counts: dict[str, int] = {}
     for row in rows:
-        day = str(row.get("criado_em") or "")[:10]
+        day = str(row.get("dia") or "")
         if len(day) == 10:
             counts[day] = counts.get(day, 0) + 1
     return [{"date": day, "value": value} for day, value in sorted(counts.items())]

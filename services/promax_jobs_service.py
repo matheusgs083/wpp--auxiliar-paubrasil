@@ -1246,6 +1246,7 @@ class PromaxJobsService:
         created_before: datetime | None = None,
         limit: int = 50,
         offset: int = 0,
+        omit_result_catalog: bool = False,
     ) -> list[JobRecord]:
         normalized_statuses = [_job_status(status) for status in statuses] if statuses else []
         normalized_job_types = [
@@ -1272,7 +1273,11 @@ class PromaxJobsService:
         with self._connect() as conn:
             self._ensure_schema(conn)
             with conn.cursor(row_factory=dict_row) as cur:
-                query = sql.SQL("SELECT * FROM {schema}.{jobs}").format(
+                # Cada digitação repete a lista de condições da unidade (~10 KB). Quem
+                # lê muitos jobs dispensa; a segunda coluna "result" prevalece no dict.
+                columns = sql.SQL("*, result #- '{metadata,catalogo}' AS result" if omit_result_catalog else "*")
+                query = sql.SQL("SELECT {columns} FROM {schema}.{jobs}").format(
+                    columns=columns,
                     schema=sql.Identifier(self.schema),
                     jobs=sql.Identifier(JOBS_TABLE),
                 )
