@@ -7,6 +7,7 @@ import re
 from typing import Any, Literal
 
 from fastapi import APIRouter, Header, HTTPException, Query, Request, Response
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from bot_api.services.panel_escopo import exigir_permissao
@@ -20,7 +21,7 @@ from bot_api.services.liga_entrega_operational_maps_service import LigaEntregaOp
 from bot_api.services.liga_entrega_operational_maps_pdf_service import build_liga_entrega_operational_maps_pdf
 from bot_api.services.devolucoes_operacionais_service import build_devolucoes_operacionais_dashboard, list_dsetores_catalog
 from bot_api.services.devolucoes_justificativas_service import devolucao_id, JustificativaConflict
-from bot_api.services.jornada_mapas_indicadores_service import JornadaMapasIndicadoresService, limpar_cache_jornada
+from bot_api.services.jornada_mapas_indicadores_service import ROTINAS_DA_JORNADA, JornadaMapasIndicadoresService, limpar_cache_jornada
 from bot_api.services.entrega_pallets_service import EntregaPalletsService
 from bot_api.services.jornada_mapas_justificativas_service import jornada_mapa_id, JornadaMapaJustificativaConflict
 
@@ -264,17 +265,33 @@ def create_admin_liga_entrega_router(
                 payload = refreshed[1]
         return payload
 
-    def jornada_mapas_source(competencia: str | None) -> dict[str, Any]:
-        selected = str(competencia or "").strip()
-        if not re.fullmatch(r"\d{4}-(0[1-9]|1[0-2])", selected):
-            selected = date.today().strftime("%Y-%m")
+    def jornada_service() -> JornadaMapasIndicadoresService:
         return JornadaMapasIndicadoresService(
             raw_sql_import_service=liga_entrega_raw_sql_import_service,
             justificativas_service=jornada_mapas_justificativas_service,
             pallets_service=entrega_pallets_service,
             frota_service=entrega_frota_service,
             dclientes_query_service=dclientes_query_service,
-        ).build_dashboard(competencia=selected)
+        )
+
+    def jornada_mapas_source(competencia: str | None) -> dict[str, Any]:
+        selected = str(competencia or "").strip()
+        if not re.fullmatch(r"\d{4}-(0[1-9]|1[0-2])", selected):
+            selected = date.today().strftime("%Y-%m")
+        return jornada_service().build_dashboard(competencia=selected)
+
+    def aquecer_jornada(manifests: dict[str, list[dict[str, Any]]]) -> None:
+        """Chegou relatório novo: refaz a tabela do mês dele agora, e não quando alguém abrir."""
+        meses = set()
+        for rotina in ROTINAS_DA_JORNADA:
+            for manifest in manifests.get(rotina) or []:
+                metadata = manifest.get("metadata") or {}
+                meses.add(str(metadata.get("operational_competencia") or metadata.get("competencia") or manifest.get("reference_date") or "")[:7])
+        for mes in sorted((mes for mes in meses if re.fullmatch(r"\d{4}-(0[1-9]|1[0-2])", mes)), reverse=True)[:2]:
+            jornada_service().aquecer(mes)
+
+    if hasattr(liga_entrega_raw_sql_import_service, "ao_importar"):
+        liga_entrega_raw_sql_import_service.ao_importar(aquecer_jornada)
 
     @router.get("/api/admin/liga-entrega/indicadores/jornada-mapas")
     def api_admin_liga_entrega_indicadores_jornada_mapas(
@@ -283,11 +300,14 @@ def create_admin_liga_entrega_router(
         authorization: str | None = Header(default=None),
         x_api_token: str | None = Header(default=None),
         x_admin_token: str | None = Header(default=None),
-    ) -> dict[str, Any]:
+    ) -> Response:
         require_liga_context(request=request, authorization=authorization, x_api_token=x_api_token, x_admin_token=x_admin_token)
         result = jornada_mapas_source(competencia)
         record_security_event(request, channel="api", event_type="admin_liga_indicadores_jornada", decision="allowed", reason=f"mapas={result['summary']['mapas']}")
-        return result
+        # "vehicles" repete as mesmas linhas de "rows"; a tela filtra. Já são tipos
+        # simples, então o JSON sai direto, sem a conversão campo a campo do FastAPI.
+        result.pop("vehicles", None)
+        return JSONResponse(result)
 
     @router.get("/api/admin/liga-entrega/acompanhamento")
     def api_admin_liga_entrega_acompanhamento(

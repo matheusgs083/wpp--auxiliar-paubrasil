@@ -727,6 +727,54 @@
       return `<td class="ops-just grp-start"><div class="input-group input-group-sm"><textarea rows="1" class="form-control jornada-mapa-justificativa" maxlength="5000" data-version="${escapeHtml(current.version || "")}" placeholder="${isOccupation ? "Por que a ocupação ficou assim?" : "Justifique este mapa..."}" aria-label="Justificativa do mapa ${escapeHtml(row.mapa || "")}">${escapeHtml(current.text || "")}</textarea><button type="button" class="btn btn-outline-primary jornada-mapa-salvar" data-key="${escapeHtml(key)}" data-tipo="${isOccupation ? "ocupacao" : "jornada"}" title="Salvar (Enter)"><i class="bi bi-check2"></i><span class="visually-hidden">Salvar</span></button></div>${status}</td>`;
     }
 
+    // Tabelas de mapas: desenhar o mês inteiro de uma vez travava a tela por vários segundos.
+    // Entram OPS_LINHAS_POR_VEZ linhas, e as próximas chegam ao rolar até o fim (ou pelo botão).
+    const OPS_LINHAS_POR_VEZ = 60;
+    const opsTabelas = {};
+
+    function opsDesenharLinhas(tbody, id, rows, linha, colunas, filtro, vazio) {
+      const anterior = opsTabelas[id];
+      anterior?.observador?.disconnect();
+      // Mesmo filtro (ex.: depois de salvar): mantém as linhas que já estavam abertas.
+      const mostrar = anterior?.filtro === filtro ? Math.max(anterior.mostradas, OPS_LINHAS_POR_VEZ) : OPS_LINHAS_POR_VEZ;
+      const tabela = opsTabelas[id] = { tbody, rows, linha, colunas, filtro, mostradas: Math.min(mostrar, rows.length), observador: null };
+      tbody.innerHTML = rows.length
+        ? rows.slice(0, tabela.mostradas).map(linha).join("") + opsRodapeLinhas(id)
+        : `<tr><td colspan="${colunas}" class="text-center text-secondary py-4">${vazio}</td></tr>`;
+      opsAjustarAlturas(tbody);
+      const caixa = tbody.closest(".table-scroll");
+      if (caixa && anterior?.filtro !== filtro) caixa.scrollTop = 0;
+      opsObservarRodape(id);
+    }
+
+    function opsRodapeLinhas(id) {
+      const { rows, mostradas, colunas } = opsTabelas[id];
+      if (mostradas >= rows.length) return "";
+      return `<tr data-ops-rodape><td colspan="${colunas}" class="text-center py-3"><span class="text-secondary small me-2">${mostradas.toLocaleString("pt-BR")} de ${rows.length.toLocaleString("pt-BR")} mapas</span><button class="btn btn-outline-primary btn-sm" type="button" onclick="opsMostrarMais('${id}')">Mostrar mais</button></td></tr>`;
+    }
+
+    function opsMostrarMais(id) {
+      const tabela = opsTabelas[id];
+      const rodape = tabela?.tbody.querySelector("[data-ops-rodape]");
+      if (!rodape) return;
+      tabela.observador?.disconnect();
+      const inicio = tabela.mostradas;
+      tabela.mostradas = Math.min(inicio + OPS_LINHAS_POR_VEZ, tabela.rows.length);
+      // Acrescenta sem refazer as linhas de cima: não perde o texto que ainda não foi salvo.
+      rodape.outerHTML = tabela.rows.slice(inicio, tabela.mostradas).map(tabela.linha).join("") + opsRodapeLinhas(id);
+      opsAjustarAlturas(tabela.tbody);
+      opsObservarRodape(id);
+    }
+
+    function opsObservarRodape(id) {
+      const tabela = opsTabelas[id];
+      const rodape = tabela.tbody.querySelector("[data-ops-rodape]");
+      const caixa = tabela.tbody.closest(".table-scroll");
+      if (!rodape || !caixa || !window.IntersectionObserver) return;
+      tabela.observador = new IntersectionObserver(entradas => { if (entradas.some(entrada => entrada.isIntersecting)) opsMostrarMais(id); }, { root: caixa, rootMargin: "300px 0px" });
+      tabela.observador.observe(rodape);
+    }
+
     function opsMetricCards(cards) {
       return cards.map(([label, value, note]) => `<article class="metric-card" style="display:flex;flex-direction:column;align-items:flex-start;gap:.25rem"><span>${escapeHtml(label)}</span><b>${escapeHtml(value)}</b><small>${escapeHtml(note)}</small></article>`).join("");
     }
@@ -795,7 +843,7 @@
       const pending = rows.filter(row => !row.justificada).length;
       if (E.entregaJornadaMapasStatus) E.entregaJornadaMapasStatus.textContent = rows.length
         ? `${payload.competencia || ""} · ${rows.length} mapa(s) no filtro · 03.11.49.02 + 03.08.05`
-        : ((payload.warnings || ["Nenhum mapa para os filtros selecionados."])[0]);
+        : (payload.warnings?.[0] || "Nenhum mapa para os filtros selecionados.");
       if (E.entregaJornadaMapasCards) E.entregaJornadaMapasCards.innerHTML = opsMetricCards([
         ["Mapas", fmtNumber(rows.length), `${fmtNumber(withJourney.length)} com horário da 03.08.05`],
         ["Jornada média", opsDuration(averageJourney), `${fmtNumber(critical)} crítico(s) · ${fmtNumber(pernoites)} pernoite(s)`],
@@ -803,7 +851,7 @@
         ["Justificativas pendentes", fmtNumber(pending), "preenchimento manual"],
       ]);
       if (!E.entregaJornadaMapasBody) return;
-      E.entregaJornadaMapasBody.innerHTML = rows.map(row => {
+      const linha = row => {
         const journey = row.jornada_min;
         const hasJourney = journey !== null && journey !== undefined;
         const journeyAssessment = opsJourneyAssessment(row);
@@ -841,9 +889,8 @@
           <td class="text-end">${returnCell}</td>
           ${opsJustificationCell(row, "jornada")}
         </tr>`;
-      }).join("") || '<tr><td colspan="16" class="text-center text-secondary py-4">Nenhum mapa para os filtros selecionados.</td></tr>';
-      opsAjustarAlturas(E.entregaJornadaMapasBody);
-      renderOcupacaoVeiculos(payload);
+      };
+      opsDesenharLinhas(E.entregaJornadaMapasBody, "jornada", rows, linha, 16, JSON.stringify([payload.competencia, branch, group, justification, returns, order, de, ate, query]), "Nenhum mapa para os filtros selecionados.");
     }
 
     // Acompanhamento: mapas de um colaborador (motorista ou ajudante) no mês.
@@ -951,6 +998,11 @@
         <div class="table-scroll" style="max-height:min(70vh,720px)"><table class="table table-sm table-hover align-middle mb-0 ops-table"><caption class="visually-hidden">Mapas de ${escapeHtml(pessoa.nome)} no mês</caption><thead><tr><th>Data</th><th class="text-center">VUC</th><th>Placa</th><th class="text-end">Ocupação (CX)</th><th class="text-end">Qtd. entregas</th><th class="text-center">Jornada prevista</th><th class="text-center">Jornada realizada</th><th>Anomalia</th><th>Mapa</th><th>Op</th><th>Rota</th></tr></thead><tbody>${linhas}</tbody></table></div>`;
     }
 
+    // Mapas com placa e alguma ocupação (pallets ou peso).
+    function opsVeiculos(payload) {
+      return (Array.isArray(payload?.rows) ? payload.rows : []).filter(row => String(row.placa || "").trim() && (row.pallets ?? row.ocupacao_percentual ?? null) !== null);
+    }
+
     function renderOcupacaoVeiculos(payload = {}) {
       const branch = String(E.entregaOcupacaoVeiculosFilial?.value || "").toUpperCase();
       const group = entregaGrupoSelecionado("entregaOcupacaoVeiculosGrupo");
@@ -964,7 +1016,7 @@
       const matches = value => ({ maior: value > threshold, maior_igual: value >= threshold, menor: value < threshold, menor_igual: value <= threshold, igual: Math.abs(value - threshold) < .005 }[comparison] ?? true);
       // Ocupação por pallets (03.02.37 com itens ÷ capacidade do caminhão); sem itens, o peso da 03.08.05.
       const occupationOf = row => row.ocupacao_pallets_pct !== null && row.ocupacao_pallets_pct !== undefined ? Number(row.ocupacao_pallets_pct) : (row.ocupacao_percentual !== null && row.ocupacao_percentual !== undefined ? Number(row.ocupacao_percentual) : null);
-      const rows = (Array.isArray(payload.vehicles) ? payload.vehicles : []).filter(row => {
+      const rows = opsVeiculos(payload).filter(row => {
         const occupation = occupationOf(row);
         const text = [row.placa, row.mapa, row.rota, row.data, row.filial, row.caminhao_descricao].join(" ").toLocaleLowerCase("pt-BR");
         return (!branch || String(row.filial || "").toUpperCase() === branch)
@@ -1002,7 +1054,7 @@
       ]);
       if (E.entregaOcupacaoVeiculosLegenda) (E.entregaOcupacaoVeiculosLegenda.querySelector(".ops-legenda-itens") || E.entregaOcupacaoVeiculosLegenda).innerHTML = `<span>Ocupação:</span><span class="ops-val ok">na meta ou acima</span><span class="ops-val warn">até 10 p.p. abaixo</span><span class="ops-val bad">mais de 10 p.p. abaixo</span><span class="ops-val neutral">sem capacidade ou sem itens</span>`;
       if (!E.entregaOcupacaoVeiculosBody) return;
-      E.entregaOcupacaoVeiculosBody.innerHTML = rows.map(row => {
+      const linha = row => {
         const hasPallets = row.pallets !== null && row.pallets !== undefined;
         const hasCapacity = Boolean(row.capacidade_pallets);
         const tone = toneOf(row);
@@ -1034,8 +1086,8 @@
           <td class="text-end">${meta ? `${escapeHtml(fmt(meta))}%` : '<span class="text-secondary">—</span>'}</td>
           ${opsJustificationCell(row, "ocupacao")}
         </tr>`;
-      }).join("") || '<tr><td colspan="10" class="text-center text-secondary py-4">Nenhum veículo atende aos filtros de ocupação.</td></tr>';
-      opsAjustarAlturas(E.entregaOcupacaoVeiculosBody);
+      };
+      opsDesenharLinhas(E.entregaOcupacaoVeiculosBody, "ocupacao", rows, linha, 10, JSON.stringify([payload.competencia, branch, group, comparison, threshold, justification, order, de, ate, query]), "Nenhum veículo atende aos filtros de ocupação.");
     }
 
     function entregaFrotaOperacoes() {
@@ -1046,7 +1098,7 @@
     function entregaFrotaPlacasSemCadastro(operation) {
       const registered = new Set((state.entregaFrota?.caminhoes || []).filter(item => String(item.filial || "").toUpperCase() === operation).map(item => String(item.placa || "").toUpperCase()));
       const seen = new Map();
-      (Array.isArray(state.ligaJornadaMapas?.vehicles) ? state.ligaJornadaMapas.vehicles : []).forEach(row => {
+      opsVeiculos(state.ligaJornadaMapas).forEach(row => {
         const placa = String(row.placa || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
         if (String(row.filial || "").toUpperCase() !== operation || !placa || registered.has(placa)) return;
         seen.set(placa, (seen.get(placa) || 0) + 1);
@@ -1299,6 +1351,7 @@
         const query = competencia ? `?competencia=${encodeURIComponent(competencia)}` : "";
         state.ligaJornadaMapas = await fetchEntregaCached(`jornada:${competencia || "atual"}`, `${CONFIG.endpoints.ligaEntrega.jornadaMapas}${query}`, { force }) || {};
         renderJornadaMapas(state.ligaJornadaMapas);
+        renderOcupacaoVeiculos(state.ligaJornadaMapas);
         if (!silent) addLog("Jornada por mapa atualizada.", "ok");
       } catch (err) {
         if (E.entregaJornadaMapasStatus) E.entregaJornadaMapasStatus.textContent = `Falha ao carregar jornada por mapa: ${err.message}`;
@@ -1373,7 +1426,7 @@
       const summary = payload.summary || {};
       if (E.entregaMapasMensaisStatus) E.entregaMapasMensaisStatus.textContent = rows.length ? `${payload.competencia || ""} · ${summary.mapas || 0} mapa(s) · ${summary.cidades || 0} cidade(s)` : ((payload.warnings || ["Nenhum lote mensal importado."])[0]);
       if (E.entregaMapasMensaisCards) E.entregaMapasMensaisCards.innerHTML = `<article class="metric-card" style="display:flex;flex-direction:column;align-items:flex-start;gap:.25rem"><span>Mapas</span><b>${Number(summary.mapas || 0).toLocaleString("pt-BR")}</b><small>lote mensal 03.11.49.02</small></article><article class="metric-card" style="display:flex;flex-direction:column;align-items:flex-start;gap:.25rem"><span>Cidades</span><b>${Number(summary.cidades || 0).toLocaleString("pt-BR")}</b><small>cidades vinculadas aos mapas</small></article>${rows.length ? "" : '<article class="metric-card" style="display:flex;flex-direction:column;align-items:flex-start;gap:.25rem"><span>Atualização</span><b class="text-warning">Pendente</b><small>Aguardando o lote mensal no SQL.</small></article>'}`;
-      if (E.entregaMapasMensaisBody) E.entregaMapasMensaisBody.innerHTML = rows.map(row => `<tr><td>${escapeHtml(row.filial || "-")}</td><td>${escapeHtml(row.mapa || "-")}</td><td>${escapeHtml(row.cidade || "-")}</td><td>${escapeHtml(formatDate(row.data) || row.data || "-")}</td></tr>`).join("") || '<tr><td colspan="4" class="text-center text-secondary py-4">Nenhum lote mensal importado ainda.</td></tr>';
+      if (E.entregaMapasMensaisBody) opsDesenharLinhas(E.entregaMapasMensaisBody, "mensais", rows, row => `<tr><td>${escapeHtml(row.filial || "-")}</td><td>${escapeHtml(row.mapa || "-")}</td><td>${escapeHtml(row.cidade || "-")}</td><td>${escapeHtml(formatDate(row.data) || row.data || "-")}</td></tr>`, 4, String(payload.competencia || ""), "Nenhum lote mensal importado ainda.");
     }
 
     async function syncMapasMensais({ silent = true, force = false } = {}) {

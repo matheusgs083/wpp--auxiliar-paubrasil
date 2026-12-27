@@ -263,3 +263,53 @@ def test_consultas_simultaneas_montam_a_tabela_uma_vez_so():
         assert montagens == ["2026-12"]
     finally:
         modulo.limpar_cache_jornada()
+
+
+def test_jornada_vencida_responde_na_hora_e_refaz_por_tras(monkeypatch):
+    from threading import Event
+
+    from bot_api.services import jornada_mapas_indicadores_service as modulo
+
+    modulo.limpar_cache_jornada()
+    raw = FakeRawSqlComMarca({"030805_LIGA": [_linha_030805()]})
+    service = modulo.JornadaMapasIndicadoresService(raw_sql_import_service=raw)
+    service.build_dashboard(competencia="2026-11")
+    leituras = raw.leituras
+    liberar, refeita = Event(), Event()
+    montar = service._montar_base
+
+    def montagem_lenta(comp):
+        assert liberar.wait(5)
+        base = montar(comp)
+        refeita.set()
+        return base
+
+    monkeypatch.setattr(service, "_montar_base", montagem_lenta)
+    monkeypatch.setattr(modulo, "CACHE_SEGUNDOS", 0)
+    # A montagem está presa: se a consulta esperasse por ela, o teste travaria aqui.
+    assert len(service.build_dashboard(competencia="2026-11")["rows"]) == 1
+    assert raw.leituras == leituras
+    liberar.set()
+    assert refeita.wait(5)
+    assert raw.leituras > leituras
+
+
+def test_importacao_deixa_a_jornada_pronta():
+    from bot_api.routes.admin_liga_entrega import create_admin_liga_entrega_router
+    from bot_api.services import jornada_mapas_indicadores_service as modulo
+    from bot_api.tests.test_permissoes_painel import ADMIN, cliente
+
+    modulo.limpar_cache_jornada()
+    raw = FakeRawSqlComMarca({"030805_LIGA": [_linha_030805()]})
+    avisar = []
+    raw.ao_importar = avisar.append
+    client = cliente(create_admin_liga_entrega_router, ADMIN, liga_entrega_raw_sql_import_service=raw)
+    avisar[0]({"1706_BI_INDICADORES": [{"metadata": {"competencia": "2026-11"}}]})
+    assert raw.leituras == 0
+    avisar[0]({"030805_LIGA": [{"metadata": {"competencia": "2026-11"}}]})
+    leituras = raw.leituras
+    assert leituras > 0
+    resposta = client.get("/api/admin/liga-entrega/indicadores/jornada-mapas?competencia=2026-11")
+    assert resposta.status_code == 200
+    assert raw.leituras == leituras
+    assert len(resposta.json()["rows"]) == 1 and "vehicles" not in resposta.json()

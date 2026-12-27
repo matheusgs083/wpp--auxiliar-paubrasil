@@ -5,7 +5,7 @@ from datetime import date, datetime, timedelta
 from functools import lru_cache
 import logging
 import re
-from threading import Lock
+from threading import Lock, Thread
 from time import monotonic
 import unicodedata
 from pathlib import Path
@@ -44,6 +44,10 @@ def _normalizar_texto(texto: str) -> str:
     return "".join(char for char in decomposto if unicodedata.category(char) != "Mn").casefold().replace(" ", "").replace("_", "").replace(".", "")
 
 
+# Competências sendo refeitas em segundo plano, para não disparar a mesma duas vezes.
+_REFAZENDO: set[str] = set()
+
+
 def limpar_cache_jornada() -> None:
     with _CACHE_LOCK:
         _CACHE_BASE.clear()
@@ -75,33 +79,65 @@ class JornadaMapasIndicadoresService:
         cada chamada, então um motivo salvo aparece na hora.
         """
         comp = str(competencia or "").strip()
-        base = self._base_em_cache(comp, self._assinatura(comp))
-        if base is None:
-            with _MONTAGEM_LOCK:
-                # Outra consulta pode ter montado a tabela durante a espera.
-                assinatura = self._assinatura(comp)
-                base = self._base_em_cache(comp, assinatura)
-                if base is None:
-                    inicio = monotonic()
-                    base = self._montar_base(comp)
-                    duracao = monotonic() - inicio
-                    if duracao > 2:
-                        LOGGER.warning("Jornada %s montada em %.1fs (%s mapas).", comp, duracao, len(base[0]))
-                    if assinatura is not None:
-                        with _CACHE_LOCK:
-                            _CACHE_BASE[comp] = (monotonic(), assinatura, base[0], base[1])
+        base = self._base_pronta(comp)
         rows = [dict(row) for row in base[0]]
         return self._finalizar(comp, rows, list(base[1]))
 
+    def aquecer(self, competencia: str) -> None:
+        """Deixa a tabela pronta logo depois da importação, antes de alguém abrir a tela."""
+        self._base_pronta(str(competencia or "").strip(), refazer_vencida=True)
+
+    def _base_pronta(self, comp: str, *, refazer_vencida: bool = False) -> tuple[list[dict[str, Any]], list[str]]:
+        base, vencida = self._base_em_cache(comp, self._assinatura(comp))
+        if base is not None and vencida and not refazer_vencida:
+            # Nada foi reimportado: só os cadastros podem ter mudado. Entrega a
+            # tabela que já existe e refaz por trás, sem fazer a pessoa esperar.
+            self._refazer_por_tras(comp)
+            return base
+        if base is not None and not vencida:
+            return base
+        with _MONTAGEM_LOCK:
+            # Outra consulta pode ter montado a tabela durante a espera.
+            assinatura = self._assinatura(comp)
+            base, vencida = self._base_em_cache(comp, assinatura)
+            if base is None or vencida:
+                inicio = monotonic()
+                base = self._montar_base(comp)
+                duracao = monotonic() - inicio
+                if duracao > 2:
+                    LOGGER.warning("Jornada %s montada em %.1fs (%s mapas).", comp, duracao, len(base[0]))
+                if assinatura is not None:
+                    with _CACHE_LOCK:
+                        _CACHE_BASE[comp] = (monotonic(), assinatura, base[0], base[1])
+        return base
+
+    def _refazer_por_tras(self, comp: str) -> None:
+        with _CACHE_LOCK:
+            if comp in _REFAZENDO:
+                return
+            _REFAZENDO.add(comp)
+
+        def refazer() -> None:
+            try:
+                self.aquecer(comp)
+            except Exception:
+                LOGGER.exception("Falha ao refazer a jornada %s em segundo plano.", comp)
+            finally:
+                with _CACHE_LOCK:
+                    _REFAZENDO.discard(comp)
+
+        Thread(target=refazer, name=f"jornada-{comp}", daemon=True).start()
+
     @staticmethod
-    def _base_em_cache(comp: str, assinatura: Any) -> tuple[list[dict[str, Any]], list[str]] | None:
+    def _base_em_cache(comp: str, assinatura: Any) -> tuple[tuple[list[dict[str, Any]], list[str]] | None, bool]:
+        """(tabela guardada, passou da validade). Sem tabela para esta importação, ``(None, False)``."""
         if assinatura is None:
-            return None
+            return None, False
         with _CACHE_LOCK:
             cached = _CACHE_BASE.get(comp)
-        if cached and cached[1] == assinatura and monotonic() - cached[0] < CACHE_SEGUNDOS:
-            return cached[2], cached[3]
-        return None
+        if cached and cached[1] == assinatura:
+            return (cached[2], cached[3]), monotonic() - cached[0] >= CACHE_SEGUNDOS
+        return None, False
 
     def _assinatura(self, comp: str) -> Any:
         """Marca da última importação das rotinas da jornada, ou None sem cache."""

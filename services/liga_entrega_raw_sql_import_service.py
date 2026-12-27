@@ -3,6 +3,7 @@ from __future__ import annotations
 import csv
 import io
 import json
+import logging
 import re
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -11,6 +12,8 @@ from typing import Any, Callable, Iterable
 
 import psycopg
 from psycopg import sql
+
+logger = logging.getLogger(__name__)
 
 
 # A 03.02.37 com itens tem 117 colunas e uma linha por produto. O painel lê o
@@ -93,6 +96,11 @@ class LigaEntregaRawSqlImportService:
         self._pending = False
         self._pending_manifests: dict[str, list[dict[str, Any]]] = {}
         self._post_import_callback = post_import_callback
+        self._ao_importar: list[Callable[[dict[str, list[dict[str, Any]]]], None]] = []
+
+    def ao_importar(self, funcao: Callable[[dict[str, list[dict[str, Any]]]], None]) -> None:
+        """Registra o que deve rodar depois de cada lote (ex.: deixar uma tela pronta)."""
+        self._ao_importar.append(funcao)
 
     def set_post_import_callback(
         self,
@@ -136,6 +144,11 @@ class LigaEntregaRawSqlImportService:
                     # A reconstrução é complementar: nunca reverta uma carga
                     # SQL já confirmada por causa de falha no snapshot.
                     pass
+            for funcao in list(self._ao_importar):
+                try:
+                    funcao(manifests)
+                except Exception:
+                    logger.exception("Falha ao preparar tela depois da importação SQL.")
 
     def _connect(self) -> psycopg.Connection[Any]:
         if not self.database_url:
