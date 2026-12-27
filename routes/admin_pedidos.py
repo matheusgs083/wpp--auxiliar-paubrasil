@@ -754,7 +754,7 @@ def create_admin_pedidos_router(
         x_admin_token: str | None = Header(default=None),
     ) -> dict[str, Any]:
         context = context_for_pedidos(request, authorization, x_api_token, x_admin_token)
-        if payload.operacao == "2" and not tem_permissao(context, "pedidos_excecoes"):
+        if payload.operacao == "2" and not tem_permissao(context, "pedidos_bonificacao"):
             record_security_event(request, channel="api", event_type="admin_pedidos_create", decision="denied", reason=f"bonificacao_sem_permissao;filial={payload.filial};cliente={payload.cliente}")
             raise HTTPException(status_code=403, detail="Seu usuário não tem permissão para digitar bonificação.")
         filial = str(payload.filial)
@@ -899,14 +899,13 @@ def create_admin_pedidos_router(
 def _bloqueio_payload(config: Mapping[str, Any], context: Mapping[str, Any]) -> dict[str, Any]:
     """Situação do horário de bloqueio para quem está logado.
 
-    Administradores e quem tem ``pedidos_excecoes`` não são bloqueados: o
+    Administradores e quem tem ``pedidos_fora_horario`` não são bloqueados: o
     escritório ainda pode lançar um pedido urgente depois do horário.
     """
-    excecoes = tem_permissao(context, "pedidos_excecoes")
     return {
         **situacao_bloqueio(str(config.get("horario_bloqueio") or ""), horario_abertura=str(config.get("horario_abertura") or "")),
-        "pode_ignorar_bloqueio": excecoes,
-        "pode_bonificar": excecoes,
+        "pode_ignorar_bloqueio": tem_permissao(context, "pedidos_fora_horario"),
+        "pode_bonificar": tem_permissao(context, "pedidos_bonificacao"),
     }
 
 

@@ -50,7 +50,10 @@
     }
 
     function renderLigaRulesEditor(rulesByOperation) {
-      const operation = entregaOperacaoValida(state.ligaEntregaRulesOperation);
+      const operacoes = ENTREGA_OPERACOES.filter(([code]) => ligaOperacaoLiberada(code));
+      if (!operacoes.length) return '<div class="p-4 text-secondary">Seu usuário está sem operação marcada.</div>';
+      const escolhida = entregaOperacaoValida(state.ligaEntregaRulesOperation);
+      const operation = ligaOperacaoLiberada(escolhida) ? escolhida : operacoes[0][0];
       const rule = rulesByOperation[operation] || {};
       const metas = rule.metas || {};
       const indicadores = rule.indicadores || {};
@@ -67,7 +70,7 @@
       return `<div class="p-3 p-md-4 liga-rules-editor">
         <div class="d-flex flex-wrap justify-content-between align-items-start gap-3 mb-4">
           <div><h3 class="h5 mb-1">Regras da Liga</h3><div class="text-secondary small">Regras válidas somente para a competência selecionada: <b>${escapeHtml(competencia || "não definida")}</b>.</div></div>
-          <div class="btn-group flex-wrap" role="group" aria-label="Operação das regras">${ENTREGA_OPERACOES.map(([code, label]) => `<button type="button" class="btn btn-sm ${operation === code ? "btn-primary" : "btn-outline-primary"} liga-rules-operation" data-liga-rules-operation="${code}">${label}</button>`).join("")}</div>
+          <div class="btn-group flex-wrap" role="group" aria-label="Operação das regras">${operacoes.map(([code, label]) => `<button type="button" class="btn btn-sm ${operation === code ? "btn-primary" : "btn-outline-primary"} liga-rules-operation" data-liga-rules-operation="${code}">${label}</button>`).join("")}</div>
         </div>
         <div class="alert alert-info small py-2 mb-3"><b>Operação em edição: ${name}.</b> As regras das outras operações e dos outros meses não serão alteradas.</div>
         <section class="border rounded-3 p-3 mb-3"><h4 class="h6 mb-1">Indicadores que valem neste mês</h4><p class="small text-secondary mb-3">Desative o que não deve compor a nota. É preciso manter ao menos um indicador ativo.</p><div class="row g-2">${toggle("devolucao", "Devolução", "Percentual de devoluções")}${toggle("tml", "TML / saída", "Saída dentro do horário configurado")}${toggle("km", "Desvio de KM", "KM realizado acima do previsto")}</div></section>
@@ -118,8 +121,13 @@
 
     function renderLigaEntregaDashboard(items = [], summary = {}) {
       const dashboard = state.ligaEntregaDashboard || {};
-      const dashSummary = dashboard.summary || {};
-      const operacao = dashboard.operacao || {};
+      // Os cartões acompanham o grupo ou a operação escolhida no filtro.
+      const filtros = state.ligaEntregaFilters || {};
+      const resumos = dashboard.resumos || {};
+      const resumo = filtros.filial ? (resumos.operacoes || {})[filtros.filial] : filtros.grupo ? (resumos.grupos || {})[filtros.grupo] : resumos.total;
+      const dashSummary = { ...(dashboard.summary || {}), ...(resumo || {}) };
+      const operacao = resumo || dashboard.operacao || {};
+      const metasDoFiltro = ((dashboard.regras_operacao || {})[filtros.filial] || {}).metas || dashboard.metas || {};
       const rankings = dashboard.rankings || {};
       const motoristas = Array.isArray(rankings.motoristas) ? rankings.motoristas : [];
       const ajudantes = Array.isArray(rankings.ajudantes) ? rankings.ajudantes : [];
@@ -147,8 +155,8 @@
           ["Motoristas", fmtNum(eligibleDrivers), `${fmtNum(activeDrivers)} ativos • ${fmtNum(registeredDrivers)} cadastrados`],
           ["Entregas", fmtNum(operacao.entregas), "PDVs únicos/0805"],
           ["Devolução", fmtPct(operacao.devolucao_pct), `${fmtNum(dashSummary.devolucoes)} ativa(s)`],
-          ["Saída", fmtPct(operacao.saida_pct), `meta até ${(dashboard.metas || {}).saida || "07:30"}`],
-          ["Desvio KM", fmtPct(operacao.km_desv), `${fmtNum((dashboard.expurgos || {}).counts && (((dashboard.expurgos || {}).counts.km || 0) + ((dashboard.expurgos || {}).counts.dispersao || 0)))} expurgo(s) de KM`],
+          ["Saída", fmtPct(operacao.saida_pct), `meta até ${metasDoFiltro.saida || "07:30"}`],
+          ["Desvio KM", fmtPct(operacao.km_desv), `${fmtNum(dashSummary.expurgos_km)} expurgo(s) de KM`],
           ["Expurgos", fmtNum(dashSummary.expurgos), `${fmtNum(dashSummary.devolucoes_expurgadas)} devolução(ões)`]
         ].map(([label, value, sub]) => `
           <article class="recolha-dashboard-card">
@@ -211,6 +219,9 @@
       const dashboard = state.ligaEntregaDashboard || {};
       const query = new URLSearchParams({ view: normalizedView });
       if (dashboard.competencia) query.set("competencia", dashboard.competencia);
+      const { grupo, filial } = state.ligaEntregaFilters || {};
+      if (grupo) query.set("grupo", grupo);
+      if (filial) query.set("filial", filial);
       const headers = {};
       if (state.tokens.api) headers["x-api-token"] = state.tokens.api;
       if (state.tokens.admin) headers["x-admin-token"] = state.tokens.admin;
@@ -301,11 +312,17 @@
       return `<div class="liga-coverage-calendar-shell"><div class="liga-coverage-calendar-heading"><div><span class="liga-coverage-calendar-eyebrow"><i class="bi bi-calendar3" aria-hidden="true"></i> Planejamento de rotas</span><h3>${escapeHtml(new Intl.DateTimeFormat("pt-BR", { month: "long", year: "numeric" }).format(new Date(year, month - 1, 1)))}</h3></div><div class="liga-coverage-calendar-legend" aria-label="Legenda"><span><i class="bi bi-check-circle-fill is-complete" aria-hidden="true"></i>Cobertura completa</span><span><i class="bi bi-exclamation-triangle-fill is-pending" aria-hidden="true"></i>Pendente da 03.08.05</span></div></div><p class="liga-coverage-calendar-help">Selecione um dia para visualizar as rotas planejadas e a situação de cada mapa.</p><div class="liga-coverage-calendar-weekdays" aria-hidden="true"><span>Seg</span><span>Ter</span><span>Qua</span><span>Qui</span><span>Sex</span><span>Sáb</span><span>Dom</span></div><div class="liga-coverage-calendar-grid">${cells.join("")}</div></div>`;
     }
 
+    function ligaLinhaNoFiltro(row) {
+      const { grupo, filial } = state.ligaEntregaFilters || {};
+      return (!filial || String(row.filial || "") === filial) && entregaOperacaoNoGrupo(row.filial, grupo);
+    }
+
     function openLigaCoberturaDay(date) {
       const dashboard = state.ligaEntregaDashboard || {};
-      const routes = (Array.isArray(dashboard.rotas) ? dashboard.rotas : []).filter(route => String(route.data || "") === String(date || ""));
+      const filtros = state.ligaEntregaFilters || {};
+      const routes = (Array.isArray(dashboard.rotas) ? dashboard.rotas : []).filter(route => String(route.data || "") === String(date || "") && ligaLinhaNoFiltro(route));
       const team = Array.isArray(dashboard.equipe) ? dashboard.equipe : [];
-      const coverage = (Array.isArray(dashboard.cobertura) ? dashboard.cobertura : []).find(row => String(row.data || "") === String(date || "")) || {};
+      const coverage = (filtros.grupo || filtros.filial || !Array.isArray(dashboard.cobertura) ? [] : dashboard.cobertura).find(row => String(row.data || "") === String(date || "")) || {};
       const modal = document.getElementById("ligaCoberturaCalendarModal");
       if (!modal || !window.bootstrap) return;
       const driverName = code => (team.find(person => String(person.cod || "") === String(code || "")) || {}).nome || code || "—";
@@ -397,9 +414,19 @@
           const good = valid && (higherIsBetter ? Number(value) >= meta : Number(value) <= meta);
           return `<span class="liga-kpi ${valid ? (good ? "good" : "bad") : ""}"><b>${pct(value)}</b>${detail ? `<small>${escapeHtml(detail)}</small>` : ""}</span>`;
         };
-        const prizes = role === "motoristas" ? [700, 600, 500, 450, 400, 350, 300, 300, 250, 250, 250, "BRINDE", "BRINDE", "BRINDE", "BRINDE", "BRINDE", "BRINDE"] : [500, 400, 350, 300, 250, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 150, 150, "BRINDE", "BRINDE", "BRINDE", "BRINDE", "BRINDE", "BRINDE", "BRINDE", "BRINDE", "BRINDE", "BRINDE", "BRINDE", "BRINDE"];
-        const prize = pos => { const value = pos ? prizes[Number(pos) - 1] : null; return value === "BRINDE" ? '<span class="liga-prize gift"><i class="bi bi-gift-fill me-1"></i>Brinde</span>' : value ? `<span class="liga-prize">R$ ${fmt(value)}</span>` : '<span class="text-secondary">—</span>'; };
-        return `<div class="table-scroll"><table class="table table-sm table-hover align-middle mb-0 liga-ranking-table"><thead><tr><th># <i class="bi bi-caret-up-fill text-warning"></i></th><th>Colaborador</th><th>Filial</th><th class="text-end">Rotas</th><th class="text-end">Devolução<span class="sub">≤${(dashboard.metas || {}).devol || 1.4}%</span></th><th class="text-end">Saída ≤${(dashboard.metas || {}).saida || "07:30"}<span class="sub">≥${(dashboard.metas || {}).saida_pct || 90}%</span></th><th class="text-end">Desvio KM<span class="sub">≤${(dashboard.metas || {}).km || 10}%</span></th><th class="text-end">Total</th><th class="text-end">Prêmio</th></tr></thead><tbody>${filter(rows.filter(row => String(row.status || "ativo") === "ativo")).map(row => { const pos = Number(row.pos || 0); const medal = pos ? `${pos}º` : "—"; const score = Math.max(0, Math.min(100, Number(row.total || 0))); const active = row.indicadores_ativos || {}; const devDetail = row.devolucao_base === "hl" ? `${fmt(row.devol_hl)} HL/${fmt(row.entregas_hl)} HL` : `${fmt(row.devol)}/${fmt(row.entregas)}`; return `<tr class="${pos ? `top-${pos}` : ""}"><td><span class="liga-rank ${pos && pos <= 3 ? "top" : ""}">${medal}</span></td><td><button type="button" class="btn btn-link p-0 liga-person-name liga-person-detail" data-liga-person="${escapeHtml(row.cod || "")}">${escapeHtml(row.nome || row.cod || "-")}</button></td><td>${escapeHtml(row.filial || "-")}</td><td class="text-end"><b>${fmt(row.rotas)}</b></td><td class="text-end">${metric(row.pdev, Number((dashboard.metas || {}).devol || 1.4), false, devDetail, active.devol !== false)}</td><td class="text-end">${metric(row.psaida, Number((dashboard.metas || {}).saida_pct || 90), true, "", active.saida !== false)}</td><td class="text-end">${metric(row.km_desv, Number((dashboard.metas || {}).km || 10), false, "", active.km !== false)}</td><td class="text-end"><span class="liga-score-wrap"><span class="liga-score-bar ${pos === 1 ? "gold" : ""}"><i style="width:${score}%"></i></span><span class="liga-score">${fmt(row.total)}</span></span></td><td class="text-end">${prize(row.pos)}</td></tr>`; }).join("") || '<tr><td colspan="9" class="text-center text-secondary py-4">Nenhum colaborador para este filtro.</td></tr>'}</tbody></table></div>`;
+        const prize = row => ligaPremioTexto(row.pos ? ((dashboard.premios || {})[row.grupo]?.[role] || [])[Number(row.pos) - 1] : 0);
+        const regraDe = row => (dashboard.regras_operacao || {})[entregaOperacaoChave(row.filial)]?.metas || dashboard.metas || {};
+        // Uma tabela por grupo: a posição e o prêmio recomeçam em cada um.
+        const visiveis = filter(rows.filter(row => String(row.status || "ativo") === "ativo"));
+        const porGrupo = new Map();
+        visiveis.forEach(row => { const [codigo, nome] = ligaGrupoDaOperacao(row.filial); if (!porGrupo.has(codigo || nome)) porGrupo.set(codigo || nome, { nome, linhas: [] }); porGrupo.get(codigo || nome).linhas.push(row); });
+        const tabela = linhas => {
+        const meta = (campo, padrao) => { const valores = [...new Set(linhas.map(row => regraDe(row)[campo] ?? padrao))]; return valores.length === 1 ? valores[0] : null; };
+        const cabecalho = (sinal, valor, unidade = "") => valor === null ? "meta por operação" : `${sinal}${valor}${unidade}`;
+        return `<div class="table-scroll"><table class="table table-sm table-hover align-middle mb-0 liga-ranking-table"><thead><tr><th># <i class="bi bi-caret-up-fill text-warning"></i></th><th>Colaborador</th><th>Filial</th><th class="text-end">Rotas</th><th class="text-end">Devolução<span class="sub">${cabecalho("≤", meta("devol", 1.4), "%")}</span></th><th class="text-end">Saída ${cabecalho("≤", meta("saida", "07:30"))}<span class="sub">${cabecalho("≥", meta("saida_pct", 90), "%")}</span></th><th class="text-end">Desvio KM<span class="sub">${cabecalho("≤", meta("km", 10), "%")}</span></th><th class="text-end">Total</th><th class="text-end">Prêmio</th></tr></thead><tbody>${linhas.map(row => { const metas = regraDe(row); const pos = Number(row.pos || 0); const medal = pos ? `${pos}º` : "—"; const score = Math.max(0, Math.min(100, Number(row.total || 0))); const active = row.indicadores_ativos || {}; const devDetail = row.devolucao_base === "hl" ? `${fmt(row.devol_hl)} HL/${fmt(row.entregas_hl)} HL` : `${fmt(row.devol)}/${fmt(row.entregas)}`; return `<tr class="${pos ? `top-${pos}` : ""}"><td><span class="liga-rank ${pos && pos <= 3 ? "top" : ""}">${medal}</span></td><td><button type="button" class="btn btn-link p-0 liga-person-name liga-person-detail" data-liga-person="${escapeHtml(row.cod || "")}">${escapeHtml(row.nome || row.cod || "-")}</button></td><td>${escapeHtml(row.filial || "-")}</td><td class="text-end"><b>${fmt(row.rotas)}</b></td><td class="text-end">${metric(row.pdev, Number(metas.devol ?? 1.4), false, devDetail, active.devol !== false)}</td><td class="text-end">${metric(row.psaida, Number(metas.saida_pct ?? 90), true, "", active.saida !== false)}</td><td class="text-end">${metric(row.km_desv, Number(metas.km ?? 10), false, "", active.km !== false)}</td><td class="text-end"><span class="liga-score-wrap"><span class="liga-score-bar ${pos === 1 ? "gold" : ""}"><i style="width:${score}%"></i></span><span class="liga-score">${fmt(row.total)}</span></span></td><td class="text-end">${prize(row)}</td></tr>`; }).join("") || '<tr><td colspan="9" class="text-center text-secondary py-4">Nenhum colaborador para este filtro.</td></tr>'}</tbody></table></div>`;
+        };
+        if (!porGrupo.size) return tabela([]);
+        return [...porGrupo.values()].map(grupo => `<h3 class="h6 fw-bold px-3 pt-3 mb-2">${escapeHtml(grupo.nome)} <span class="text-secondary fw-normal small">${grupo.linhas.length} na lista</span></h3>${tabela(grupo.linhas)}`).join("");
       };
       let content = "";
       if (view === "motoristas" || view === "ajudantes") content = personRows(Array.isArray(rankings[view]) ? rankings[view] : [], view);
@@ -420,11 +447,12 @@
         const candidateCard = candidates.length ? `<details class="liga-roster-candidates mb-3"><summary><i class="bi bi-person-plus me-1"></i>Encontrados nos relatórios, fora da Liga <span class="badge text-bg-info ms-1">${candidates.length}</span></summary><div class="row g-2 mt-1">${candidates.map(item => `<div class="col-xl-4 col-md-6"><div class="border rounded p-2 h-100 d-flex align-items-center justify-content-between gap-2"><div class="text-truncate"><div class="small fw-semibold text-uppercase">${escapeHtml(item.funcao || "-")} · ${escapeHtml(item.filial || "-")}</div><div class="text-truncate" title="${escapeHtml(item.nome || "-")}">${escapeHtml(item.nome || "-")}</div><small class="text-secondary">Código ${escapeHtml(ligaCodigoPromax(item.cod) || "-")}</small></div><button type="button" class="btn btn-sm btn-primary flex-shrink-0 liga-roster-add" data-roster-cod="${escapeHtml(item.cod || "")}" data-roster-nome="${escapeHtml(item.nome || "")}" data-roster-filial="${escapeHtml(item.filial || "")}" data-roster-funcao="${escapeHtml(item.funcao || "")}">Adicionar</button></div></div>`).join("")}</div></details>` : "";
         content = `${candidateCard}<div class="liga-team-pending"><small>${pendingCount ? `${pendingCount} alteração(ões) pendente(s). Revise a equipe antes de gravar.` : "Altere os status livremente; nada será sincronizado até você salvar."}</small><button type="button" class="btn btn-primary btn-sm liga-team-save" ${pendingCount ? "" : "disabled"}><i class="bi bi-floppy me-1"></i>Salvar alterações${pendingCount ? ` (${pendingCount})` : ""}</button></div>${table('<th>Função</th><th>Colaborador</th><th>Filial</th><th>Status</th><th>Expurgos</th><th>Código</th>', rows)}`;
       }
-      if (view === "cobertura") content = renderLigaCoberturaCalendar(coverage, routes, dashboard.competencia);
+      if (view === "cobertura") content = renderLigaCoberturaCalendar(branch || group ? [] : coverage, routes.filter(ligaLinhaNoFiltro), dashboard.competencia);
+      if (view === "premios") content = renderLigaPremios(dashboard);
       if (view === "regras") content = renderLigaRulesEditor(dashboard.regras_operacao || state.ligaEntregaRules || {});
-      const tabs = [["motoristas","Motoristas"],["ajudantes","Ajudantes"],["devolucoes","Devoluções"],["rotas","Rotas"],["equipe","Equipe"],["cobertura","Cobertura"],...(state.panel?.canLigaRegras ? [["regras","Regras"]] : [])].map(([key,label]) => `<button class="btn btn-sm ${view === key ? "btn-primary" : "btn-outline-secondary"} liga-view" data-liga-view="${key}" type="button">${label}</button>`).join(" ");
+      const tabs = [["motoristas","Motoristas"],["ajudantes","Ajudantes"],["devolucoes","Devoluções"],["rotas","Rotas"],["equipe","Equipe"],["cobertura","Cobertura"],...(state.panel?.canLigaRegras ? [["regras","Regras"],["premios","Prêmios"]] : [])].map(([key,label]) => `<button class="btn btn-sm ${view === key ? "btn-primary" : "btn-outline-secondary"} liga-view" data-liga-view="${key}" type="button">${label}</button>`).join(" ");
       const warnings = Array.isArray(dashboard.warnings) ? dashboard.warnings : [];
-      E.entregaLigaDashboardDetails.innerHTML = `<section class="liga-dash-shell"><div class="liga-dash-controls"><div class="liga-dash-context"><b>${escapeHtml(dashboard.competencia || "Liga Entrega")}</b>${fmt(routes.length)} rotas processadas</div><div class="liga-dash-tools"><div class="liga-view-tabs" role="tablist">${tabs}</div><div class="liga-filters"><select class="form-select form-select-sm liga-filter-group" aria-label="Grupo"><option value="">Todos os grupos</option>${entregaGrupoOptions(group)}</select><select class="form-select form-select-sm liga-filter-branch" aria-label="Filial"><option value="">Todas filiais</option>${entregaOperacaoOptionsDoGrupo(branch, group)}</select><div class="input-group input-group-sm"><span class="input-group-text"><i class="bi bi-search"></i></span><input class="form-control liga-filter-search" value="${escapeHtml(filters.q || "")}" placeholder="Buscar pessoa, mapa ou cliente"></div><div class="liga-pdf-actions"><button type="button" class="btn btn-sm btn-outline-primary liga-dashboard-pdf" data-liga-pdf="motoristas"><i class="bi bi-file-earmark-pdf me-1"></i>PDF motoristas</button><button type="button" class="btn btn-sm btn-outline-primary liga-dashboard-print" data-liga-print="motoristas"><i class="bi bi-printer me-1"></i>Imprimir motoristas</button><button type="button" class="btn btn-sm btn-outline-primary liga-dashboard-pdf" data-liga-pdf="ajudantes"><i class="bi bi-file-earmark-pdf me-1"></i>PDF ajudantes</button><button type="button" class="btn btn-sm btn-outline-primary liga-dashboard-print" data-liga-print="ajudantes"><i class="bi bi-printer me-1"></i>Imprimir ajudantes</button></div></div></div></div><div id="ligaOperationalView" class="liga-operational-view">${content}</div>${warnings.length ? `<div class="alert alert-warning small m-3"><b>Leitura parcial:</b> ${warnings.slice(0, 3).map(w => escapeHtml(w)).join(" · ")}</div>` : ""}</section>`;
+      E.entregaLigaDashboardDetails.innerHTML = `<section class="liga-dash-shell"><div class="liga-dash-controls"><div class="liga-dash-context"><b>${escapeHtml(dashboard.competencia || "Liga Entrega")}</b>${fmt(routes.filter(ligaLinhaNoFiltro).length)} rotas processadas</div><div class="liga-dash-tools"><div class="liga-view-tabs" role="tablist">${tabs}</div><div class="liga-filters"><select class="form-select form-select-sm liga-filter-group" aria-label="Grupo"><option value="">Todos os grupos</option>${ENTREGA_GRUPOS.filter(([, , membros]) => membros.some(ligaOperacaoLiberada)).map(([code, name]) => `<option value="${code}" ${group === code ? "selected" : ""}>${name}</option>`).join("")}</select><select class="form-select form-select-sm liga-filter-branch" aria-label="Filial"><option value="">Todas filiais</option>${ENTREGA_OPERACOES.filter(([code]) => ligaOperacaoLiberada(code) && entregaOperacaoNoGrupo(code, group)).map(([code, name]) => `<option value="${code}" ${entregaOperacaoChave(branch) === code ? "selected" : ""}>${name}</option>`).join("")}</select><div class="input-group input-group-sm"><span class="input-group-text"><i class="bi bi-search"></i></span><input class="form-control liga-filter-search" value="${escapeHtml(filters.q || "")}" placeholder="Buscar pessoa, mapa ou cliente"></div><div class="liga-pdf-actions"><button type="button" class="btn btn-sm btn-outline-primary liga-dashboard-pdf" data-liga-pdf="motoristas"><i class="bi bi-file-earmark-pdf me-1"></i>PDF motoristas</button><button type="button" class="btn btn-sm btn-outline-primary liga-dashboard-print" data-liga-print="motoristas"><i class="bi bi-printer me-1"></i>Imprimir motoristas</button><button type="button" class="btn btn-sm btn-outline-primary liga-dashboard-pdf" data-liga-pdf="ajudantes"><i class="bi bi-file-earmark-pdf me-1"></i>PDF ajudantes</button><button type="button" class="btn btn-sm btn-outline-primary liga-dashboard-print" data-liga-print="ajudantes"><i class="bi bi-printer me-1"></i>Imprimir ajudantes</button></div></div></div></div><div id="ligaOperationalView" class="liga-operational-view">${content}</div>${warnings.length ? `<div class="alert alert-warning small m-3"><b>Leitura parcial:</b> ${warnings.slice(0, 3).map(w => escapeHtml(w)).join(" · ")}</div>` : ""}</section>`;
     }
 
     function renderEntregaDevolucaoChart(title, rows, field, limit = 8, featured = false, metric = "volume_hl") {
@@ -1165,9 +1193,13 @@
     function renderEntregaRemuneracao() {
       if (!E.entregaRemuneracaoDetails) return;
       const payload = state.entregaRemuneracao || {};
-      const config = payload.configuracao || {};
+      // Uma operação por vez: cada uma tem os próprios valores e as próprias pessoas.
+      const operacoes = Object.keys(payload.configuracoes || {});
+      if (!operacoes.includes(state.entregaRemuneracaoOperacao)) state.entregaRemuneracaoOperacao = operacoes.includes("PATOS") ? "PATOS" : operacoes[0] || "";
+      const operacaoAberta = state.entregaRemuneracaoOperacao;
+      const config = (payload.configuracoes || {})[operacaoAberta] || payload.configuracao || {};
       const money = value => Number(value || 0).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
-      const rules = payload.regras_operacao || {};
+      const rules = operacaoAberta ? { [operacaoAberta]: (payload.regras_operacao || {})[operacaoAberta] } : {};
       const ruleHtml = Object.entries(rules).map(([operation, value]) => {
         const metas = value?.metas || {};
         return `<span class="badge text-bg-light border text-dark">${escapeHtml(opsBranch(operation))}: devolução ≤ ${Number(metas.devol ?? 1.4).toLocaleString("pt-BR", { maximumFractionDigits: 2 })}% · dispersão ≤ ${Number(metas.km ?? 10).toLocaleString("pt-BR", { maximumFractionDigits: 2 })}% · ${Number(metas.min_rotas ?? 3)} rotas · ${Number(metas.min_clientes ?? 30)} clientes</span>`;
@@ -1176,24 +1208,32 @@
         const values = config[key] || {};
         return `<tr data-remuneracao-role="${key}"><th scope="row">${label}</th>${[1, 2, 3].map(level => `<td><div class="input-group input-group-sm"><span class="input-group-text">R$</span><input class="form-control text-end remuneracao-input" type="number" min="0" max="10000" step="0.01" value="${escapeHtml(String(values[`nivel_${level}`] ?? 0))}" aria-label="${label}, nível ${level}"></div></td>`).join("")}</tr>`;
       }).join("");
-      const rows = Array.isArray(payload.itens) ? payload.itens : [];
+      const rows = (Array.isArray(payload.itens) ? payload.itens : []).filter(item => entregaOperacaoChave(item.filial) === entregaOperacaoChave(operacaoAberta));
+      const totalOperacao = rows.reduce((soma, item) => soma + Number(item.valor || 0), 0);
       const goal = (hit, text) => `<span class="badge ${hit ? "text-bg-success" : "text-bg-secondary"}">${hit ? "Bateu" : "Não bateu"}<span class="visually-hidden"> ${text}</span></span>`;
       const rowHtml = rows.map(item => `<tr data-remuneracao-person="${escapeHtml(String(item.codigo || ""))}"><td><b>${escapeHtml(item.nome || item.codigo || "-")}</b><div class="small text-secondary">${escapeHtml(ligaCodigoPromax(item.codigo) || "")} · ${escapeHtml(item.filial || "-")}</div></td><td>${escapeHtml(item.funcao || "-")}</td><td class="text-end">${item.rotas ?? 0}</td><td class="text-end">${item.clientes ?? 0}</td><td class="text-end">${item.devolucao_pct == null ? "—" : `${Number(item.devolucao_pct).toLocaleString("pt-BR", { maximumFractionDigits: 2 })}%`}</td><td>${goal(item.meta_devolucao, "meta de devolução")}</td><td>${goal(item.meta_dispersao, "meta de dispersão")}</td><td class="text-center fw-bold">${item.metas_batidas ?? 0}/2</td><td><select class="form-select form-select-sm remuneracao-pessoa-nivel" aria-label="Nível cadastral de ${escapeHtml(item.nome || item.codigo || "")}">${[1, 2, 3].map(level => `<option value="${level}" ${Number(item.nivel) === level ? "selected" : ""}>Nível ${level}</option>`).join("")}</select></td><td><select class="form-select form-select-sm remuneracao-pessoa-extra" aria-label="Função extra de ${escapeHtml(item.nome || item.codigo || "")}" ${item.funcao !== "ajudante" ? "disabled" : ""}>${[0, 1, 2, 3].map(level => `<option value="${level}" ${Number(item.funcao_extra_nivel || 0) === level ? "selected" : ""}>${level ? `Nível ${level}` : "Sem função extra"}</option>`).join("")}</select></td><td class="text-end">${money(item.premio)}</td><td class="text-end">${money(item.adicional)}</td><td class="text-end fw-bold">${money(item.valor)}</td></tr>`).join("") || '<tr><td colspan="13" class="text-center text-secondary py-4">Nenhuma apuração disponível para esta competência.</td></tr>';
       const audit = payload.auditoria || {};
       const auditText = audit.updated_at ? `Última alteração: ${escapeHtml(formatDateTime(audit.updated_at) || audit.updated_at)}${audit.updated_by ? ` · ${escapeHtml(audit.updated_by)}` : ""}` : "Ainda não há alteração salva nesta competência.";
-      E.entregaRemuneracaoDetails.innerHTML = `<div class="entrega-remuneracao-context mb-3"><div><span class="small text-secondary d-block">Competência</span><strong>${escapeHtml(payload.competencia || "—")}</strong></div><div><span class="small text-secondary d-block">Total previsto</span><strong>${money(payload.total)}</strong></div><div class="flex-grow-1"><span class="small text-secondary d-block">Regras aplicadas</span><div class="d-flex flex-wrap gap-1">${ruleHtml}</div></div></div><div class="alert alert-info small py-2">Cada meta é paga separadamente. A pessoa participa ao cumprir o mínimo de rotas e clientes; o adicional de função extra é mensal e não dobra.</div><div class="row g-3 mb-3"><div class="col-lg-8"><div class="border rounded-3 p-3 h-100"><h3 class="h6 fw-bold mb-1">Prêmio por meta</h3><div class="form-text mb-2">O nível cadastral define o valor. Não é calculado pela nota da Liga.</div><div class="table-scroll"><table class="table table-sm align-middle mb-0"><thead><tr><th>Função</th><th>Nível 1</th><th>Nível 2</th><th>Nível 3</th></tr></thead><tbody>${configRows}</tbody></table></div></div></div><div class="col-lg-4"><div class="border rounded-3 p-3 h-100"><h3 class="h6 fw-bold mb-1">Função extra</h3><div class="form-text mb-2">Adicional único no mês, aplicado somente aos ajudantes cadastrados.</div>${[1,2,3].map(level => `<div class="d-flex align-items-center justify-content-between gap-2 mb-2"><label class="small fw-semibold" for="remuneracaoExtra${level}">Nível ${level}</label><div class="input-group input-group-sm"><span class="input-group-text">R$</span><input class="form-control text-end remuneracao-extra-input" id="remuneracaoExtra${level}" data-extra-level="${level}" type="number" min="0" max="10000" step="0.01" value="${escapeHtml(String((config.funcao_extra || {})[`nivel_${level}`] ?? 0))}"></div></div>`).join("")}</div></div></div><div class="d-flex flex-wrap align-items-center gap-2 mb-2"><h3 class="h6 mb-0">Apuração auditável</h3><span class="small text-secondary">${auditText}</span><span class="badge text-bg-warning d-none" id="entregaRemuneracaoDirty">Alterações não salvas</span><button class="btn btn-outline-secondary btn-sm ms-auto" type="button" id="entregaRemuneracaoResetBtn">Restaurar valores</button></div><div class="table-scroll"><table class="table table-sm table-hover align-middle mb-0"><thead><tr><th>Quem</th><th>Função</th><th class="text-end">Rotas</th><th class="text-end">Clientes</th><th class="text-end">Devolução</th><th>Devolução</th><th>Dispersão</th><th class="text-center">Metas</th><th>Nível</th><th>Função extra</th><th class="text-end">Prêmio</th><th class="text-end">Adicional</th><th class="text-end">Total</th></tr></thead><tbody>${rowHtml}</tbody></table></div>`;
+      E.entregaRemuneracaoDetails.innerHTML = `<div class="btn-group flex-wrap mb-3" role="group" aria-label="Operação da remuneração">${operacoes.map(op => `<button type="button" class="btn btn-sm ${op === operacaoAberta ? "btn-primary" : "btn-outline-primary"}" data-remuneracao-operacao="${escapeHtml(op)}" aria-pressed="${op === operacaoAberta}">${escapeHtml(entregaOperacaoNome(op))}</button>`).join("")}</div><div class="entrega-remuneracao-context mb-3"><div><span class="small text-secondary d-block">Competência</span><strong>${escapeHtml(payload.competencia || "—")}</strong></div><div><span class="small text-secondary d-block">Total previsto em ${escapeHtml(entregaOperacaoNome(operacaoAberta))}</span><strong>${money(totalOperacao)}</strong>${operacoes.length > 1 ? `<span class="small text-secondary d-block">Todas as operações: ${money(payload.total)}</span>` : ""}</div><div class="flex-grow-1"><span class="small text-secondary d-block">Regras aplicadas</span><div class="d-flex flex-wrap gap-1">${ruleHtml}</div></div></div><div class="alert alert-info small py-2">Cada meta é paga separadamente. A pessoa participa ao cumprir o mínimo de rotas e clientes; o adicional de função extra é mensal e não dobra.</div><div class="row g-3 mb-3"><div class="col-lg-8"><div class="border rounded-3 p-3 h-100"><h3 class="h6 fw-bold mb-1">Prêmio por meta em ${escapeHtml(entregaOperacaoNome(operacaoAberta))}</h3><div class="form-text mb-2">O nível cadastral define o valor. Não é calculado pela nota da Liga.</div><div class="table-scroll"><table class="table table-sm align-middle mb-0"><thead><tr><th>Função</th><th>Nível 1</th><th>Nível 2</th><th>Nível 3</th></tr></thead><tbody>${configRows}</tbody></table></div></div></div><div class="col-lg-4"><div class="border rounded-3 p-3 h-100"><h3 class="h6 fw-bold mb-1">Função extra</h3><div class="form-text mb-2">Adicional único no mês, aplicado somente aos ajudantes cadastrados.</div>${[1,2,3].map(level => `<div class="d-flex align-items-center justify-content-between gap-2 mb-2"><label class="small fw-semibold" for="remuneracaoExtra${level}">Nível ${level}</label><div class="input-group input-group-sm"><span class="input-group-text">R$</span><input class="form-control text-end remuneracao-extra-input" id="remuneracaoExtra${level}" data-extra-level="${level}" type="number" min="0" max="10000" step="0.01" value="${escapeHtml(String((config.funcao_extra || {})[`nivel_${level}`] ?? 0))}"></div></div>`).join("")}</div></div></div><div class="d-flex flex-wrap align-items-center gap-2 mb-2"><h3 class="h6 mb-0">Apuração auditável</h3><span class="small text-secondary">${auditText}</span><span class="badge text-bg-warning d-none" id="entregaRemuneracaoDirty">Alterações não salvas</span><button class="btn btn-outline-secondary btn-sm ms-auto" type="button" id="entregaRemuneracaoResetBtn">Restaurar valores</button></div><div class="table-scroll"><table class="table table-sm table-hover align-middle mb-0"><thead><tr><th>Quem</th><th>Função</th><th class="text-end">Rotas</th><th class="text-end">Clientes</th><th class="text-end">Devolução</th><th>Devolução</th><th>Dispersão</th><th class="text-center">Metas</th><th>Nível</th><th>Função extra</th><th class="text-end">Prêmio</th><th class="text-end">Adicional</th><th class="text-end">Total</th></tr></thead><tbody>${rowHtml}</tbody></table></div>`;
       const markDirty = () => {
         const badge = E.entregaRemuneracaoDetails.querySelector("#entregaRemuneracaoDirty");
         badge?.classList.remove("d-none");
         if (E.entregaRemuneracaoSaveBtn) E.entregaRemuneracaoSaveBtn.disabled = false;
       };
       E.entregaRemuneracaoDetails.querySelectorAll(".remuneracao-input, .remuneracao-extra-input, .remuneracao-pessoa-nivel, .remuneracao-pessoa-extra").forEach(input => input.addEventListener("input", markDirty));
+      E.entregaRemuneracaoDetails.querySelectorAll("[data-remuneracao-operacao]").forEach(botao => botao.addEventListener("click", async () => {
+        const alterado = !E.entregaRemuneracaoDetails.querySelector("#entregaRemuneracaoDirty")?.classList.contains("d-none");
+        if (alterado && !(await askConfirmation(`Há alterações não salvas em ${entregaOperacaoNome(operacaoAberta)}. Trocar de operação e descartar?`))) return;
+        state.entregaRemuneracaoOperacao = botao.dataset.remuneracaoOperacao;
+        renderEntregaRemuneracao();
+      }));
       E.entregaRemuneracaoDetails.querySelector("#entregaRemuneracaoResetBtn")?.addEventListener("click", () => renderEntregaRemuneracao());
       if (E.entregaRemuneracaoSaveBtn) E.entregaRemuneracaoSaveBtn.disabled = true;
     }
 
     async function saveEntregaRemuneracao() {
       const competencia = String((state.entregaRemuneracao || {}).competencia || ensureLigaMesFilter() || "");
+      const operacao = state.entregaRemuneracaoOperacao || "";
       const configuracao = { funcao_extra: {} };
       E.entregaRemuneracaoDetails?.querySelectorAll("tr[data-remuneracao-role]").forEach(row => {
         const role = row.dataset.remuneracaoRole;
@@ -1207,13 +1247,13 @@
         if (!codigo) return;
         pessoas[codigo] = { nivel: Number(row.querySelector(".remuneracao-pessoa-nivel")?.value || 1), funcao_extra_nivel: Number(row.querySelector(".remuneracao-pessoa-extra")?.value || 0) };
       });
-      const confirmed = await askConfirmation(`Salvar as faixas de remuneração para ${competencia}? Isso altera apenas a configuração de cálculo e não gera pagamentos.`);
+      const confirmed = await askConfirmation(`Salvar as faixas de remuneração de ${entregaOperacaoNome(operacao)} para ${competencia}? Isso altera apenas a configuração de cálculo e não gera pagamentos.`);
       if (!confirmed) return;
       const button = E.entregaRemuneracaoSaveBtn;
       if (button) button.disabled = true;
       try {
-        await req(CONFIG.endpoints.ligaEntrega.remuneracao, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ competencia, remuneracao: configuracao, pessoas }) });
-        addLog("Faixas de remuneração salvas.", "ok");
+        await req(CONFIG.endpoints.ligaEntrega.remuneracao, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ competencia, operacao, remuneracao: configuracao, pessoas }) });
+        addLog(`Faixas de remuneração de ${entregaOperacaoNome(operacao)} salvas.`, "ok");
         await syncEntregaRemuneracao();
       } catch (err) { addLog(`Falha ao salvar remuneração: ${err.message}`, "err"); }
       finally { if (button) button.disabled = false; }
@@ -1563,6 +1603,11 @@
     }
 
     function updateLigaEntregaExpurgoForm() {
+      const filialSelect = E.entregaLigaExpurgoFilial;
+      if (filialSelect && state.panel) {
+        [...filialSelect.options].forEach(option => { option.hidden = option.disabled = !ligaOperacaoLiberada(option.value); });
+        if (filialSelect.selectedOptions[0]?.disabled) filialSelect.value = [...filialSelect.options].find(option => !option.disabled)?.value || "";
+      }
       const tipo = String(E.entregaLigaExpurgoTipo && E.entregaLigaExpurgoTipo.value || "devolucao");
       const escopo = String(E.entregaLigaExpurgoEscopo && E.entregaLigaExpurgoEscopo.value || "individual");
       const isDevolucao = tipo === "devolucao";
@@ -1589,6 +1634,7 @@
     }
 
     function renderLigaEntregaExpurgos() {
+      updateLigaEntregaExpurgoForm();
       const pendingElement = E.entregaLigaDevolucoesExpurgoList;
       const dashboard = state.ligaEntregaDashboard || {};
       const devolucoes = Array.isArray(dashboard.devolucoes_auxiliares)

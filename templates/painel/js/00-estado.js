@@ -42,6 +42,16 @@
       const key = /^\d+$/.test(raw) ? (ENTREGA_OPERACOES[Number(raw) - 1] || [""])[0] : entregaOperacaoChave(raw);
       return Boolean(key) && membros.some(code => key === code || key.includes(code));
     }
+    // Na Liga a pessoa só vê as operações marcadas no usuário dela.
+    function ligaOperacaoLiberada(filial) {
+      const liberadas = state.panel?.operacoes || [];
+      if (state.panel?.mode !== "usuario" || state.panel?.isAdmin || liberadas.includes("*")) return true;
+      const chave = entregaOperacaoChave(filial);
+      return liberadas.some(codigo => (ENTREGA_OPERACOES[Number(codigo) - 1] || [""])[0] === chave);
+    }
+    function ligaGrupoDaOperacao(filial) {
+      return (ENTREGA_GRUPOS.find(([codigo]) => entregaOperacaoNoGrupo(filial, codigo)) || ["", String(filial || "Sem operação")]);
+    }
     // Lista só as operações do grupo escolhido (todas, se não houver grupo).
     function entregaOperacaoOptionsDoGrupo(selected = "", grupo = "") {
       const membros = entregaGrupoMembros(grupo);
@@ -114,6 +124,7 @@
           rotaDetalhe: "/api/admin/liga-entrega/rotas/detalhe",
           rules: "/api/admin/liga-entrega/regras",
           remuneracao: "/api/admin/liga-entrega/remuneracao",
+          premios: "/api/admin/liga-entrega/premios",
           reports: "/api/admin/liga-entrega/relatorios",
           dashboard: "/api/admin/liga-entrega/dashboard",
           indicadores: "/api/admin/liga-entrega/indicadores",
@@ -240,7 +251,8 @@
       { id: "pedidos", grupo: "vendedor", label: "Pedidos", icon: "bi-cart-plus", description: "Digitação de pedidos para a carteira do vendedor." },
       { id: "pedidos_gerencial", depende: "pedidos", grupo: "vendedor", label: "Pedidos: gerencial", icon: "bi-clipboard-data", description: "Indicadores e auditoria dos pedidos da carteira ou das operações do usuário." },
       { id: "pedidos_liberar", depende: "pedidos", grupo: "vendedor", label: "Pedidos: liberar cliente", icon: "bi-unlock", description: "Libera cliente bloqueado por título em aberto, nas operações do usuário." },
-      { id: "pedidos_excecoes", depende: "pedidos", grupo: "vendedor", label: "Pedidos: bonificação e fora do horário", icon: "bi-gift", description: "Digita bonificação e envia pedido depois do bloqueio." },
+      { id: "pedidos_bonificacao", depende: "pedidos", grupo: "vendedor", label: "Pedidos: bonificação", icon: "bi-gift", description: "Digita pedido de bonificação." },
+      { id: "pedidos_fora_horario", depende: "pedidos", grupo: "vendedor", label: "Pedidos: fora do horário", icon: "bi-clock-history", description: "Envia pedido depois do horário de bloqueio." },
       { id: "pedidos_regras", depende: "pedidos", grupo: "vendedor", label: "Pedidos: regras", icon: "bi-sliders2", description: "Motivos, limites e horário. Vale para TODAS as operações." },
       { id: "cliente", grupo: "vendedor", label: "Clientes", icon: "bi-person-vcard", description: "Ficha do cliente: pendências, boletos e comodatos da carteira." },
       { id: "rota_financeira", grupo: "vendedor", label: "Rota Financeira", icon: "bi-signpost-2", description: "Fila do dia por atraso, vencimento e boleto." },
@@ -249,7 +261,7 @@
       { id: "estoque_atualizar", depende: "estoque", grupo: "operacao", label: "Estoque: atualizar", icon: "bi-cloud-arrow-up", description: "Importa a grade do Cora das operações do usuário." },
       { id: "armazem", grupo: "operacao", label: "Armazem", icon: "bi-box-seam", description: "Consultas basicas de cliente e estoque." },
       { id: "entrega", grupo: "operacao", label: "Entrega", icon: "bi-truck", description: "Liga Entrega, rotas e indicadores." },
-      { id: "liga_regras", depende: "entrega", grupo: "operacao", label: "Entrega: regras e remuneração", icon: "bi-cash-stack", description: "Vê a remuneração e altera as regras da Liga de todas as operações." },
+      { id: "liga_regras", depende: "entrega", grupo: "operacao", label: "Entrega: regras e remuneração", icon: "bi-cash-stack", description: "Vê a remuneração e altera regras, prêmios e valores da Liga, nas operações do usuário." },
       { id: "entrega_valores", depende: "entrega", grupo: "operacao", label: "Entrega: valores e metas", icon: "bi-currency-dollar", description: "Valores e metas de diaristas e valores da alimentação." },
       { id: "colaboradores", depende: "entrega", grupo: "operacao", label: "Entrega: colaboradores", icon: "bi-people", description: "Cadastro de motoristas e ajudantes (com CPF) das operações do usuário." },
       { id: "alimentacao", grupo: "operacao", label: "Alimentação", icon: "bi-cup-hot", description: "Almoços e jantas do mês pelo ponto, para a Caju." },
@@ -268,11 +280,12 @@
 
     // Pontos de partida para o cadastro: marcam as caixas, e dá para ajustar antes de salvar.
     const PANEL_PERFIS = [
-      { id: "apr", label: "APR", features: ["pedidos", "pedidos_gerencial", "cliente", "gerar_critica", "critica", "estoque"] },
+      { id: "apr", label: "APR", features: ["pedidos", "pedidos_gerencial", "pedidos_bonificacao", "cliente", "gerar_critica", "critica", "estoque"] },
       { id: "vendedor", label: "Vendedor", features: ["pedidos", "cliente", "rota_financeira", "gerar_critica", "estoque"] },
       { id: "gerente", label: "Gerente de vendas", features: ["pedidos", "pedidos_gerencial", "cliente", "rota_financeira", "gerar_critica", "estoque"] },
       { id: "financeiro", label: "Financeiro", features: ["cliente", "rota_financeira", "financeiro", "payip", "protestos"] },
-      { id: "entrega", label: "Entrega", features: ["entrega", "alimentacao", "recolhas", "conferencia"] }
+      { id: "entrega", label: "Entrega", features: ["entrega", "alimentacao", "recolhas", "conferencia"] },
+      { id: "distribuicao", label: "Distribuição", features: ["entrega", "liga_regras", "entrega_valores", "colaboradores", "alimentacao"] }
     ];
 
     const PROMAX_RESELLERS = [

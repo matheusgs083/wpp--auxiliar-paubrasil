@@ -18,6 +18,9 @@ from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
 from reportlab.lib.units import mm
 from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
+from bot_api.services.liga_entrega_escopo import grupo_da_operacao, nome_do_grupo, ordem_do_grupo
+from bot_api.services.liga_entrega_rules_service import BRINDE, DEFAULT_PREMIOS
+
 
 DARK = colors.HexColor("#0c121e")
 SURFACE = colors.HexColor("#111827")
@@ -90,10 +93,21 @@ def build_liga_entrega_dashboard_pdf(
     headers = ["#", "COLABORADOR", "FILIAL", "ROTAS", "DEVOLUÇÃO", "SAÍDA", "DESVIO KM", "CHECKLIST\ndesde 13/07", "TOTAL", "PRÊMIO"]
     widths = [10 * mm, 69 * mm, 24 * mm, 14 * mm, 28 * mm, 30 * mm, 26 * mm, 33 * mm, 22 * mm, 21 * mm]
     views = [normalized_view] if normalized_view != "completo" else ["motoristas", "ajudantes"]
+    # Cada grupo tem a própria Liga, então sai uma tabela por grupo.
+    secoes: list[tuple[str, str, list[Mapping[str, Any]]]] = []
     for role_view in views:
-        role_rows = rankings.get(role_view)
-        role_rows = [row for row in role_rows if isinstance(row, Mapping) and str(row.get("status") or "ativo") == "ativo"] if isinstance(role_rows, list) else []
+        todas = rankings.get(role_view)
+        por_grupo: dict[str, list[Mapping[str, Any]]] = {}
+        for row in todas if isinstance(todas, list) else []:
+            if isinstance(row, Mapping) and str(row.get("status") or "ativo") == "ativo":
+                por_grupo.setdefault(str(row.get("grupo") or grupo_da_operacao(row.get("filial"))), []).append(row)
+        secoes.extend((role_view, grupo, por_grupo[grupo]) for grupo in sorted(por_grupo, key=ordem_do_grupo))
+        if not por_grupo:
+            secoes.append((role_view, "", []))
+    for role_view, grupo, role_rows in secoes:
         role_title = "Ranking de motoristas" if role_view == "motoristas" else "Ranking de ajudantes"
+        if grupo:
+            role_title += f" - {escape(nome_do_grupo(grupo))}"
         story.extend([Paragraph(role_title, ParagraphStyle(
             f"LigaPdf{role_view}Heading", parent=styles["Heading2"], fontName="Helvetica-Bold",
             fontSize=11, leading=14, textColor=INK, spaceBefore=2 * mm,
@@ -103,7 +117,7 @@ def build_liga_entrega_dashboard_pdf(
         for index, row in enumerate(role_rows, 1):
             if not isinstance(row, Mapping):
                 continue
-            position = row.get("pos") or index
+            position = row.get("pos")  # sem posição: abaixo do mínimo de rotas, fora da premiação
             check_detail = ""
             if row.get("check_f") is not None and row.get("check_e") is not None:
                 check_detail = f"{_fmt(row.get('check_f'))}/{_fmt(row.get('check_e'))}"
@@ -127,7 +141,7 @@ def build_liga_entrega_dashboard_pdf(
                 _metric_cell(row.get("km_desv"), _number(metas.get("km")), False, f"≤{_fmt_pct(metas.get('km'))}") if indicadores.get("km", True) else _not_applied_cell(),
                 _metric_cell(row.get("check_pct"), 100, True, check_detail),
                 _score_cell(row.get("total"), cell_right_style),
-                _prize_cell(position, role_view, cell_right_style),
+                _prize_cell(position, _premios_do_grupo(dashboard, grupo, role_view), cell_right_style),
             ])
         if len(table_data) == 1:
             table_data.append([_p("Nenhum colaborador calculado.", cell_style)] + [""] * (len(headers) - 1))
@@ -172,6 +186,8 @@ def _header(value: Any, style: ParagraphStyle) -> Paragraph:
 
 
 def _rank_cell(position: Any, style: ParagraphStyle) -> Paragraph:
+    if not position:
+        return Paragraph("-", style)
     color = GOLD if _number(position) <= 3 else "#9fb0c8"
     return Paragraph(f'<font color="{color}"><b>{escape(str(position))}º</b></font>', style)
 
@@ -205,15 +221,15 @@ def _score_cell(value: Any, style: ParagraphStyle) -> Paragraph:
     return Paragraph(f'<font color="#f8fafc"><b>{escape(_fmt(value))}</b></font>', style)
 
 
-def _prize_cell(position: Any, role_view: str, style: ParagraphStyle) -> Paragraph:
-    prizes: list[Any]
-    if role_view == "motoristas":
-        prizes = [700, 600, 500, 450, 400, 350, 300, 300, 250, 250, 250, "BRINDE", "BRINDE", "BRINDE", "BRINDE", "BRINDE", "BRINDE"]
-    else:
-        prizes = [500, 400, 350, 300, 250, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 150, 150, "BRINDE", "BRINDE", "BRINDE", "BRINDE", "BRINDE", "BRINDE", "BRINDE", "BRINDE", "BRINDE", "BRINDE", "BRINDE", "BRINDE"]
+def _premios_do_grupo(dashboard: Mapping[str, Any], grupo: str, role_view: str) -> list[Any]:
+    tabela = (dashboard.get("premios") or {}).get(grupo) or DEFAULT_PREMIOS
+    return list(tabela.get(role_view) or [])
+
+
+def _prize_cell(position: Any, prizes: list[Any], style: ParagraphStyle) -> Paragraph:
     index = int(_number(position)) - 1
     value = prizes[index] if 0 <= index < len(prizes) else None
-    text = "Brinde" if value == "BRINDE" else f"R$ {_fmt(value)}" if value else "-"
+    text = "Brinde" if value == BRINDE else f"R$ {_fmt(value)}" if value else "-"
     color = GREEN if value else "#91a0ba"
     return Paragraph(f'<font color="{color}"><b>{escape(text)}</b></font>', style)
 

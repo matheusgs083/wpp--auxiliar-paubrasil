@@ -14,7 +14,7 @@ from fastapi.testclient import TestClient
 from bot_api.routes.admin_colaboradores import create_admin_colaboradores_router
 from bot_api.routes.admin_estoque import create_admin_estoque_router
 from bot_api.routes.admin_liga_entrega import create_admin_liga_entrega_router
-from bot_api.routes.admin_pedidos import create_admin_pedidos_router
+from bot_api.routes.admin_pedidos import _bloqueio_payload, create_admin_pedidos_router
 from bot_api.routes.admin_pedidos_liberacoes import create_admin_pedidos_liberacoes_router
 from bot_api.routes.admin_promax import create_admin_promax_router
 from bot_api.services.admin_broadcast_service import _panel_context_allowed_broadcast_filiais
@@ -146,6 +146,13 @@ class ColaboradoresTest(unittest.TestCase):
         cadastro.atualizar.assert_not_called()
         cadastro.criar.assert_not_called()
         self.assertEqual(cliente(create_admin_colaboradores_router, usuario("entrega"), service=cadastro).get("/api/admin/colaboradores").status_code, 403)
+
+
+class BonificacaoTest(unittest.TestCase):
+    def test_bonificacao_e_fora_do_horario_sao_permissoes_separadas(self):
+        for permissao, esperado in (("pedidos_bonificacao", (True, False)), ("pedidos_fora_horario", (False, True)), ("pedidos_gerencial", (False, False))):
+            situacao = _bloqueio_payload({}, usuario("pedidos", permissao))
+            self.assertEqual((situacao["pode_bonificar"], situacao["pode_ignorar_bloqueio"]), esperado, permissao)
 
 
 class LigaTest(unittest.TestCase):

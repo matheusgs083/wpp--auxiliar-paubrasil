@@ -21,6 +21,7 @@ from bot_api.services.datas_sem_ano import data_sem_ano
 from bot_api.services.filial_labels import codigo_da_operacao, operacao, operacao_da_filial, operacoes_da_liga
 from bot_api.services.liga_entrega_motivos import MOTIVOS_DEVOLUCAO
 from bot_api.services.liga_entrega_irismark_aux import IRISMARK_AUXILIARY, IRISMARK_AUXILIARY_PLATES, IRISMARK_CODE
+from bot_api.services.liga_entrega_escopo import grupo_da_operacao, ordem_do_grupo
 from bot_api.services.liga_entrega_rules_service import DEFAULT_LIGA_RULES
 
 try:
@@ -2170,14 +2171,17 @@ def mount(colab: dict[str, dict[str, str]], agg: dict[str, dict[str, float]], en
         status = str(info.get("status") or canonical_status(cod))
         if status != "ativo":
             continue
-        rows.append({"cod": cod, "nome": info.get("nome") or f"COD {cod}", "nome_zap": short_name(info.get("nome") or f"COD {cod}"), "filial": info.get("filial") or "", "rotas": int(g["rotas_total"]), "rotas_validas": int(g["rotas"]), "entregas": ent, "devol": dev, "entregas_hl": round(ent_hl, 2), "devol_hl": round(dev_hl, 2), "devolucao_base": "hl" if usa_hl else "entregas", "pdev": pdev, "psaida": psaida, "tempo_pct": tempo, "km_desv": km, "pts": pts, "indicadores_ativos": active, "expurgos": {"devolucao": int(devols_expurgadas.get(cod, 0)), "km": int(g["exp_km"]), "tml": int(g["exp_tml"])}, "total": round(sp, 1), "status": status, "elegivel": status == "ativo" and (first_week or int(g["rotas"]) >= int(metas["min_rotas"])), "pos": None, "regras_operacao": str(info.get("filial") or "").upper()})
+        rows.append({"cod": cod, "nome": info.get("nome") or f"COD {cod}", "nome_zap": short_name(info.get("nome") or f"COD {cod}"), "filial": info.get("filial") or "", "rotas": int(g["rotas_total"]), "rotas_validas": int(g["rotas"]), "entregas": ent, "devol": dev, "entregas_hl": round(ent_hl, 2), "devol_hl": round(dev_hl, 2), "devolucao_base": "hl" if usa_hl else "entregas", "pdev": pdev, "psaida": psaida, "tempo_pct": tempo, "km_desv": km, "pts": pts, "indicadores_ativos": active, "expurgos": {"devolucao": int(devols_expurgadas.get(cod, 0)), "km": int(g["exp_km"]), "tml": int(g["exp_tml"])}, "total": round(sp, 1), "status": status, "elegivel": status == "ativo" and (first_week or int(g["rotas"]) >= int(metas["min_rotas"])), "pos": None, "grupo": grupo_da_operacao(info.get("filial")), "regras_operacao": str(info.get("filial") or "").upper()})
     elig = [x for x in rows if x["elegivel"]]
     # Em empate de pontuação, prioriza quem realizou mais entregas. Isso
     # evita que dois 100 pontos sejam ordenados apenas por devolução/rotas.
     elig.sort(key=lambda x: (-float(x.get("total") or 0), x.get("pdev") if x.get("pdev") is not None else 999, -(float(x.get("psaida")) if x.get("indicadores_ativos", {}).get("saida") and x.get("psaida") is not None else 0), float(x.get("km_desv")) if x.get("indicadores_ativos", {}).get("km") and x.get("km_desv") is not None else 999, -int(x.get("entregas") or 0), -int(x.get("rotas") or 0)))
-    for i, row in enumerate(elig, 1):
-        row["pos"] = i
-    rows.sort(key=lambda x: (x.get("pos") is None, x.get("pos") or 9999, -float(x.get("total") or 0), x.get("nome") or ""))
+    # Cada grupo disputa a própria Liga: a contagem recomeça em cada um.
+    contagem: dict[str, int] = defaultdict(int)
+    for row in elig:
+        contagem[row["grupo"]] += 1
+        row["pos"] = contagem[row["grupo"]]
+    rows.sort(key=lambda x: (ordem_do_grupo(x.get("grupo")), x.get("pos") is None, x.get("pos") or 9999, -float(x.get("total") or 0), x.get("nome") or ""))
     return rows
 
 

@@ -24,6 +24,13 @@ DEFAULT_REMUNERACAO: dict[str, dict[str, float]] = {
     "ajudante": {"nivel_1": 0.0, "nivel_2": 75.0, "nivel_3": 125.0},
     "funcao_extra": {"nivel_1": 100.0, "nivel_2": 200.0, "nivel_3": 280.0},
 }
+BRINDE = "BRINDE"
+# Tabela que a Liga sempre usou; vale até o grupo ter a própria.
+DEFAULT_PREMIOS: dict[str, list[float | str]] = {
+    "motoristas": [700, 600, 500, 450, 400, 350, 300, 300, 250, 250, 250, *[BRINDE] * 6],
+    "ajudantes": [500, 400, 350, 300, 250, *[200] * 12, 150, 150, *[BRINDE] * 12],
+}
+MAX_POSICOES_PREMIADAS = 100
 # Fallback quando a dRevendas ainda não carregou; a lista real vem de operacoes_da_liga().
 OPERATIONS = ("SOUSA", "ITAPORANGA", "PATOS", "SUME", "GUARABIRA", "BRUMADO", "BARRA", "CACULE")
 
@@ -63,11 +70,13 @@ class LigaEntregaRulesService:
             self._write(document)
         return {"competencia": clean_competencia, "operation": clean_operation, "rules": rules}
 
-    def remuneracao_for(self, *, competencia: str) -> dict[str, dict[str, float]]:
+    def remuneracao_for(self, *, competencia: str, operation: str = "") -> dict[str, dict[str, float]]:
+        """Valores da operação; enquanto ela não tiver os seus, valem os gerais do mês."""
         clean_competencia = _competencia(competencia)
         with self._lock:
-            stored = (self._read().get("remuneracao", {}).get(clean_competencia) or {})
-        return _merge_remuneracao(stored)
+            document = self._read()
+        proprio = (document.get("remuneracao_operacao", {}).get(clean_competencia) or {}).get(_operation(operation)) if operation else None
+        return _merge_remuneracao(proprio or document.get("remuneracao", {}).get(clean_competencia) or {})
 
     def remuneracao_pessoas_for(self, *, competencia: str) -> dict[str, dict[str, int]]:
         clean_competencia = _competencia(competencia)
@@ -81,18 +90,47 @@ class LigaEntregaRulesService:
             document = self._read()
         return {"updated_at": str(document.get("updated_at") or ""), "updated_by": str(document.get("updated_by") or "")}
 
-    def set_remuneracao(self, *, competencia: str, payload: dict[str, Any], pessoas: dict[str, Any] | None = None, actor: str = "") -> dict[str, Any]:
+    def set_remuneracao(self, *, competencia: str, payload: dict[str, Any], pessoas: dict[str, Any] | None = None, actor: str = "", operation: str = "") -> dict[str, Any]:
         clean_competencia = _competencia(competencia)
+        clean_operation = _operation(operation) if operation else ""
+        if clean_operation and clean_operation not in liga_operations():
+            raise ValueError(f"Operação da Liga inválida. Use uma de: {', '.join(liga_operations())}.")
         remuneracao = _validate_remuneracao(payload)
         with self._lock:
             document = self._read()
-            pessoas_limpas = _merge_remuneracao_pessoas(pessoas) if pessoas is not None else _merge_remuneracao_pessoas((document.get("remuneracao_pessoas", {}).get(clean_competencia) or {}))
-            document.setdefault("remuneracao", {})[clean_competencia] = remuneracao
+            # A tela manda só as pessoas da operação aberta: as outras continuam como estão.
+            pessoas_limpas = {
+                **_merge_remuneracao_pessoas(document.get("remuneracao_pessoas", {}).get(clean_competencia) or {}),
+                **_merge_remuneracao_pessoas(pessoas),
+            }
+            if clean_operation:
+                document.setdefault("remuneracao_operacao", {}).setdefault(clean_competencia, {})[clean_operation] = remuneracao
+            else:
+                document.setdefault("remuneracao", {})[clean_competencia] = remuneracao
             document.setdefault("remuneracao_pessoas", {})[clean_competencia] = pessoas_limpas
             document["updated_at"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
             document["updated_by"] = str(actor or "")
             self._write(document)
         return {"competencia": clean_competencia, "remuneracao": remuneracao, "pessoas": pessoas_limpas}
+
+    def premios_for(self, grupo: str, *, competencia: str) -> dict[str, Any]:
+        """Tabela do grupo no mês. Sem uma própria, vale a do mês anterior mais recente que tiver."""
+        clean_competencia = _competencia(competencia)
+        with self._lock:
+            por_mes = (self._read().get("premios") or {}).get(str(grupo)) or {}
+        origem = max((mes for mes in por_mes if mes <= clean_competencia), default="")
+        return {**deepcopy(DEFAULT_PREMIOS), **(por_mes.get(origem) or {}), "origem": origem}
+
+    def set_premios(self, grupo: str, *, competencia: str, motoristas: list[Any], ajudantes: list[Any], actor: str = "") -> dict[str, Any]:
+        clean_competencia = _competencia(competencia)
+        tabela = {"motoristas": _validate_premios(motoristas, "motoristas"), "ajudantes": _validate_premios(ajudantes, "ajudantes")}
+        with self._lock:
+            document = self._read()
+            document.setdefault("premios", {}).setdefault(str(grupo), {})[clean_competencia] = tabela
+            document["updated_at"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
+            document["updated_by"] = str(actor or "")
+            self._write(document)
+        return {**tabela, "origem": clean_competencia}
 
     def _read(self) -> dict[str, Any]:
         try:
@@ -188,6 +226,13 @@ def _number(value: Any, label: str, minimum: float, maximum: float) -> float:
     if not minimum <= number <= maximum:
         raise ValueError(f"{label} deve ficar entre {minimum:g} e {maximum:g}.")
     return number
+
+
+def _validate_premios(value: Any, funcao: str) -> list[float | str]:
+    lista = list(value or [])
+    if len(lista) > MAX_POSICOES_PREMIADAS:
+        raise ValueError(f"São no máximo {MAX_POSICOES_PREMIADAS} posições premiadas em {funcao}.")
+    return [BRINDE if item == BRINDE else _number(item, f"Prêmio do {posicao}º lugar de {funcao}", 0, 100000) for posicao, item in enumerate(lista, 1)]
 
 
 def _merge_remuneracao(value: Any) -> dict[str, dict[str, float]]:

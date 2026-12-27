@@ -17,7 +17,8 @@ from bot_api.services.clientes_escopo import EscopoClientes
 PERMISSOES_ESPECIFICAS: dict[str, str] = {
     "pedidos_gerencial": "pedidos",
     "pedidos_liberar": "pedidos",
-    "pedidos_excecoes": "pedidos",
+    "pedidos_bonificacao": "pedidos",
+    "pedidos_fora_horario": "pedidos",
     "pedidos_regras": "pedidos",
     "estoque_atualizar": "estoque",
     "colaboradores": "entrega",

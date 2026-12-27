@@ -10,8 +10,9 @@ from fastapi import APIRouter, Header, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field
 
 from bot_api.services.panel_escopo import exigir_permissao
-from bot_api.services.filial_labels import operacoes_da_liga
-from bot_api.services.liga_entrega_dashboard_service import LigaEntregaDashboardService, equipe_da_liga, roster_funcoes, apply_liga_rules_to_dashboard, invalidate_dashboard_cache, refresh_snapshot_from_sql, filial_code_for_liga, norm_code, norm_mapa, to_float, to_iso
+from bot_api.services.filial_labels import operacao, operacoes_da_liga
+from bot_api.services.liga_entrega_escopo import exigir_grupo_inteiro, exigir_operacao, exigir_pessoa, filiais_da_liga, filtrar_rankings, grupos_visiveis, operacao_liberada, recortar_dashboard
+from bot_api.services.liga_entrega_dashboard_service import LigaEntregaDashboardService, equipe_da_liga, roster_funcoes, apply_liga_rules_to_dashboard, build_cobertura, build_operacao, invalidate_dashboard_cache, refresh_snapshot_from_sql, filial_code_for_liga, norm_code, norm_mapa, to_float, to_iso
 from bot_api.services.liga_entrega_pdf_service import build_liga_entrega_dashboard_pdf
 from bot_api.services.operational_indicators_service import OperationalIndicatorsService
 from bot_api.services.monthly_map_cities_service import MonthlyMapCitiesService
@@ -83,8 +84,15 @@ class LigaEntregaRulesRequest(BaseModel):
 
 class LigaEntregaRemuneracaoRequest(BaseModel):
     competencia: str = Field(..., description="AAAA-MM")
+    operacao: str = Field(default="", description="Operação dona dos valores")
     remuneracao: dict[str, Any]
     pessoas: dict[str, Any] | None = None
+
+
+class LigaEntregaPremiosRequest(BaseModel):
+    competencia: str = Field(..., description="AAAA-MM")
+    motoristas: list[float | Literal["BRINDE"]] = Field(default_factory=list, max_length=100, description="Prêmio de cada lugar, a partir do 1º")
+    ajudantes: list[float | Literal["BRINDE"]] = Field(default_factory=list, max_length=100)
 
 
 class LigaEntregaOperationalMapsPdfRequest(BaseModel):
@@ -203,6 +211,25 @@ def create_admin_liga_entrega_router(
         competencia = str((payload or {}).get("competencia") or "").strip()
         rules = liga_entrega_rules_service.all_rules(competencia=competencia) if liga_entrega_rules_service is not None and re.fullmatch(r"\d{4}-(0[1-9]|1[0-2])", competencia) else None
         return apply_liga_rules_to_dashboard(payload, rules)
+
+    def recorte(payload: dict[str, Any], context: dict[str, Any]) -> dict[str, Any]:
+        """O dashboard só com as operações de quem está vendo, e os totais por grupo."""
+        liberadas = filiais_da_liga(context)
+        novo = recortar_dashboard(payload, liberadas=liberadas, resumir=lambda rotas, devols: build_operacao(rotas, devols, [], []), cobertura=build_cobertura)
+        competencia = str(novo.get("competencia") or "")
+        if liga_entrega_rules_service is not None and re.fullmatch(r"\d{4}-(0[1-9]|1[0-2])", competencia):
+            novo["premios"] = {grupo: liga_entrega_rules_service.premios_for(grupo, competencia=competencia) for grupo in grupos_visiveis(operacoes_da_liga(), liberadas)}
+        return novo
+
+    def exigir_colaborador(cod: str, competencia: str, liberadas: set[str] | None) -> None:
+        if liberadas is None:
+            return
+        codigo = norm_code(cod)
+        operacoes = [equipe[codigo][1] for equipe in equipe_da_liga(competencia, liga_entrega_status_service) if codigo in equipe]
+        exigir_pessoa(codigo, operacoes, liberadas)
+
+    def regras_visiveis(competencia: str, liberadas: set[str] | None) -> dict[str, Any]:
+        return {op: regra for op, regra in liga_entrega_rules_service.all_rules(competencia=competencia).items() if operacao_liberada(op, liberadas)}
 
     def devolucoes_source(competencia: str | None, period: str) -> dict[str, Any]:
         if liga_entrega_snapshot_store is None:
@@ -456,10 +483,10 @@ def create_admin_liga_entrega_router(
         x_api_token: str | None = Header(default=None),
         x_admin_token: str | None = Header(default=None),
     ) -> dict[str, Any]:
-        require_liga_context(request=request, authorization=authorization, x_api_token=x_api_token, x_admin_token=x_admin_token)
+        context = require_liga_context(request=request, authorization=authorization, x_api_token=x_api_token, x_admin_token=x_admin_token)
         if liga_entrega_rules_service is None:
             raise HTTPException(status_code=503, detail="Regras da Liga indisponíveis.")
-        return {"ok": True, "competencia": competencia, "operations": liga_entrega_rules_service.all_rules(competencia=competencia)}
+        return {"ok": True, "competencia": competencia, "operations": regras_visiveis(competencia, filiais_da_liga(context))}
 
     @router.put("/api/admin/liga-entrega/regras/{operation}")
     def api_admin_liga_entrega_rules_update(
@@ -475,20 +502,38 @@ def create_admin_liga_entrega_router(
             raise HTTPException(status_code=503, detail="Regras da Liga indisponíveis.")
         if str(payload.operation or "").strip().upper() != str(operation or "").strip().upper():
             raise HTTPException(status_code=400, detail="A operação da URL deve ser igual à operação informada.")
+        liberadas = filiais_da_liga(context)
+        exigir_operacao(operation, liberadas)
         try:
             item = liga_entrega_rules_service.set_rules(competencia=payload.competencia, operation=operation, payload=payload.rules, actor=actor_from_context(context))
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         invalidate_dashboard_cache("")
         record_panel_action(request, context, action="salvar_regras", target_id=f"{item.get('competencia', '')}:{item.get('operation', '')}", metadata=item.get("rules") or {})
-        return {"ok": True, **item, "operations": liga_entrega_rules_service.all_rules(competencia=str(item.get("competencia") or ""))}
+        return {"ok": True, **item, "operations": regras_visiveis(str(item.get("competencia") or ""), liberadas)}
+
+    @router.put("/api/admin/liga-entrega/premios/{grupo}")
+    def api_admin_liga_entrega_premios_update(
+        request: Request, grupo: str, payload: LigaEntregaPremiosRequest,
+        authorization: str | None = Header(default=None), x_api_token: str | None = Header(default=None), x_admin_token: str | None = Header(default=None),
+    ) -> dict[str, Any]:
+        context = require_liga_regras(request=request, authorization=authorization, x_api_token=x_api_token, x_admin_token=x_admin_token)
+        if liga_entrega_rules_service is None:
+            raise HTTPException(status_code=503, detail="Prêmios da Liga indisponíveis.")
+        exigir_grupo_inteiro(grupo, operacoes_da_liga(), filiais_da_liga(context))
+        try:
+            tabela = liga_entrega_rules_service.set_premios(grupo, competencia=payload.competencia, motoristas=payload.motoristas, ajudantes=payload.ajudantes, actor=actor_from_context(context))
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        record_panel_action(request, context, action="salvar_premios", target_type="premios", target_id=f"{payload.competencia}:{grupo}", metadata=tabela)
+        return {"ok": True, "grupo": grupo, "premios": tabela}
 
     @router.get("/api/admin/liga-entrega/remuneracao")
     def api_admin_liga_entrega_remuneracao(
         request: Request, competencia: str = Query(..., pattern=r"^\d{4}-(0[1-9]|1[0-2])$"),
         authorization: str | None = Header(default=None), x_api_token: str | None = Header(default=None), x_admin_token: str | None = Header(default=None),
     ) -> dict[str, Any]:
-        require_liga_regras(request=request, authorization=authorization, x_api_token=x_api_token, x_admin_token=x_admin_token)
+        context = require_liga_regras(request=request, authorization=authorization, x_api_token=x_api_token, x_admin_token=x_admin_token)
         if liga_entrega_rules_service is None:
             raise HTTPException(status_code=503, detail="Configuração de remuneração indisponível.")
         dashboard = LigaEntregaDashboardService(
@@ -498,8 +543,9 @@ def create_admin_liga_entrega_router(
             raw_sql_import_service=liga_entrega_raw_sql_import_service, route_team_service=liga_entrega_route_team_service,
             allow_source_files=liga_entrega_snapshot_store is None and liga_entrega_raw_sql_import_service is None,
         ).build_dashboard(competencia=competencia, period="atual")
-        dashboard = apply_current_rules(dashboard)
+        dashboard = recorte(apply_current_rules(dashboard), context)
         config = liga_entrega_rules_service.remuneracao_for(competencia=competencia)
+        configuracoes = {op: liga_entrega_rules_service.remuneracao_for(competencia=competencia, operation=op) for op in dashboard.get("regras_operacao", {})}
         pessoas = liga_entrega_rules_service.remuneracao_pessoas_for(competencia=competencia)
         auditoria = liga_entrega_rules_service.remuneracao_audit_for(competencia=competencia)
         rows = []
@@ -518,11 +564,12 @@ def create_admin_liga_entrega_router(
                 devolucao_ok = bool(elegivel and item.get("pdev") is not None and float(item.get("pdev") or 0) <= float(regras.get("devol", 1.4)))
                 dispersao_ok = bool(elegivel and item.get("km_desv") is not None and float(item.get("km_desv") or 0) <= float(regras.get("km", 10.0)))
                 metas_batidas = int(devolucao_ok) + int(dispersao_ok)
-                premio_meta = float(config[label][f"nivel_{nivel}"])
+                valores = configuracoes.get(operacao(item.get("filial"))) or config
+                premio_meta = float(valores[label][f"nivel_{nivel}"])
                 premio = round(metas_batidas * premio_meta, 2)
-                adicional = round(float(config["funcao_extra"].get(f"nivel_{extra_nivel}", 0.0)) if extra_nivel else 0.0, 2)
+                adicional = round(float(valores["funcao_extra"].get(f"nivel_{extra_nivel}", 0.0)) if extra_nivel else 0.0, 2)
                 rows.append({"codigo": codigo, "nome": item.get("nome"), "filial": item.get("filial"), "funcao": label, "nivel": nivel, "funcao_extra_nivel": extra_nivel, "rotas": rotas, "clientes": clientes, "devolucao_pct": item.get("pdev"), "dispersao_pct": item.get("km_desv"), "expurgos": item.get("expurgos") or {}, "elegivel": elegivel, "meta_devolucao": devolucao_ok, "meta_dispersao": dispersao_ok, "metas_batidas": metas_batidas, "premio_meta": premio_meta, "premio": premio, "adicional": adicional, "valor": round(premio + adicional, 2), "regras": {"min_rotas": min_rotas, "min_clientes": min_clientes, "devolucao": float(regras.get("devol", 1.4)), "dispersao": float(regras.get("km", 10.0))}})
-        return {"ok": True, "competencia": competencia, "configuracao": config, "pessoas": pessoas, "auditoria": auditoria, "regras_operacao": dashboard.get("regras_operacao", {}), "itens": rows, "total": round(sum(float(row["valor"]) for row in rows), 2)}
+        return {"ok": True, "competencia": competencia, "configuracao": config, "configuracoes": configuracoes, "pessoas": {row["codigo"]: pessoas[row["codigo"]] for row in rows if row["codigo"] in pessoas} if filiais_da_liga(context) is not None else pessoas, "auditoria": auditoria, "regras_operacao": dashboard.get("regras_operacao", {}), "itens": rows, "total": round(sum(float(row["valor"]) for row in rows), 2)}
 
     @router.put("/api/admin/liga-entrega/remuneracao")
     def api_admin_liga_entrega_remuneracao_update(
@@ -532,13 +579,16 @@ def create_admin_liga_entrega_router(
         context = require_liga_regras(request=request, authorization=authorization, x_api_token=x_api_token, x_admin_token=x_admin_token)
         if liga_entrega_rules_service is None:
             raise HTTPException(status_code=503, detail="Configuração de remuneração indisponível.")
+        liberadas = filiais_da_liga(context)
+        exigir_operacao(payload.operacao, liberadas)
+        for codigo in payload.pessoas or {}:
+            exigir_colaborador(codigo, payload.competencia, liberadas)
         try:
-            item = liga_entrega_rules_service.set_remuneracao(competencia=payload.competencia, payload=payload.remuneracao, pessoas=payload.pessoas, actor=actor_from_context(context))
+            item = liga_entrega_rules_service.set_remuneracao(competencia=payload.competencia, payload=payload.remuneracao, pessoas=payload.pessoas, actor=actor_from_context(context), operation=payload.operacao)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
-        record_panel_action(request, context, action="salvar_configuracao_remuneracao", target_type="remuneracao", target_id=payload.competencia, metadata=item["remuneracao"])
-        return {"ok": True, **item}
-
+        record_panel_action(request, context, action="salvar_configuracao_remuneracao", target_type="remuneracao", target_id=":".join(filter(None, (payload.competencia, payload.operacao))), metadata=item["remuneracao"])
+        return {"ok": True, **item, "pessoas": {codigo: item["pessoas"][codigo] for codigo in payload.pessoas or {} if codigo in item["pessoas"]}}
 
     @router.get("/api/admin/liga-entrega/relatorios")
     def api_admin_liga_entrega_relatorios(
@@ -616,7 +666,7 @@ def create_admin_liga_entrega_router(
         x_api_token: str | None = Header(default=None),
         x_admin_token: str | None = Header(default=None),
     ) -> dict[str, Any]:
-        require_liga_context(
+        context = require_liga_context(
             request=request,
             authorization=authorization,
             x_api_token=x_api_token,
@@ -641,7 +691,7 @@ def create_admin_liga_entrega_router(
             ).build_dashboard(competencia=competencia, period=period)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
-        result = apply_current_rules(result)
+        result = recorte(apply_current_rules(result), context)
         summary = result.get("summary") if isinstance(result.get("summary"), dict) else {}
         record_security_event(
             request,
@@ -665,7 +715,7 @@ def create_admin_liga_entrega_router(
         x_admin_token: str | None = Header(default=None),
     ) -> dict[str, Any]:
         """Detalha um mapa sem transportar a 03.02.37 inteira no dashboard."""
-        require_liga_context(request=request, authorization=authorization, x_api_token=x_api_token, x_admin_token=x_admin_token)
+        exigir_operacao(filial, filiais_da_liga(require_liga_context(request=request, authorization=authorization, x_api_token=x_api_token, x_admin_token=x_admin_token)))
         if liga_entrega_raw_sql_import_service is None:
             raise HTTPException(status_code=503, detail="Fonte SQL da 03.02.37 indisponível.")
 
@@ -829,6 +879,8 @@ def create_admin_liga_entrega_router(
     def api_admin_liga_entrega_dashboard_pdf(
         request: Request,
         view: str = Query(default="completo"),
+        grupo: str = Query(default="", max_length=40),
+        filial: str = Query(default="", max_length=60),
         competencia: str | None = Query(default=None),
         period: str = Query(default="atual", pattern="^(atual|fechado)$"),
         authorization: str | None = Header(default=None),
@@ -837,7 +889,7 @@ def create_admin_liga_entrega_router(
     ) -> Response:
         """Download the current Liga dashboard ranking as a PDF."""
 
-        require_liga_context(
+        context = require_liga_context(
             request=request,
             authorization=authorization,
             x_api_token=x_api_token,
@@ -856,7 +908,7 @@ def create_admin_liga_entrega_router(
                 raw_sql_import_service=liga_entrega_raw_sql_import_service,
                 allow_source_files=liga_entrega_snapshot_store is None and liga_entrega_raw_sql_import_service is None,
             ).build_dashboard(competencia=competencia, period=period)
-            dashboard = apply_current_rules(dashboard)
+            dashboard = filtrar_rankings(recorte(apply_current_rules(dashboard), context), grupo=grupo, operacao=filial)
             content, filename = build_liga_entrega_dashboard_pdf(dashboard, view=view)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -881,10 +933,10 @@ def create_admin_liga_entrega_router(
         x_api_token: str | None = Header(default=None),
         x_admin_token: str | None = Header(default=None),
     ) -> dict[str, Any]:
-        require_liga_context(request=request, authorization=authorization, x_api_token=x_api_token, x_admin_token=x_admin_token)
+        liberadas = filiais_da_liga(require_liga_context(request=request, authorization=authorization, x_api_token=x_api_token, x_admin_token=x_admin_token))
         if liga_entrega_route_team_service is None:
             raise HTTPException(status_code=503, detail="Ajuste de equipe por rota indisponivel.")
-        return {"ok": True, "items": liga_entrega_route_team_service.list_overrides(competencia=competencia)}
+        return {"ok": True, "items": [item for item in liga_entrega_route_team_service.list_overrides(competencia=competencia) if operacao_liberada(item.get("filial"), liberadas)]}
 
     @router.put("/api/admin/liga-entrega/rotas/equipe")
     def api_admin_liga_entrega_route_team_upsert(
@@ -897,6 +949,7 @@ def create_admin_liga_entrega_router(
         context = require_liga_context(request=request, authorization=authorization, x_api_token=x_api_token, x_admin_token=x_admin_token)
         if liga_entrega_route_team_service is None:
             raise HTTPException(status_code=503, detail="Ajuste de equipe por rota indisponivel.")
+        exigir_operacao(payload.filial, filiais_da_liga(context))
         driver_code = re.sub(r"\D", "", str(payload.motorista or ""))
         driver_code = driver_code.lstrip("0") or "0"
         helper_codes = []
@@ -953,6 +1006,7 @@ def create_admin_liga_entrega_router(
         context = require_liga_context(request=request, authorization=authorization, x_api_token=x_api_token, x_admin_token=x_admin_token)
         if liga_entrega_route_team_service is None:
             raise HTTPException(status_code=503, detail="Ajuste de equipe por rota indisponivel.")
+        exigir_operacao(filial, filiais_da_liga(context))
         try:
             changed = liga_entrega_route_team_service.delete_override(competencia=competencia, data=data, filial=filial, mapa=mapa, actor=actor_from_context(context))
         except (ValueError, RuntimeError) as exc:
@@ -984,6 +1038,10 @@ def create_admin_liga_entrega_router(
             )
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
+        liberadas = filiais_da_liga(context)
+        if liberadas is not None:
+            items = [item for item in result.get("items") or [] if operacao_liberada(item.get("filial"), liberadas)]
+            result = {**result, "items": items, "total": len(items)}
         record_security_event(request, channel="api", event_type="admin_liga_expurgos_list", decision="allowed", reason=f"total={result.get('total')}")
         return {"ok": True, **result}
 
@@ -1001,6 +1059,7 @@ def create_admin_liga_entrega_router(
             x_api_token=x_api_token,
             x_admin_token=x_admin_token,
         )
+        exigir_operacao(payload.filial, filiais_da_liga(context))
         try:
             item = liga_entrega_expurgo_service.upsert_expurgo(
                 payload.model_dump(),
@@ -1029,6 +1088,7 @@ def create_admin_liga_entrega_router(
         context = require_liga_context(request=request, authorization=authorization, x_api_token=x_api_token, x_admin_token=x_admin_token)
         if liga_entrega_status_service is None:
             raise HTTPException(status_code=503, detail="Status da equipe indisponível.")
+        exigir_colaborador(cod, payload.competencia, filiais_da_liga(context))
         try:
             item = liga_entrega_status_service.set_status(competencia=payload.competencia, cod=cod, status=payload.status, actor=actor_from_context(context))
             if liga_entrega_snapshot_store is not None:
@@ -1060,6 +1120,9 @@ def create_admin_liga_entrega_router(
         context = require_liga_context(request=request, authorization=authorization, x_api_token=x_api_token, x_admin_token=x_admin_token)
         if liga_entrega_status_service is None or not hasattr(liga_entrega_status_service, "set_roster"):
             raise HTTPException(status_code=503, detail="Cadastro da equipe da Liga indisponível.")
+        liberadas = filiais_da_liga(context)
+        exigir_operacao(payload.filial, liberadas)
+        exigir_pessoa(payload.cod, [payload.filial], liberadas)
         try:
             item = liga_entrega_status_service.set_roster(**payload.model_dump(), actor=actor_from_context(context))
             if liga_entrega_snapshot_store is not None:
@@ -1083,6 +1146,7 @@ def create_admin_liga_entrega_router(
         context = require_liga_context(request=request, authorization=authorization, x_api_token=x_api_token, x_admin_token=x_admin_token)
         if liga_entrega_status_service is None or not hasattr(liga_entrega_status_service, "remove_roster"):
             raise HTTPException(status_code=503, detail="Cadastro da equipe da Liga indisponível.")
+        exigir_colaborador(cod, competencia, filiais_da_liga(context))
         try:
             changed = liga_entrega_status_service.remove_roster(competencia=competencia, cod=cod, actor=actor_from_context(context))
             if changed and liga_entrega_snapshot_store is not None:
@@ -1108,6 +1172,11 @@ def create_admin_liga_entrega_router(
             x_api_token=x_api_token,
             x_admin_token=x_admin_token,
         )
+        liberadas = filiais_da_liga(context)
+        if liberadas is not None:
+            alvo = next((item for item in liga_entrega_expurgo_service.list_expurgos(active_only=False)["items"] if str(item.get("id")) == expurgo_id), None)
+            if alvo is not None:
+                exigir_operacao(alvo.get("filial"), liberadas)
         try:
             item = liga_entrega_expurgo_service.delete_expurgo(expurgo_id, actor=actor_from_context(context))
             if liga_entrega_snapshot_store is not None:
