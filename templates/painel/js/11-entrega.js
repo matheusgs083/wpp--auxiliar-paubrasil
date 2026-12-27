@@ -1513,7 +1513,10 @@
       const colaboradores = module === "colaboradores";
       const alimentacao = module === "alimentacao";
       const acompanhamento = module === "acompanhamento";
-      if (E.entregaLigaModule) E.entregaLigaModule.classList.toggle("d-none", indicadores || fechamento || devolucoes || devolucoesCadastros || frota || metas || remuneracao || colaboradores || alimentacao || acompanhamento);
+      const diaristas = module === "diaristas";
+      if (E.entregaLigaModule) E.entregaLigaModule.classList.toggle("d-none", indicadores || fechamento || devolucoes || devolucoesCadastros || frota || metas || remuneracao || colaboradores || alimentacao || acompanhamento || diaristas);
+      if (E.entregaDiaristasModule) E.entregaDiaristasModule.classList.toggle("d-none", !diaristas);
+      if (E.entregaDiaristasModuleTab) E.entregaDiaristasModuleTab.className = `btn ${diaristas ? "btn-primary" : "btn-outline-primary"} entrega-module-tab`;
       if (E.entregaAcompanhamentoModule) E.entregaAcompanhamentoModule.classList.toggle("d-none", !acompanhamento);
       if (E.entregaAcompanhamentoModuleTab) E.entregaAcompanhamentoModuleTab.className = `btn ${acompanhamento ? "btn-primary" : "btn-outline-primary"} entrega-module-tab`;
       if (E.entregaAlimentacaoModule) E.entregaAlimentacaoModule.classList.toggle("d-none", !alimentacao);
@@ -1530,7 +1533,7 @@
       if (E.entregaFechamentoModule) E.entregaFechamentoModule.classList.toggle("d-none", !fechamento);
       if (E.entregaDevolucoesModule) E.entregaDevolucoesModule.classList.toggle("d-none", !devolucoes);
       if (E.entregaDevolucoesCadastrosModule) E.entregaDevolucoesCadastrosModule.classList.toggle("d-none", !devolucoesCadastros);
-      if (E.entregaLigaModuleTab) E.entregaLigaModuleTab.className = `btn ${!indicadores && !fechamento && !devolucoes && !devolucoesCadastros && !frota && !metas && !remuneracao && !colaboradores && !alimentacao && !acompanhamento ? "btn-primary" : "btn-outline-primary"} entrega-module-tab`;
+      if (E.entregaLigaModuleTab) E.entregaLigaModuleTab.className = `btn ${!indicadores && !fechamento && !devolucoes && !devolucoesCadastros && !frota && !metas && !remuneracao && !colaboradores && !alimentacao && !acompanhamento && !diaristas ? "btn-primary" : "btn-outline-primary"} entrega-module-tab`;
       if (E.entregaIndicadoresModuleTab) E.entregaIndicadoresModuleTab.className = `btn ${indicadores ? "btn-primary" : "btn-outline-primary"} entrega-module-tab`;
       if (E.entregaFechamentoModuleTab) E.entregaFechamentoModuleTab.className = `btn ${fechamento ? "btn-primary" : "btn-outline-primary"} entrega-module-tab`;
       if (E.entregaDevolucoesModuleTab) E.entregaDevolucoesModuleTab.className = `btn ${devolucoes ? "btn-primary" : "btn-outline-primary"} entrega-module-tab`;
@@ -1552,6 +1555,7 @@
       if (fechamento) syncMapasOperacionais({ silent: true });
       if (colaboradores) syncColaboradores();
       if (alimentacao) syncAlimentacao();
+      if (diaristas) syncDiaristas();
       if (acompanhamento) prepararAcompanhamento();
       if (devolucoes) syncDevolucoesOperacionais({ silent: true });
       if (frota) Promise.all([syncEntregaFrota(), syncJornadaMapas({ silent: true })]).then(() => renderEntregaFrota()).catch(err => { if (E.entregaFrotaDetails) E.entregaFrotaDetails.textContent = `Falha ao carregar caminhões: ${err.message}`; });
@@ -1764,10 +1768,11 @@
       if (!select) return "";
       const now = new Date();
       const year = now.getFullYear();
-      const options = LIGA_MESES.map((label, index) => {
+      // O ano anterior continua na lista: em janeiro ainda se fecha e consulta dezembro.
+      const options = [year, year - 1].map(ano => `<optgroup label="${ano}">${LIGA_MESES.map((label, index) => {
         const month = String(index + 1).padStart(2, "0");
-        return `<option value="${year}-${month}">${label} ${year}</option>`;
-      }).join("");
+        return `<option value="${ano}-${month}">${label} ${ano}</option>`;
+      }).join("")}</optgroup>`).join("");
       if (select.dataset.ligaYear !== String(year)) {
         const previous = select.value;
         select.innerHTML = options;

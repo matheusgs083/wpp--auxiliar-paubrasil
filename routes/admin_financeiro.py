@@ -10,17 +10,9 @@ from zoneinfo import ZoneInfo
 from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Path, Query, Request, Response, UploadFile
 from pydantic import BaseModel, Field
 
+from bot_api.services.filial_labels import UNIDADE_PROMAX_POR_FILIAL as PROMAX_UNIT_BY_FILIAL
 
-PROMAX_UNIT_BY_FILIAL = {
-    "1": "0640001",
-    "2": "0640002",
-    "3": "2210003",
-    "4": "2210004",
-    "5": "3480005",
-    "6": "3610006",
-    "7": "3610007",
-    "8": "3610008",
-}
+
 
 _FINANCEIRO_LOCAL_TIMEZONE = ZoneInfo("America/Fortaleza")
 _PROMAX_JOB_STATUSES = {
@@ -316,7 +308,7 @@ def create_admin_financeiro_router(
         return {"ok": True, "job": job, "filial": clean_filial, "unit": promax_unit}
 
     @router.post("/api/admin/financeiro/031120/upload")
-    async def api_admin_financeiro_031120_upload(
+    def api_admin_financeiro_031120_upload(
         request: Request,
         filial: str = Form(...),
         file: UploadFile = File(...),
@@ -335,7 +327,8 @@ def create_admin_financeiro_router(
         if import_service is None:
             raise HTTPException(status_code=400, detail=f"Importador 031120 nao configurado para a revenda {clean_filial}.")
         filename = str(file.filename or f"031120_filial_{clean_filial}.csv").strip()
-        content = await file.read()
+        # "def" comum: roda fora do laço principal, senão o site inteiro para durante a importação.
+        content = file.file.read()
         if not content.strip():
             raise HTTPException(status_code=400, detail="Arquivo CSV 031120 vazio.")
         with tempfile.TemporaryDirectory(prefix=f"financeiro_031120_{clean_filial}_") as temp_dir:

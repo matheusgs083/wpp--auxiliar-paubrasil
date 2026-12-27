@@ -579,6 +579,8 @@
       entregaMetasModuleTab: document.getElementById("entregaMetasModuleTab"),
       entregaColaboradoresModule: document.getElementById("entregaColaboradoresModule"),
       entregaColaboradoresModuleTab: document.getElementById("entregaColaboradoresModuleTab"),
+      entregaDiaristasModule: document.getElementById("entregaDiaristasModule"),
+      entregaDiaristasModuleTab: document.getElementById("entregaDiaristasModuleTab"),
       entregaAlimentacaoModule: document.getElementById("entregaAlimentacaoModule"),
       entregaAlimentacaoModuleTab: document.getElementById("entregaAlimentacaoModuleTab"),
       entregaMetasModule: document.getElementById("entregaMetasModule"),

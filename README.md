@@ -6,7 +6,7 @@
 ```mermaid
 flowchart TB
     host["Host Windows / Docker"] --> app["FastAPI app.py"]
-    host --> worker["workers/ Promax Windows"]
+    host --> worker["promax-web-driver/workers Windows"]
     worker --> driver["promax-web-driver"]
     app --> routes["routes/ HTTP e webhooks"]
     app --> services["services/ regras e orquestracao"]
@@ -113,7 +113,7 @@ docker compose down
 
 O painel `/admin/promax` controla jobs, fila, agendas e logs do Promax. A API e
 o scheduler de manutencao rodam no Docker; a automacao roda no host Windows em
-`workers/promax_worker.py`, sempre com concorrencia efetiva de um job.
+`promax-web-driver/workers/promax_worker.py`, sempre com concorrencia efetiva de um job.
 O comando **Reprocessar publicacoes** adiciona a fila uma tentativa de envio dos
 arquivos preservados pelo driver em `logs/publicacao_pendente`, sem baixar os
 relatorios novamente.
@@ -133,7 +133,7 @@ O script:
 
 Para iniciar junto com o Windows, abra `shell:startup` e crie um atalho para
 `start_homelab.bat`. Os detalhes de configuracao e cancelamento por PID estao em
-`workers/README.md`.
+`README_WORKER_PROMAX.md`.
 
 Durante a homologacao, mantenha a tarefa antiga do Agendador do Windows
 desativada apenas nos horarios testados. Remova-a somente depois de uma execucao

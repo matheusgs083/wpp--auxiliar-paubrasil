@@ -18,3 +18,20 @@ backups
 data
 resumos
 .agents
+
+# Fora da imagem: nada disto e usado pelo servidor
+.github
+.impeccable
+node_modules
+tools
+output
+outputs
+captures
+tmp
+downloads
+image
+plans
+docs
+*.flow
+mitm_*.db
+limpar_pasta.py

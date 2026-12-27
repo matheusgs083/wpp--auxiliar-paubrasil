@@ -11,8 +11,8 @@ import psycopg
 from psycopg import sql
 from psycopg.rows import dict_row
 from bot_api.commercial_scope import normalize_numeric_code
+from bot_api.services.filial_labels import FILIAL_POR_UNIDADE_PROMAX as _UNIDADES
 
-_UNIDADES = {"0640001": "1", "0640002": "2", "2210003": "3", "2210004": "4", "3480005": "5", "3610006": "6", "3610007": "7", "3610008": "8"}
 _NOME = re.compile(r"^012012_relatorio_400_(\d{7})\.csv$", re.I)
 _COORD = re.compile(r"^\s*([+-]?\d+(?:[,.]\d+)?[+-]?)\s*/\s*([+-]?\d+(?:[,.]\d+)?[+-]?)\s*$")
 

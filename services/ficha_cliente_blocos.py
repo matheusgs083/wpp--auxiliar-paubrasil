@@ -32,7 +32,7 @@ from bot_api.services.clientes_fontes import (
     _dinheiro,
     _quantidade,
 )
-from bot_api.services.compras_030237_service import DIAS_DEVOLUCAO, meses_fechados
+from bot_api.services.compras_030237_service import meses_fechados
 from bot_api.services.ficha_cadastro import dias_da_visita, dias_por_extenso, montar_cadastro, visitas_no_mes
 from bot_api.services.giro_equipamentos_service import (
     REGRAS,

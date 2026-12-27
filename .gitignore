@@ -90,3 +90,13 @@ ops/register_*backup*.ps1
 output/
 outputs/
 tools/
+
+# Saidas e capturas locais: nunca sao codigo
+node_modules/
+/captures/
+/tmp/
+/downloads/
+*.flow
+mitm_*.db
+/limpar_pasta.py
+/LIMPAR.bat

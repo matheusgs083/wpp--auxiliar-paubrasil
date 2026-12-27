@@ -31,11 +31,21 @@ if errorlevel 1 (
     exit /b 1
 )
 
-set "BOT_PYTHON=%~dp0venv\Scripts\python.exe"
-if not exist "%BOT_PYTHON%" (
-    echo Python do bot_api nao encontrado em "%BOT_PYTHON%".
+rem O robo fica so no promax-web-driver. Ele usa o .env desta pasta, entao a
+rem maquina continua com o mesmo PROMAX_WORKER_ID e PROMAX_WORKER_TOKEN.
+set "DRIVER_DIR="
+for /f "tokens=1,* delims==" %%A in ('findstr /r /c:"^ *PROMAX_DRIVER_DIR=" ".env"') do set "DRIVER_DIR=%%B"
+if not defined DRIVER_DIR set "DRIVER_DIR=%~dp0..\promax-web-driver"
+if not exist "%DRIVER_DIR%\workers\promax_worker.py" (
+    echo Robo nao encontrado em "%DRIVER_DIR%".
+    exit /b 2
+)
+set "DRIVER_PYTHON=%DRIVER_DIR%\venv\Scripts\python.exe"
+if not exist "%DRIVER_PYTHON%" (
+    echo Python do promax-web-driver nao encontrado em "%DRIVER_PYTHON%".
     exit /b 2
 )
 
-start "Promax Worker" /min "%BOT_PYTHON%" -m workers.promax_worker
+set "PROMAX_ENV_FILE=%~dp0.env"
+start "Promax Worker" /min /d "%DRIVER_DIR%" "%DRIVER_PYTHON%" -m workers.promax_worker
 exit /b 0

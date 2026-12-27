@@ -20,6 +20,8 @@ from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from bot_api.services.filial_labels import FILIAL_POR_UNIDADE_PROMAX
+
 
 JOB_TYPE = "emissao_nota_fiscal_diversas"
 OPERATION = JOB_TYPE
@@ -33,9 +35,7 @@ MAX_BODY_BYTES = 4096
 MIN_TOKEN_LENGTH = 32
 
 # Unidades Promax atendidas hoje (mesma relação usada na 03.02.06).
-UNIDADES_PERMITIDAS = frozenset(
-    {"0640001", "0640002", "2210003", "2210004", "3480005", "3610006", "3610007", "3610008"}
-)
+UNIDADES_PERMITIDAS = frozenset(FILIAL_POR_UNIDADE_PROMAX)
 
 _IDEMPOTENCY_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{7,127}$")
 _CONSUMER_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,39}$")

@@ -22,7 +22,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_validator, 
 
 from bot_api.services.promax_jobs_service import EXCLUSIVE_FISCAL_JOB_TYPES, LeaseLostError
 from bot_api.services.promax_grade_input_service import MAX_CSV_BYTES, parse_grade_csv, parse_grade_020304_csv
-from bot_api.services.filial_labels import FILIAL_LABELS
+from bot_api.services.filial_labels import FILIAL_LABELS, FILIAL_POR_UNIDADE_PROMAX as _PROMAX_030206_UNIT_FILIAL_DEFAULTS
 from bot_api.services.colaboradores_import_service import importar_arquivos as importar_colaboradores_promax
 
 
@@ -32,16 +32,6 @@ _UUID_PATTERN = r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-5][0-9a-fA-F]{3}-[89abAB][0-
 _MAX_DATE_RANGE_DAYS = 366
 _PROMAX_LOCAL_TIMEZONE = ZoneInfo("America/Fortaleza")
 _PROMAX_NON_RETRYABLE_UNIT_STATUSES = {"SEM CONTEUDO", "SEM CONTEÚDO", "SEM DADOS"}
-_PROMAX_030206_UNIT_FILIAL_DEFAULTS = {
-    "0640001": "1",
-    "0640002": "2",
-    "2210003": "3",
-    "2210004": "4",
-    "3480005": "5",
-    "3610006": "6",
-    "3610007": "7",
-    "3610008": "8",
-}
 _PROMAX_BOLETO_IMPORT_LOCK = threading.Lock()
 # Jobs que nunca recebem retry automático: a digitação de pedidos e a emissão
 # fiscal podem ter gravado no Promax antes de falhar.

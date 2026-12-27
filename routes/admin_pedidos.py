@@ -12,16 +12,12 @@ from fastapi import APIRouter, Header, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_validator, model_validator
 
 from bot_api.services.clientes_escopo import EscopoClientes, escopo_do_contexto
-from bot_api.services.filial_labels import FILIAL_LABELS
+from bot_api.services.filial_labels import FILIAL_LABELS, UNIDADE_PROMAX_POR_FILIAL as _UNIT_BY_FILIAL
 from bot_api.services.pedido_auditoria import MAX_JOBS, SITUACAO_LABELS, ajustar_ao_estoque, antes_de, aplicar_hectolitros, bonificacoes, buscar_jobs, codigo_condicao, codigo_produto, comparacao, condicao_fora_da_lista, dia_local, erro_do_pedido, itens_recusados, nome_do_gerente, produtos_em_falta, ranking_gerentes, resultado_do_pedido, resumo, situacao_do_pedido, texto_da_recusa, valor_de_tabela
 from bot_api.services.pedido_caixa_fechada import DUZIAS_POR_CAIXA, exige_caixa_fechada, mensagem_caixa_fechada
 from bot_api.services.pedido_horario_bloqueio import normalizar_horario_abertura, normalizar_horario_bloqueio, situacao_bloqueio, validar_janela
 
 
-_UNIT_BY_FILIAL = {
-    "1": "0640001", "2": "0640002", "3": "2210003", "4": "2210004",
-    "5": "3480005", "6": "3610006", "7": "3610007", "8": "3610008",
-}
 
 
 class _StrictPayload(BaseModel):

@@ -20,6 +20,13 @@ DEFAULT_FILIAL_LABELS = {
 }
 FILIAL_LABELS = dict(DEFAULT_FILIAL_LABELS)
 
+# Código da unidade no Promax de cada filial. Operação nova entra só aqui.
+UNIDADE_PROMAX_POR_FILIAL = {
+    "1": "0640001", "2": "0640002", "3": "2210003", "4": "2210004",
+    "5": "3480005", "6": "3610006", "7": "3610007", "8": "3610008",
+}
+FILIAL_POR_UNIDADE_PROMAX = {unidade: filial for filial, unidade in UNIDADE_PROMAX_POR_FILIAL.items()}
+
 
 def set_filial_labels(labels: dict[str, str] | None) -> None:
     cleaned: dict[str, str] = {}

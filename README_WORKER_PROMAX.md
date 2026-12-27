@@ -155,10 +155,11 @@ Set-Location $Bot
 Se preferir iniciar manualmente:
 
 ```powershell
+$env:PROMAX_ENV_FILE = "$Bot\.env"  # mesma identidade e token desta maquina
 Start-Process `
-    -FilePath "$Bot\venv\Scripts\python.exe" `
+    -FilePath "$Driver\venv\Scripts\python.exe" `
     -ArgumentList "-m", "workers.promax_worker" `
-    -WorkingDirectory $Bot `
+    -WorkingDirectory $Driver `
     -WindowStyle Hidden
 ```
 
@@ -216,6 +217,8 @@ Rode em primeiro plano para ver o erro:
 
 ```powershell
 Set-Location $Bot
+$env:PROMAX_ENV_FILE = "$Bot\.env"
+Set-Location $Driver
 .\venv\Scripts\python.exe -m workers.promax_worker
 ```
 

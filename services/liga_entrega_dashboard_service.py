@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any, Iterable
 
 from bot_api.services import liga_entrega_roster
+from bot_api.services.datas_sem_ano import data_sem_ano
 from bot_api.services.filial_labels import codigo_da_operacao, operacao, operacao_da_filial, operacoes_da_liga
 from bot_api.services.liga_entrega_motivos import MOTIVOS_DEVOLUCAO
 from bot_api.services.liga_entrega_irismark_aux import IRISMARK_AUXILIARY, IRISMARK_AUXILIARY_PLATES, IRISMARK_CODE
@@ -27,7 +28,7 @@ try:
 except Exception:  # pragma: no cover
     load_workbook = None  # type: ignore[assignment]
 
-METAS = {"devol": 1.4, "saida": "07:30", "saida_pct": 90, "tempo": 110, "tempo_pern": 100, "km": 10, "check_inicio": "2026-07-13"}
+METAS = {"devol": 1.4, "saida": "07:30", "saida_pct": 90, "tempo": 110, "tempo_pern": 100, "km": 10}
 # O peso que antes pertencia ao checklist foi transferido para devolução.
 # A devolução é binária: na meta recebe todos os pontos; fora dela, zero.
 PESOS_MOT = {"devol": 60, "saida": 25, "km": 15}
@@ -57,9 +58,10 @@ RESP = "PONTOMAIS_ESPELHO"
 RCHK = "CHECKLIST_FROTA"
 ROUTINES = (R030805, R031120, R030224S, R030224M, R030224A, R030237, R03114902, R031129, RESP, RCHK)
 
-# Mesmo status utilizado no painel Liga entregue em 22/09/2026. Quem estiver
-# de férias, afastado, fora da Liga ou desligado continua monitorado, porém
-# não ocupa posição nem prêmio.
+# Status usado antes de existir o cadastro de status no painel. Vale só até
+# FIM_STATUS_ANTIGO, para não mudar meses já apurados; depois disso quem manda
+# é o painel. Quem não está ativo é monitorado, mas não ocupa posição nem prêmio.
+FIM_STATUS_ANTIGO = "2026-12"
 CANONICAL_STATUS = {
     "7213": "ferias", "7328": "desligado", "7358": "ferias", "7417": "desligado",
     "7431": "ferias", "7432": "desligado", "7470": "desligado", "7478": "desligado",
@@ -310,7 +312,7 @@ class LigaEntregaDashboardService:
         ponto: dict[str, str] = {}
         checklist: list[dict[str, str]] = []
         colab: dict[str, dict[str, str]] = {
-            code: {"cod": code, "nome": name, "nome_motorista": name, "filial": filial, "filial_motorista": filial, "funcao": "MOTORISTA", "funcoes": ["MOTORISTA"], "status": canonical_status(code, status_overrides)}
+            code: {"cod": code, "nome": name, "nome_motorista": name, "filial": filial, "filial_motorista": filial, "funcao": "MOTORISTA", "funcoes": ["MOTORISTA"], "status": canonical_status(code, status_overrides, comp)}
             for code, (name, filial) in equipe_motoristas.items()
         }
         for code, (name, filial) in equipe_ajudantes.items():
@@ -319,7 +321,7 @@ class LigaEntregaDashboardService:
                 colab[code]["filial_ajudante"] = filial
                 colab[code]["funcoes"] = sorted(set([*(colab[code].get("funcoes") or []), "AJUDANTE"]))
             else:
-                colab[code] = {"cod": code, "nome": name, "nome_ajudante": name, "filial": filial, "filial_ajudante": filial, "funcao": "AJUDANTE", "funcoes": ["AJUDANTE"], "status": canonical_status(code, status_overrides)}
+                colab[code] = {"cod": code, "nome": name, "nome_ajudante": name, "filial": filial, "filial_ajudante": filial, "funcao": "AJUDANTE", "funcoes": ["AJUDANTE"], "status": canonical_status(code, status_overrides, comp)}
         registered_codes: set[str] = set()
         if self.status_service is not None and hasattr(self.status_service, "roster"):
             try:
@@ -335,7 +337,7 @@ class LigaEntregaDashboardService:
                         "filial": str(item.get("filial") or "").strip().upper(),
                         "funcao": funcoes[0],
                         "funcoes": funcoes,
-                        "status": canonical_status(clean_code, status_overrides),
+                        "status": canonical_status(clean_code, status_overrides, comp),
                     }
                     for role in funcoes:
                         registered[f"nome_{role.lower()}"] = clean_name(item.get(f"nome_{role.lower()}") or registered["nome"])
@@ -355,7 +357,7 @@ class LigaEntregaDashboardService:
             if c == "0":
                 return c
             role = str(funcao or "").strip().upper()
-            row = colab.setdefault(c, {"cod": c, "nome": f"COD {c}", "filial": filial, "funcao": role, "funcoes": [role] if role else [], "status": canonical_status(c, status_overrides)})
+            row = colab.setdefault(c, {"cod": c, "nome": f"COD {c}", "filial": filial, "funcao": role, "funcoes": [role] if role else [], "status": canonical_status(c, status_overrides, comp)})
             if role and role not in (row.get("funcoes") or []):
                 row["funcoes"] = sorted(set([*(row.get("funcoes") or []), role]))
             if nome:
@@ -1176,7 +1178,7 @@ def refresh_snapshot_from_sql(snapshot_store: Any, expurgo_service: Any, compete
                     colab[code] = {
                         "cod": code, "nome": name, f"nome_{funcao_equipe.lower()}": name,
                         "filial": filial, f"filial_{funcao_equipe.lower()}": filial,
-                        "funcao": funcao_equipe, "funcoes": [funcao_equipe], "status": canonical_status(code),
+                        "funcao": funcao_equipe, "funcoes": [funcao_equipe], "status": canonical_status(code, competencia=competencia),
                     }
             candidatos = [item for item in candidatos if norm_code(item.get("cod")) not in equipe_codigos]
             for code in list(colab):
@@ -1274,11 +1276,12 @@ def _file_fingerprint(value: Any) -> tuple[int, int] | tuple[int, int, str]:
         return (0, 0, "missing")
 
 
-def canonical_status(cod: Any, overrides: dict[str, str] | None = None) -> str:
+def canonical_status(cod: Any, overrides: dict[str, str] | None = None, competencia: str = "") -> str:
     code = norm_code(cod)
     if code not in codigos_da_liga():
         return "desligado"
-    status = str((overrides or {}).get(code) or CANONICAL_STATUS.get(code) or "ativo").strip().lower()
+    antigo = CANONICAL_STATUS.get(code) if competencia and competencia <= FIM_STATUS_ANTIGO else ""
+    status = str((overrides or {}).get(code) or antigo or "ativo").strip().lower()
     return status if status in {"ativo", "ferias", "afastado", "fora_liga", "desligado"} else "ativo"
 
 
@@ -1755,14 +1758,22 @@ def lookup_route_city(index: dict[str, str], route: dict[str, Any]) -> str:
     return candidates[0] if len(candidates) == 1 else ""
 
 
+def _manifest_reference_date(manifest: dict[str, Any]) -> date:
+    try:
+        return date.fromisoformat(str(manifest.get("reference_date") or "")[:10])
+    except ValueError:
+        return datetime.now().date()
+
+
 def _competencias_from_030805_manifest(manifest: dict[str, Any]) -> set[str]:
     result: set[str] = set()
-    reference_year = str(manifest.get("reference_date") or "")[:4]
-    year = reference_year if re.fullmatch(r"\d{4}", reference_year) else f"{datetime.now().year:04d}"
+    referencia = _manifest_reference_date(manifest)
     for item in manifest.get("files") or []:
         filename = str(item.get("filename") or Path(str(item.get("path") or "")).name) if isinstance(item, dict) else ""
         for day, month in re.findall(r"(?:^|[_-])(\d{2})[_-](\d{2})(?:\D|$)", filename):
-            result.add(f"{year}-{month}")
+            data = data_sem_ano(int(day), int(month), referencia)
+            if data is not None:
+                result.add(data.strftime("%Y-%m"))
         for value in re.findall(r"(?:^|\D)(\d{4})[-_](0[1-9]|1[0-2])(?:\D|$)", filename):
             result.add(f"{value[0]}-{value[1]}")
     return result
@@ -1798,6 +1809,7 @@ def _manifest_covers_operational_competencia(manifest: dict[str, Any], competenc
 
 
 def _competencias_from_manifest_filenames(manifest: dict[str, Any], target: str = "") -> bool:
+    referencia = _manifest_reference_date(manifest)
     for item in manifest.get("files") or []:
         if not isinstance(item, dict):
             continue
@@ -1806,7 +1818,8 @@ def _competencias_from_manifest_filenames(manifest: dict[str, Any], target: str 
         if re.search(rf"(?:^|\D){re.escape(target)}(?:\D|$)", filename):
             return True
         for day, month in re.findall(r"(?:^|[_-])(\d{2})[_-](\d{2})(?:\D|$)", filename):
-            if target[-2:] == month:
+            data = data_sem_ano(int(day), int(month), referencia)
+            if data is not None and data.strftime("%Y-%m") == target:
                 return True
     return False
 

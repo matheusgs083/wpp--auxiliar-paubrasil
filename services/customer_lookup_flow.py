@@ -40,6 +40,7 @@ from bot_api.security.access_control import (
     ROLE_GERENTE_VENDAS,
     ROLE_VENDEDOR,
 )
+from bot_api.services.datas_sem_ano import data_sem_ano
 from bot_api.services.dclientes_query_service import (
     DClienteRecord,
     DClientesManagementSummary,
@@ -3100,11 +3101,8 @@ def _parse_payip_statement_date_token(value: str) -> date | None:
             month = int(match.group(2))
             year_text = match.group(3)
             if year_text is None:
-                year = datetime.now(LOCAL_TIMEZONE).date().year
-            elif len(year_text) == 2:
-                year = 2000 + int(year_text)
-            else:
-                year = int(year_text)
+                return data_sem_ano(day, month, datetime.now(LOCAL_TIMEZONE).date())
+            year = 2000 + int(year_text) if len(year_text) == 2 else int(year_text)
             return date(year, month, day)
     except ValueError:
         return None

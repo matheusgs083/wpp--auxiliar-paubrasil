@@ -440,7 +440,7 @@
       .pedido-cartoes tr > td::before, .pedido-bloqueados-table tr > td::before { display: block; color: var(--ink-600); font-family: Montserrat, sans-serif; font-size: var(--fs-2xs); font-weight: 500; }
       .pedido-cartoes tr > td.cartao-vazio { display: none; }
       #pedidoGerencialRanking tr { grid-template-columns: 1.6rem repeat(6, minmax(0, 1fr)); } #pedidoGerencialRanking tr > td:first-child { grid-column: 1; } #pedidoGerencialRanking tr > td.cartao-titulo { grid-column: 2 / -1; }
-      #pedidoGerencialRanking tr > td:nth-child(4), #pedidoGerencialRanking tr > td:nth-child(5) { grid-column: span 2; } #pedidoGerencialRanking tr > td:nth-child(3) { grid-column: 2 / span 2; } #pedidoGerencialRanking tr > td:nth-child(6), #pedidoGerencialRanking tr > td:nth-child(8) { grid-column: 2 / span 3; }
+      #pedidoGerencialRanking tr > td:nth-child(3), #pedidoGerencialRanking tr > td:nth-child(5) { grid-column: 2 / span 3; }
       #pedidoGerencialRanking tr > td[colspan] { grid-column: 1 / -1; }
       #pedidoGerencialFaltas tr > td:nth-child(n+2):nth-child(-n+4) { grid-column: span 2; }
       .pedido-itens-tabela tbody tr > td.cartao-titulo { order: -1; font-weight: 600; } .pedido-itens-tabela tr > td[data-rotulo] { grid-column: span 2; }

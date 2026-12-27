@@ -7,6 +7,7 @@ from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 
+from bot_api.services.datas_sem_ano import data_sem_ano
 from bot_api.services.liga_entrega_report_store import LigaEntregaReportStore
 
 
@@ -243,11 +244,7 @@ class LigaEntregaReportImportService:
         if match:
             day = int(match.group(1))
             month = int(match.group(2))
-            year = (reference_date or datetime.now().date()).year
-            try:
-                return date(year, month, day)
-            except ValueError:
-                return None
+            return data_sem_ano(day, month, reference_date or datetime.now().date())
         match = re.search(r"2artd(\d{2})_\d{4}\.txt$", name, flags=re.IGNORECASE)
         if match:
             day = int(match.group(1))

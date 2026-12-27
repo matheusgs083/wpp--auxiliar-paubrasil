@@ -86,7 +86,7 @@ def create_admin_estoque_router(
         return {"ok": True, **result}
 
     @router.post("/api/admin/estoque/importar")
-    async def importar_estoque(
+    def importar_estoque(
         request: Request,
         filial: str = Form(...),
         arquivo: UploadFile = File(...),
@@ -103,7 +103,8 @@ def create_admin_estoque_router(
         filename = str(arquivo.filename or "").strip()
         if not filename.lower().endswith(".csv"):
             raise HTTPException(status_code=422, detail="Envie o CSV Stock_Product exportado pelo Cora.")
-        content = await arquivo.read()
+        # "def" comum: roda fora do laço principal, senão o site inteiro para durante a importação.
+        content = arquivo.file.read()
         try:
             result = estoque_import_service.import_csv(filial=filial, filename=filename, content=content)
         except (RuntimeError, ValueError) as exc:

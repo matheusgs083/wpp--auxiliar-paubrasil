@@ -143,6 +143,8 @@ class CoraEstoqueImportService:
 
     def _ensure_schema(self, conn: psycopg.Connection[Any]) -> None:
         with conn.cursor() as cur:
+            # Uma importação por vez: duas juntas mexem no mesmo esquema e o Postgres derruba uma (deadlock).
+            cur.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (f"{self.schema}:cora_estoque",))
             cur.execute(sql.SQL("CREATE SCHEMA IF NOT EXISTS {}").format(sql.Identifier(self.schema)))
             cur.execute(sql.SQL("""
                 CREATE TABLE IF NOT EXISTS {}.cora_estoque_batches (

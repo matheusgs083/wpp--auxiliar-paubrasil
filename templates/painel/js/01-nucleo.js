@@ -639,6 +639,8 @@
       });
       bindColaboradores();
       bindAlimentacao();
+      if (E.entregaDiaristasModuleTab) E.entregaDiaristasModuleTab.addEventListener("click", () => setEntregaModule("diaristas"));
+      bindDiaristas();
       if (E.entregaMetasSaveBtn) E.entregaMetasSaveBtn.addEventListener("click", saveEntregaMetas);
       if (E.entregaRemuneracaoSaveBtn) E.entregaRemuneracaoSaveBtn.addEventListener("click", saveEntregaRemuneracao);
       if (E.entregaFrotaDetails) E.entregaFrotaDetails.addEventListener("click", event => {
