@@ -73,7 +73,7 @@
         // Volta na última operação usada, se este usuário ainda tiver acesso a ela.
         let ultima = "";
         try { ultima = localStorage.getItem("diaristas-filial") || ""; } catch (_) {}
-        if (ultima && (state.panel.isAdmin || (state.panel.filiais || []).includes(ultima))) diaristasUi.filial = ultima;
+        if (ultima && ((state.panel.operacoes || []).some(item => item === "*" || item === ultima))) diaristasUi.filial = ultima;
       }
       if (!diaristasUi.mes) diaristasUi.mes = diaristasUi.dia.slice(0, 7);
       return carregarDiaristas();
@@ -122,11 +122,11 @@
     function renderDiaristas() {
       const dados = diaristasUi.dados;
       if (!dados) return;
-      if (!dados.is_admin && diaristasUi.aba === "config") diaristasUi.aba = "lancar";
+      if (!dados.pode_configurar && diaristasUi.aba === "config") diaristasUi.aba = "lancar";
       const operacao = document.getElementById("diaristasFilial");
       operacao.innerHTML = dados.filiais.map(item => `<option value="${escapeHtml(item.codigo)}"${item.codigo === dados.filial ? " selected" : ""}>${escapeHtml(item.nome)}</option>`).join("");
       operacao.disabled = dados.filiais.length < 2;
-      document.getElementById("diaristasAbas").innerHTML = Object.entries(DIARISTAS_ABAS).filter(([aba]) => aba !== "config" || dados.is_admin)
+      document.getElementById("diaristasAbas").innerHTML = Object.entries(DIARISTAS_ABAS).filter(([aba]) => aba !== "config" || dados.pode_configurar)
         .map(([aba, nome]) => `<button type="button" class="${aba === diaristasUi.aba ? "is-active" : ""}" data-diaristas-aba="${aba}" aria-pressed="${aba === diaristasUi.aba}">${nome}</button>`).join("");
       renderDiaristasLimites();
       document.getElementById("diaristasConteudo").innerHTML = { lancar: diaristasLancarHtml, recibos: diaristasRecibosHtml, refeicoes: diaristasRefeicoesHtml, mes: diaristasMesHtml, cadastro: diaristasCadastroHtml, config: diaristasConfigHtml }[diaristasUi.aba]();

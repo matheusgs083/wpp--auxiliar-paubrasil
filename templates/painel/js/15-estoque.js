@@ -127,7 +127,7 @@
     function configureEstoqueFiliais() {
       const selects = [document.getElementById("estoqueFilial"), document.getElementById("estoqueImportFilial")].filter(Boolean);
       if (!selects.length || !state.panel) return;
-      const allowed = state.panel.isAdmin ? null : (state.panel.filiais || []).map(value => String(value).replace(/^0+/, "") || "0");
+      const allowed = (state.panel.operacoes || []).includes("*") ? null : (state.panel.operacoes || []);
       selects.forEach(select => {
         Array.from(select.options).forEach(option => {
           if (!option.value) return;

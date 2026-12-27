@@ -13,6 +13,7 @@ from psycopg import sql
 from psycopg.rows import dict_row
 
 from bot_api.db import get_connection_pool
+from bot_api.services.panel_escopo import PERMISSOES_ESPECIFICAS, completar_permissoes
 
 PANEL_FEATURES: tuple[str, ...] = (
     "operations",
@@ -34,6 +35,7 @@ PANEL_FEATURES: tuple[str, ...] = (
     "cliente",
     "rota_financeira",
     "gerar_critica",
+    *PERMISSOES_ESPECIFICAS,
 )
 
 PASSWORD_ALGORITHM = "pbkdf2_sha256"
@@ -100,6 +102,30 @@ class AdminPanelUserService:
                 # GVs do usuário (filial-GV, ex.: 3-4): escopo comercial de gerente de vendas.
                 cur.execute(
                     sql.SQL("ALTER TABLE {}.panel_users ADD COLUMN IF NOT EXISTS gv_scopes TEXT[] NOT NULL DEFAULT ARRAY[]::TEXT[]")
+                    .format(sql.Identifier(self.schema))
+                )
+                # Regras e remuneração da Liga ganharam permissão própria. Quem já tinha Entrega
+                # recebe a nova uma única vez, para ninguém perder acesso; depois disso, vale o cadastro.
+                cur.execute(
+                    sql.SQL("ALTER TABLE {}.panel_users ADD COLUMN IF NOT EXISTS permissoes_versao INTEGER NOT NULL DEFAULT 0")
+                    .format(sql.Identifier(self.schema))
+                )
+                cur.execute(
+                    sql.SQL(
+                        """
+                        UPDATE {}.panel_users
+                        SET feature_permissions = CASE
+                                WHEN 'entrega' = ANY(feature_permissions) AND NOT 'liga_regras' = ANY(feature_permissions)
+                                THEN array_append(feature_permissions, 'liga_regras')
+                                ELSE feature_permissions
+                            END,
+                            permissoes_versao = 1
+                        WHERE permissoes_versao < 1
+                        """
+                    ).format(sql.Identifier(self.schema))
+                )
+                cur.execute(
+                    sql.SQL("ALTER TABLE {}.panel_users ALTER COLUMN permissoes_versao SET DEFAULT 1")
                     .format(sql.Identifier(self.schema))
                 )
                 cur.execute(
@@ -566,7 +592,7 @@ class AdminPanelUserService:
                 continue
             seen.add(feature)
             normalized.append(feature)
-        return normalized
+        return completar_permissoes(normalized)
 
     @staticmethod
     def _normalize_filiais(filiais: list[str] | tuple[str, ...] | Any) -> list[str]:

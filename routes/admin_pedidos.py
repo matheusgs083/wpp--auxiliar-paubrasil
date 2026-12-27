@@ -15,6 +15,7 @@ from bot_api.services.clientes_escopo import EscopoClientes, escopo_do_contexto
 from bot_api.services.filial_labels import FILIAL_LABELS, UNIDADE_PROMAX_POR_FILIAL as _UNIT_BY_FILIAL
 from bot_api.services.pedido_auditoria import MAX_JOBS, SITUACAO_LABELS, ajustar_ao_estoque, antes_de, aplicar_hectolitros, bonificacoes, buscar_jobs, codigo_condicao, codigo_produto, comparacao, condicao_fora_da_lista, dia_local, erro_do_pedido, itens_recusados, nome_do_gerente, produtos_em_falta, ranking_gerentes, resultado_do_pedido, resumo, situacao_do_pedido, texto_da_recusa, valor_de_tabela
 from bot_api.services.pedido_caixa_fechada import DUZIAS_POR_CAIXA, exige_caixa_fechada, mensagem_caixa_fechada
+from bot_api.services.panel_escopo import exigir_permissao, pedido_no_escopo, tem_permissao
 from bot_api.services.pedido_horario_bloqueio import normalizar_horario_abertura, normalizar_horario_bloqueio, situacao_bloqueio, validar_janela
 
 
@@ -212,10 +213,15 @@ def create_admin_pedidos_router(
         if record_admin_panel_action:
             record_admin_panel_action(request=request, context=context, module="pedidos", action=action, metadata=metadata)
 
-    def admin_context(request: Request, authorization: str | None, x_api_token: str | None, x_admin_token: str | None) -> dict[str, Any]:
+    def gerencial_context(request: Request, authorization: str | None, x_api_token: str | None, x_admin_token: str | None) -> dict[str, Any]:
         context = context_for_pedidos(request, authorization, x_api_token, x_admin_token)
-        if not bool(context.get("is_admin")):
-            raise HTTPException(status_code=403, detail="A área gerencial de pedidos é exclusiva para administradores.")
+        exigir_permissao(context, "pedidos_gerencial", "Seu usuário não tem a permissão Gerencial de pedidos.")
+        return context
+
+    def regras_context(request: Request, authorization: str | None, x_api_token: str | None, x_admin_token: str | None) -> dict[str, Any]:
+        """Motivos, limites e horário valem para todas as operações."""
+        context = context_for_pedidos(request, authorization, x_api_token, x_admin_token)
+        exigir_permissao(context, "pedidos_regras", "Seu usuário não tem a permissão Regras da digitação.")
         return context
 
     @router.get("/api/admin/pedidos/clientes")
@@ -391,7 +397,7 @@ def create_admin_pedidos_router(
         x_api_token: str | None = Header(default=None),
         x_admin_token: str | None = Header(default=None),
     ) -> dict[str, Any]:
-        context = admin_context(request, authorization, x_api_token, x_admin_token)
+        context = regras_context(request, authorization, x_api_token, x_admin_token)
         config = promax_jobs_service.get_pedido_digitacao_config()
         record_security_event(request, channel="api", event_type="admin_pedidos_gerencial_config", decision="allowed", reason=f"user={_pedido_created_by(context)}")
         return {"ok": True, **config, **_bloqueio_payload(config, context)}
@@ -405,7 +411,7 @@ def create_admin_pedidos_router(
         x_api_token: str | None = Header(default=None),
         x_admin_token: str | None = Header(default=None),
     ) -> dict[str, Any]:
-        admin_context(request, authorization, x_api_token, x_admin_token)
+        regras_context(request, authorization, x_api_token, x_admin_token)
         normalized_filial = str(filial).strip().lstrip("0") or "0"
         try:
             result = cora_estoque_query_service.dashboard(filial=normalized_filial, search=busca, limit=12)
@@ -421,7 +427,7 @@ def create_admin_pedidos_router(
         x_api_token: str | None = Header(default=None),
         x_admin_token: str | None = Header(default=None),
     ) -> dict[str, Any]:
-        context = admin_context(request, authorization, x_api_token, x_admin_token)
+        context = regras_context(request, authorization, x_api_token, x_admin_token)
         config = promax_jobs_service.update_pedido_digitacao_config(
             motivos=payload.motivos,
             motivos_bonificacao=payload.motivos_bonificacao,
@@ -454,7 +460,8 @@ def create_admin_pedidos_router(
         x_api_token: str | None = Header(default=None),
         x_admin_token: str | None = Header(default=None),
     ) -> dict[str, Any]:
-        context = admin_context(request, authorization, x_api_token, x_admin_token)
+        context = gerencial_context(request, authorization, x_api_token, x_admin_token)
+        escopo = escopo_do_contexto(context)
         try:
             start = date.fromisoformat(data_de) if data_de else None
             end = date.fromisoformat(data_ate) if data_ate else None
@@ -492,7 +499,7 @@ def create_admin_pedidos_router(
                     continue
                 pedidos = digitacao.get("pedidos") if isinstance(digitacao.get("pedidos"), list) else []
                 for pedido in pedidos:
-                    if not isinstance(pedido, Mapping):
+                    if not isinstance(pedido, Mapping) or not pedido_no_escopo(escopo, job_filial, pedido):
                         continue
                     pedido_motivo = str(pedido.get("motivo_digitacao") or "Sem motivo registrado")
                     if normalized_motivo and pedido_motivo != normalized_motivo:
@@ -577,7 +584,7 @@ def create_admin_pedidos_router(
         x_admin_token: str | None = Header(default=None),
     ) -> dict[str, Any]:
         """Itens e resultado de um pedido, para a janela aberta pela auditoria."""
-        admin_context(request, authorization, x_api_token, x_admin_token)
+        escopo = escopo_do_contexto(gerencial_context(request, authorization, x_api_token, x_admin_token))
         try:
             job = promax_jobs_service.get_job(job_id)
         except (ValueError, LookupError) as exc:
@@ -592,6 +599,8 @@ def create_admin_pedidos_router(
             raise HTTPException(status_code=404, detail="Pedido não encontrado.")
         unidade = str(digitacao.get("unidade") or payload.get("unidade") or "")
         filial = next((code for code, unit in _UNIT_BY_FILIAL.items() if unit == unidade), "")
+        if not pedido_no_escopo(escopo, filial, pedido):
+            raise HTTPException(status_code=404, detail="Pedido não encontrado.")
         itens = [item for item in (pedido.get("itens") or []) if isinstance(item, Mapping)]
         try:
             grade = cora_estoque_query_service.availability(filial=filial, products=[{"produto": str(item.get("produto") or ""), "quantidade": int(item.get("quantidade") or 0)} for item in itens])
@@ -745,9 +754,9 @@ def create_admin_pedidos_router(
         x_admin_token: str | None = Header(default=None),
     ) -> dict[str, Any]:
         context = context_for_pedidos(request, authorization, x_api_token, x_admin_token)
-        if payload.operacao == "2" and not bool(context.get("is_admin")):
-            record_security_event(request, channel="api", event_type="admin_pedidos_create", decision="denied", reason=f"bonificacao_sem_admin;filial={payload.filial};cliente={payload.cliente}")
-            raise HTTPException(status_code=403, detail="Pedido de bonificação só pode ser digitado por administrador.")
+        if payload.operacao == "2" and not tem_permissao(context, "pedidos_excecoes"):
+            record_security_event(request, channel="api", event_type="admin_pedidos_create", decision="denied", reason=f"bonificacao_sem_permissao;filial={payload.filial};cliente={payload.cliente}")
+            raise HTTPException(status_code=403, detail="Seu usuário não tem permissão para digitar bonificação.")
         filial = str(payload.filial)
         unidade = _UNIT_BY_FILIAL.get(filial)
         if not unidade:
@@ -890,13 +899,14 @@ def create_admin_pedidos_router(
 def _bloqueio_payload(config: Mapping[str, Any], context: Mapping[str, Any]) -> dict[str, Any]:
     """Situação do horário de bloqueio para quem está logado.
 
-    Administradores não são bloqueados: o escritório ainda pode lançar um
-    pedido urgente depois do horário.
+    Administradores e quem tem ``pedidos_excecoes`` não são bloqueados: o
+    escritório ainda pode lançar um pedido urgente depois do horário.
     """
+    excecoes = tem_permissao(context, "pedidos_excecoes")
     return {
         **situacao_bloqueio(str(config.get("horario_bloqueio") or ""), horario_abertura=str(config.get("horario_abertura") or "")),
-        "pode_ignorar_bloqueio": bool(context.get("is_admin")),
-        "pode_bonificar": bool(context.get("is_admin")),
+        "pode_ignorar_bloqueio": excecoes,
+        "pode_bonificar": excecoes,
     }
 
 

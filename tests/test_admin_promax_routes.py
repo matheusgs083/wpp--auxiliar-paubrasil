@@ -782,7 +782,7 @@ class AdminPromaxRoutesTests(unittest.TestCase):
         self.assertEqual(len(auth_calls), 1)
         self.assertEqual(service.calls, [])
         self.assertEqual(events[-1]["event_type"], "admin_promax_rbac")
-        self.assertEqual(events[-1]["reason"], "admin_required")
+        self.assertEqual(events[-1]["reason"], "promax_permission_required")
 
     def test_job_selection_must_exist_in_injected_catalog(self) -> None:
         invalid_payloads = [

@@ -959,7 +959,8 @@
         if (E.panelUserAdmin.checked) {
           renderPanelUserFeatureChecks(PANEL_FEATURES.map(feature => feature.id));
         } else {
-          renderPanelUserFeatureChecks(selectedPanelUserFeatures());
+          // Tirou o administrador: começa vazio, para não herdar tudo que ele tinha.
+          renderPanelUserFeatureChecks([]);
         }
       });
       document.getElementById("usageRefreshBtn").addEventListener("click", () => syncEvolutionUsage({ silent: false }));
@@ -1161,7 +1162,7 @@
         tasks.push(syncPayipBatchStatus({ silent }));
         tasks.push(syncPayipGeneratedBatches({ silent }));
       } else if (activeTabId === "usageEvolutionTab") {
-        if (state.panel && state.panel.isAdmin) tasks.push(syncEvolutionUsage({ silent }));
+        if (state.panel && state.panel.canViewUsage) tasks.push(syncEvolutionUsage({ silent }));
         else renderEvolutionUsage();
         if (state.panel && state.panel.canViewUsage) tasks.push(syncPanelAuditActions({ silent }));
       } else if (activeTabId === "recolhasTab") {
@@ -1185,10 +1186,10 @@
         if (state.panel && state.panel.canManagePromax) tasks.push(syncPromax({ silent }));
       } else if (activeTabId === "pedidosTab") {
         const scope = document.getElementById("pedidosScopeLabel");
-        if (scope && state.panel) scope.textContent = state.panel.isAdmin ? "Acesso administrativo" : (state.panel.sellerScopes || []).length ? `Carteira: ${(state.panel.sellerScopes || []).join(", ")}` : "Carteira não configurada";
+        if (scope && state.panel) scope.textContent = state.panel.isAdmin ? "Acesso administrativo" : (state.panel.sellerScopes || []).length ? `Carteira: ${(state.panel.sellerScopes || []).join(", ")}` : (state.panel.operacoes || []).includes("*") ? "Todas as operações" : (state.panel.operacoes || []).length ? `Operações: ${state.panel.operacoes.join(", ")}` : "Carteira não configurada";
         const gerencialTab = document.getElementById("pedidoGerencialTab");
-        if (gerencialTab) gerencialTab.hidden = !Boolean(state.panel?.isAdmin);
-        if (!state.panel?.isAdmin) setPedidoSubtab("digitacao");
+        if (gerencialTab) gerencialTab.hidden = !pedidoAbasGerenciais().length;
+        if (!pedidoAbasGerenciais().length) setPedidoSubtab("digitacao");
         configurePedidoFiliais();
         tasks.push(syncPedidoConfig());
         tasks.push(syncPedidoQueue({ silent }));
@@ -1416,6 +1417,13 @@
         canEstoque: payload && Object.prototype.hasOwnProperty.call(payload, "can_estoque")
           ? Boolean(payload.can_estoque)
           : Boolean(payload && payload.is_admin),
+        operacoes: Array.isArray(payload && payload.operacoes) ? payload.operacoes.map(String) : [],
+        canPedidosGerencial: Boolean(payload && payload.can_pedidos_gerencial),
+        canPedidosLiberar: Boolean(payload && payload.can_pedidos_liberar),
+        canPedidosRegras: Boolean(payload && payload.can_pedidos_regras),
+        canEstoqueAtualizar: Boolean(payload && payload.can_estoque_atualizar),
+        canColaboradores: Boolean(payload && payload.can_colaboradores),
+        canLigaRegras: Boolean(payload && payload.can_liga_regras),
         canGerarCritica: payload && Object.prototype.hasOwnProperty.call(payload, "can_gerar_critica")
           ? Boolean(payload.can_gerar_critica)
           : Boolean(payload && payload.is_admin)
@@ -1456,7 +1464,8 @@
       const isAdminPanel = Boolean(state.panel && state.panel.isAdmin);
       const gerentesCard = document.getElementById("gerentesVendasCard");
       if (gerentesCard) gerentesCard.hidden = !isAdminPanel;
-      if (E.entregaColaboradoresModuleTab) E.entregaColaboradoresModuleTab.hidden = !isAdminPanel;
+      if (E.entregaColaboradoresModuleTab) E.entregaColaboradoresModuleTab.hidden = !(state.panel && state.panel.canColaboradores);
+      if (E.entregaRemuneracaoModuleTab) E.entregaRemuneracaoModuleTab.hidden = !(state.panel && state.panel.canLigaRegras);
       document.body.classList.toggle("panel-admin", isAdminPanel);
       const heroTitle = document.querySelector(".admin-hero .hero-title .text-gradient");
       if (heroTitle) heroTitle.textContent = "Central Pau Brasil";
@@ -1487,7 +1496,7 @@
       setPanelTabVisible("rotaFinanceiraTab", Boolean(state.panel && state.panel.canRotaFinanceira));
       setPanelTabVisible("estoqueTab", Boolean(state.panel && state.panel.canEstoque));
       const estoqueImportCard = document.getElementById("estoqueImportCard");
-      if (estoqueImportCard) estoqueImportCard.style.display = state.panel && state.panel.isAdmin ? "" : "none";
+      if (estoqueImportCard) estoqueImportCard.style.display = state.panel && state.panel.canEstoqueAtualizar ? "" : "none";
       const importar012012Card = document.getElementById("importar012012Card");
       if (importar012012Card) importar012012Card.style.display = state.panel && state.panel.isAdmin ? "" : "none";
       const importar030237Card = document.getElementById("importar030237Card");

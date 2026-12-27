@@ -294,9 +294,14 @@
       return `${String(categoryId || "")}::${String(routineId || "")}`;
     }
 
+    function promaxRevendasLiberadas() {
+      const operacoes = state.panel?.operacoes || [];
+      return operacoes.includes("*") ? PROMAX_RESELLERS : PROMAX_RESELLERS.filter(reseller => operacoes.includes(String(Number(reseller.id.slice(-1)))));
+    }
+
     function promaxScheduleSlicerOptions(kind, scope = "schedule") {
       if (kind === "reseller") {
-        return PROMAX_RESELLERS.map(reseller => ({
+        return promaxRevendasLiberadas().map(reseller => ({
           value: reseller.id,
           label: `${reseller.name} (${reseller.id})`
         }));
@@ -591,8 +596,10 @@
       if (Array.isArray(selectedUnits)) {
         state.promax[stateKeys.units] = selectedUnits.map(String);
       } else if (!Array.isArray(state.promax[stateKeys.units])) {
-        state.promax[stateKeys.units] = PROMAX_RESELLERS.map(reseller => reseller.id);
+        state.promax[stateKeys.units] = promaxRevendasLiberadas().map(reseller => reseller.id);
       }
+      const liberadas = new Set(promaxRevendasLiberadas().map(reseller => reseller.id));
+      state.promax[stateKeys.units] = state.promax[stateKeys.units].filter(id => liberadas.has(id));
       renderPromaxScheduleSlicer("reseller", scope);
     }
 
@@ -1856,7 +1863,7 @@
             <td><button class="btn btn-outline-primary btn-sm promax-schedule-repeat" onclick="promaxOpenScheduleGroupModal('${escapeHtml(scheduleGroup.key)}')" title="Ver repeticoes da agenda"><i class="bi bi-calendar-week"></i><span class="promax-schedule-repeat-label">${escapeHtml(promaxScheduleGroupRepetitionLabel(scheduleGroup))}</span></button></td>
             <td>${scheduleGroup.triggerScheduleId ? '<span class="text-secondary">Aguardando conclusão</span>' : escapeHtml(formatDateTime(scheduleGroup.nextRunAt))}</td>
             <td><span class="badge ${status.badge}">${escapeHtml(status.label)}</span></td>
-            <td class="text-end"><div class="d-flex gap-1 justify-content-end"><button class="btn btn-outline-success btn-sm" title="Executar agora" onclick="promaxRunScheduleGroup('${escapeHtml(scheduleGroup.key)}')"><i class="bi bi-play-fill"></i></button><button class="btn btn-outline-primary btn-sm" title="Editar agenda" onclick="promaxEditScheduleGroup('${escapeHtml(scheduleGroup.key)}')"><i class="bi bi-pencil-square"></i></button><button class="btn btn-outline-primary btn-sm" title="${allEnabled ? "Pausar repeticoes" : "Ativar repeticoes"}" onclick="promaxToggleScheduleGroup('${escapeHtml(scheduleGroup.key)}', ${allEnabled ? "false" : "true"})"><i class="bi ${allEnabled ? "bi-pause-circle" : "bi-play-circle"}"></i></button><button class="btn btn-outline-danger btn-sm" title="Excluir repeticoes" onclick="promaxDeleteScheduleGroup('${escapeHtml(scheduleGroup.key)}')"><i class="bi bi-trash3"></i></button></div></td>
+            <td class="text-end"><div class="d-flex gap-1 justify-content-end"><button class="btn btn-outline-success btn-sm" title="Executar agora" onclick="promaxRunScheduleGroup('${escapeHtml(scheduleGroup.key)}')"><i class="bi bi-play-fill"></i></button><button class="btn btn-outline-primary btn-sm so-admin" title="Editar agenda" onclick="promaxEditScheduleGroup('${escapeHtml(scheduleGroup.key)}')"><i class="bi bi-pencil-square"></i></button><button class="btn btn-outline-primary btn-sm so-admin" title="${allEnabled ? "Pausar repeticoes" : "Ativar repeticoes"}" onclick="promaxToggleScheduleGroup('${escapeHtml(scheduleGroup.key)}', ${allEnabled ? "false" : "true"})"><i class="bi ${allEnabled ? "bi-pause-circle" : "bi-play-circle"}"></i></button><button class="btn btn-outline-danger btn-sm so-admin" title="Excluir repeticoes" onclick="promaxDeleteScheduleGroup('${escapeHtml(scheduleGroup.key)}')"><i class="bi bi-trash3"></i></button></div></td>
           </tr>`;
         }).join("") : '<tr><td colspan="7" class="text-center py-3 text-secondary">Nenhuma agenda cadastrada.</td></tr>';
       }
@@ -1880,8 +1887,9 @@
         req(`${CONFIG.endpoints.promax.jobs}?${params.toString()}`, { timeoutMs: 30000 }),
         req(CONFIG.endpoints.promax.worker, { timeoutMs: 20000 }),
         req(`${CONFIG.endpoints.promax.schedules}?limit=1000`, { timeoutMs: 20000 }),
-        req(CONFIG.endpoints.promax.workerAssignments, { timeoutMs: 20000 }),
-        req(CONFIG.endpoints.promax.workerCredentials, { timeoutMs: 20000 })
+        // Configuração e senhas dos workers são só do administrador.
+        state.panel.isAdmin ? req(CONFIG.endpoints.promax.workerAssignments, { timeoutMs: 20000 }) : {},
+        state.panel.isAdmin ? req(CONFIG.endpoints.promax.workerCredentials, { timeoutMs: 20000 }) : {}
       ];
       const results = await Promise.allSettled(requests);
       state.promax.catalog = results[0].status === "fulfilled"
@@ -2531,7 +2539,7 @@
             <td><strong>${escapeHtml(promaxScheduleTimingLabel(schedule))}</strong><div class="small text-secondary">${escapeHtml(schedule.name || "-")}</div></td>
             <td>${nextRun}</td>
             <td><span class="badge ${enabled ? "text-bg-success" : "text-bg-secondary"}">${enabled ? "Ativa" : "Pausada"}</span></td>
-            <td class="text-end"><div class="d-flex gap-1 justify-content-end"><button class="btn btn-outline-success btn-sm" title="Executar esta repeticao agora" onclick="promaxRunScheduleNow('${escapeHtml(scheduleId)}')"><i class="bi bi-play-fill"></i></button><button class="btn btn-outline-primary btn-sm" title="Editar repeticao" onclick="promaxEditSchedule('${escapeHtml(scheduleId)}')"><i class="bi bi-pencil-square"></i></button><button class="btn btn-outline-primary btn-sm" title="${enabled ? "Pausar repeticao" : "Ativar repeticao"}" onclick="promaxToggleSchedule('${escapeHtml(scheduleId)}', ${enabled ? "false" : "true"})"><i class="bi ${enabled ? "bi-pause-circle" : "bi-play-circle"}"></i></button><button class="btn btn-outline-danger btn-sm" title="Excluir repeticao" onclick="promaxDeleteSchedule('${escapeHtml(scheduleId)}')"><i class="bi bi-trash3"></i></button></div></td>
+            <td class="text-end"><div class="d-flex gap-1 justify-content-end"><button class="btn btn-outline-success btn-sm" title="Executar esta repeticao agora" onclick="promaxRunScheduleNow('${escapeHtml(scheduleId)}')"><i class="bi bi-play-fill"></i></button><button class="btn btn-outline-primary btn-sm so-admin" title="Editar repeticao" onclick="promaxEditSchedule('${escapeHtml(scheduleId)}')"><i class="bi bi-pencil-square"></i></button><button class="btn btn-outline-primary btn-sm so-admin" title="${enabled ? "Pausar repeticao" : "Ativar repeticao"}" onclick="promaxToggleSchedule('${escapeHtml(scheduleId)}', ${enabled ? "false" : "true"})"><i class="bi ${enabled ? "bi-pause-circle" : "bi-play-circle"}"></i></button><button class="btn btn-outline-danger btn-sm so-admin" title="Excluir repeticao" onclick="promaxDeleteSchedule('${escapeHtml(scheduleId)}')"><i class="bi bi-trash3"></i></button></div></td>
           </tr>`;
         }).join("") : '<tr><td colspan="4" class="text-center py-3 text-secondary">Nenhuma repeticao cadastrada.</td></tr>';
       }

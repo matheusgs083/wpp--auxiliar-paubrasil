@@ -16,6 +16,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from bot_api.commercial_scope import FILIAL_SCOPE_PREFIX, normalize_numeric_code
 from bot_api.services.filial_labels import FILIAL_LABELS
+from bot_api.services.panel_escopo import exigir_filial, exigir_permissao, filiais_liberadas
 from bot_api.services.pedido_liberacoes_service import DIAS_PERMITIDOS, PedidoLiberacoesService, chave_cliente
 
 POR_PAGINA = 30
@@ -42,11 +43,10 @@ def create_admin_pedidos_liberacoes_router(
 ) -> APIRouter:
     router = APIRouter()
 
-    def admin_context(request: Request, authorization: str | None, x_api_token: str | None, x_admin_token: str | None) -> dict[str, Any]:
+    def liberar_context(request: Request, authorization: str | None, x_api_token: str | None, x_admin_token: str | None) -> dict[str, Any]:
         context = require_admin_panel_auth(request=request, authorization=authorization, x_api_token=x_api_token, x_admin_token=x_admin_token)
         require_admin_panel_feature(context, "pedidos")
-        if not bool(context.get("is_admin")):
-            raise HTTPException(status_code=403, detail="A liberação de clientes bloqueados é exclusiva para administradores.")
+        exigir_permissao(context, "pedidos_liberar", "Seu usuário não tem a permissão Liberar cliente bloqueado.")
         return context
 
     def record_action(request: Request, context: Mapping[str, Any], action: str, **metadata: Any) -> None:
@@ -63,9 +63,13 @@ def create_admin_pedidos_liberacoes_router(
         x_api_token: str | None = Header(default=None),
         x_admin_token: str | None = Header(default=None),
     ) -> dict[str, Any]:
-        admin_context(request, authorization, x_api_token, x_admin_token)
-        codigo_filial = normalize_numeric_code(filial or "")
-        escopo = [f"{FILIAL_SCOPE_PREFIX}{codigo_filial}"] if codigo_filial else None
+        context = liberar_context(request, authorization, x_api_token, x_admin_token)
+        permitidas = filiais_liberadas(context)
+        if permitidas is not None and not permitidas:
+            raise HTTPException(status_code=403, detail="Seu usuário não tem operação marcada.")
+        codigo_filial = exigir_filial(context, filial) if str(filial or "").strip() else ""
+        alcance = [codigo_filial] if codigo_filial else sorted(permitidas or (), key=int)
+        escopo = [f"{FILIAL_SCOPE_PREFIX}{codigo}" for codigo in alcance] or None
         termo = " ".join(str(busca or "").split())
         try:
             if termo.isdigit() and codigo_filial:
@@ -88,6 +92,7 @@ def create_admin_pedidos_liberacoes_router(
         except RuntimeError as exc:
             raise HTTPException(status_code=503, detail="A inadimplência (12.06.01) não está disponível agora. Tente de novo em instantes.") from exc
         liberacoes = pedido_liberacoes_service.listar()
+        visiveis = [item for item in liberacoes.values() if permitidas is None or normalize_numeric_code(str(item.get("filial") or "")) in permitidas]
         clientes = [_cliente_bloqueado(item, liberacoes) for item in resumos]
         record_security_event(request, channel="api", event_type="admin_pedidos_bloqueados", decision="allowed", reason=f"filial={codigo_filial};total={total}")
         return {
@@ -96,9 +101,9 @@ def create_admin_pedidos_liberacoes_router(
             "total": total,
             "pagina": pagina,
             "paginas": max(1, -(-total // POR_PAGINA)),
-            "liberacoes": sorted(liberacoes.values(), key=lambda item: item.get("liberado_em", ""), reverse=True),
+            "liberacoes": sorted(visiveis, key=lambda item: item.get("liberado_em", ""), reverse=True),
             "dias_permitidos": list(DIAS_PERMITIDOS),
-            "filiais": [{"codigo": codigo, "nome": nome} for codigo, nome in sorted(FILIAL_LABELS.items(), key=lambda par: int(par[0]))],
+            "filiais": [{"codigo": codigo, "nome": nome} for codigo, nome in sorted(FILIAL_LABELS.items(), key=lambda par: int(par[0])) if permitidas is None or codigo in permitidas],
         }
 
     @router.post("/api/admin/pedidos/gerencial/liberacoes", status_code=201)
@@ -109,7 +114,8 @@ def create_admin_pedidos_liberacoes_router(
         x_api_token: str | None = Header(default=None),
         x_admin_token: str | None = Header(default=None),
     ) -> dict[str, Any]:
-        context = admin_context(request, authorization, x_api_token, x_admin_token)
+        context = liberar_context(request, authorization, x_api_token, x_admin_token)
+        exigir_filial(context, payload.filial)
         try:
             registro = pedido_liberacoes_service.liberar(
                 payload.filial, payload.cliente, nome=payload.nome, motivo=payload.motivo, dias=payload.dias, actor=_quem(context),
@@ -129,7 +135,8 @@ def create_admin_pedidos_liberacoes_router(
         x_api_token: str | None = Header(default=None),
         x_admin_token: str | None = Header(default=None),
     ) -> dict[str, Any]:
-        context = admin_context(request, authorization, x_api_token, x_admin_token)
+        context = liberar_context(request, authorization, x_api_token, x_admin_token)
+        exigir_filial(context, filial)
         try:
             chave = chave_cliente(filial, cliente)
             existia = pedido_liberacoes_service.revogar(filial, cliente)

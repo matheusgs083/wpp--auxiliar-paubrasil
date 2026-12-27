@@ -21,8 +21,9 @@ from starlette.concurrency import run_in_threadpool
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_validator, model_validator
 
 from bot_api.services.promax_jobs_service import EXCLUSIVE_FISCAL_JOB_TYPES, LeaseLostError
+from bot_api.services.panel_escopo import filiais_liberadas, tem_permissao
 from bot_api.services.promax_grade_input_service import MAX_CSV_BYTES, parse_grade_csv, parse_grade_020304_csv
-from bot_api.services.filial_labels import FILIAL_LABELS, FILIAL_POR_UNIDADE_PROMAX as _PROMAX_030206_UNIT_FILIAL_DEFAULTS
+from bot_api.services.filial_labels import FILIAL_LABELS, UNIDADE_PROMAX_POR_FILIAL, FILIAL_POR_UNIDADE_PROMAX as _PROMAX_030206_UNIT_FILIAL_DEFAULTS
 from bot_api.services.colaboradores_import_service import importar_arquivos as importar_colaboradores_promax
 
 
@@ -1031,6 +1032,69 @@ def create_admin_promax_router(
         require_admin_panel_feature(context, "promax")
         return context
 
+    def require_promax_execucao(
+        request: Request,
+        authorization: str | None = Header(default=None),
+        x_api_token: str | None = Header(default=None),
+        x_admin_token: str | None = Header(default=None),
+    ) -> dict[str, Any]:
+        """Rodar e acompanhar relatórios. Quem não é admin fica nas operações dele.
+
+        Credenciais, workers, controle da fila e cadastro de agendas seguem em
+        ``require_promax_context`` (só administrador).
+        """
+        context = require_admin_panel_auth(
+            request=request,
+            authorization=authorization,
+            x_api_token=x_api_token,
+            x_admin_token=x_admin_token,
+        )
+        if not isinstance(context, Mapping) or not tem_permissao(context, "promax"):
+            record_security_event(
+                request,
+                channel="api",
+                event_type="admin_promax_rbac",
+                decision="denied",
+                reason="promax_permission_required",
+            )
+            raise HTTPException(status_code=403, detail="Seu usuário não tem a permissão Promax.")
+        require_admin_panel_feature(context, "promax")
+        return dict(context)
+
+    def unidades_liberadas(context: Mapping[str, Any]) -> set[str] | None:
+        filiais = filiais_liberadas(context)
+        return None if filiais is None else {UNIDADE_PROMAX_POR_FILIAL[item] for item in filiais if item in UNIDADE_PROMAX_POR_FILIAL}
+
+    def exigir_unidades(context: Mapping[str, Any], unidades: Sequence[str] | None) -> None:
+        liberadas = unidades_liberadas(context)
+        if liberadas is None:
+            return
+        if not unidades:
+            raise HTTPException(status_code=403, detail="Escolha as operações. Seu acesso não cobre todas.")
+        if not set(unidades) <= liberadas:
+            raise HTTPException(status_code=403, detail="Operação fora do seu acesso.")
+
+    def execucao_visivel(context: Mapping[str, Any], item: Any) -> bool:
+        """Job ou agenda de relatório nas operações do usuário.
+
+        Pedido, fechamento e nota fiscal também passam pela fila, mas têm tela e
+        permissão próprias: não aparecem para quem só tem Promax.
+        """
+        if context.get("is_admin"):
+            return True
+        payload = _mapping_value(item, "payload")
+        tipo = str(_mapping_value(item, "job_type", "") or "")
+        catalogo = resolve_catalog()
+        if not isinstance(catalogo, Mapping) or _catalog_category_config(catalogo, tipo) is None:
+            return False
+        liberadas = unidades_liberadas(context)
+        unidades = _payload_units(payload)
+        return liberadas is None or bool(unidades and set(unidades) <= liberadas)
+
+    def exigir_execucao(context: Mapping[str, Any], item: Any, mensagem: str) -> None:
+        if not context.get("is_admin") and (not item or not execucao_visivel(context, item)):
+            raise HTTPException(status_code=404, detail=mensagem)
+
     def require_grade_context(
         request: Request,
         authorization: str | None = Header(default=None),
@@ -1259,7 +1323,7 @@ def create_admin_promax_router(
     @router.get("/api/admin/promax/catalog")
     def api_admin_promax_catalog(
         request: Request,
-        _context: dict[str, Any] = Depends(require_promax_context),
+        _context: dict[str, Any] = Depends(require_promax_execucao),
     ) -> dict[str, Any]:
         resolved_catalog = resolve_catalog()
         record_admin_event(request, "admin_promax_catalog")
@@ -1335,8 +1399,9 @@ def create_admin_promax_router(
     def api_admin_promax_create_job(
         request: Request,
         payload: PromaxJobCreateRequest,
-        context: dict[str, Any] = Depends(require_promax_context),
+        context: dict[str, Any] = Depends(require_promax_execucao),
     ) -> dict[str, Any]:
+        exigir_unidades(context, payload.units)
         _validate_catalog_selection(
             resolve_catalog(),
             category=payload.category,
@@ -1364,8 +1429,9 @@ def create_admin_promax_router(
     def api_admin_promax_create_cora_critica_job(
         request: Request,
         payload: PromaxCoraCriticaJobRequest,
-        context: dict[str, Any] = Depends(require_promax_context),
+        context: dict[str, Any] = Depends(require_promax_execucao),
     ) -> dict[str, Any]:
+        exigir_unidades(context, None)
         job_payload: dict[str, Any] = {
             "site": "cora",
             "operation": "critica",
@@ -1457,8 +1523,9 @@ def create_admin_promax_router(
     def api_admin_promax_create_job_batch(
         request: Request,
         payload: PromaxJobBatchCreateRequest,
-        context: dict[str, Any] = Depends(require_promax_context),
+        context: dict[str, Any] = Depends(require_promax_execucao),
     ) -> dict[str, Any]:
+        exigir_unidades(context, payload.units)
         resolved_catalog = resolve_catalog()
         for group in payload.groups:
             _validate_catalog_selection(
@@ -1556,8 +1623,10 @@ def create_admin_promax_router(
             statuses=[status] if status else None,
             created_from=created_from_at,
             created_before=created_before_at,
-            limit=500 if category else limit,
+            limit=500 if category or not context.get("is_admin") else limit,
         )
+        if not context.get("is_admin") and category not in {"lancamento_grade", "lancamento_grade_020304"}:
+            result = [job for job in result if execucao_visivel(context, job)][:limit]
         if category:
             result = [
                 job
@@ -1601,9 +1670,10 @@ def create_admin_promax_router(
     def api_admin_promax_get_job(
         request: Request,
         job_id: str = Path(min_length=1, max_length=120, pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,119}$"),
-        context: dict[str, Any] = Depends(require_promax_context),
+        context: dict[str, Any] = Depends(require_promax_execucao),
     ) -> dict[str, Any]:
         job = service.get_job(job_id)
+        exigir_execucao(context, job, "Job Promax nao encontrado.")
         record_admin_event(request, "admin_promax_job_detail", reason=f"job_id={job_id}")
         return _item_response(job, key="job")
 
@@ -1611,11 +1681,12 @@ def create_admin_promax_router(
     def api_admin_promax_retry_job(
         request: Request,
         job_id: str = Path(min_length=1, max_length=120, pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,119}$"),
-        context: dict[str, Any] = Depends(require_promax_context),
+        context: dict[str, Any] = Depends(require_promax_execucao),
     ) -> dict[str, Any]:
         original_job = service.get_job(job_id)
         if not original_job:
             raise HTTPException(status_code=404, detail="Job Promax nao encontrado.")
+        exigir_execucao(context, original_job, "Job Promax nao encontrado.")
 
         original_status = str(
             original_job.get("status")
@@ -1675,8 +1746,10 @@ def create_admin_promax_router(
         job_id: str = Path(min_length=1, max_length=120, pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,119}$"),
         limit: int = Query(default=200, ge=1, le=1000),
         after_id: int | None = Query(default=None, ge=0),
-        context: dict[str, Any] = Depends(require_promax_context),
+        context: dict[str, Any] = Depends(require_promax_execucao),
     ) -> dict[str, Any]:
+        if not context.get("is_admin"):
+            exigir_execucao(context, service.get_job(job_id), "Job Promax nao encontrado.")
         logs = service.list_job_logs(
             job_id,
             limit=limit,
@@ -1690,8 +1763,10 @@ def create_admin_promax_router(
     def api_admin_promax_cancel_job(
         request: Request,
         job_id: str = Path(min_length=1, max_length=120, pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,119}$"),
-        context: dict[str, Any] = Depends(require_promax_context),
+        context: dict[str, Any] = Depends(require_promax_execucao),
     ) -> dict[str, Any]:
+        if not context.get("is_admin"):
+            exigir_execucao(context, service.get_job(job_id), "Job Promax nao encontrado.")
         result = service.cancel_job(
             job_id,
             requested_by=context_actor(context),
@@ -1705,8 +1780,10 @@ def create_admin_promax_router(
     def api_admin_promax_stop_job(
         request: Request,
         job_id: str = Path(min_length=1, max_length=120, pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,119}$"),
-        context: dict[str, Any] = Depends(require_promax_context),
+        context: dict[str, Any] = Depends(require_promax_execucao),
     ) -> dict[str, Any]:
+        if not context.get("is_admin"):
+            exigir_execucao(context, service.get_job(job_id), "Job Promax nao encontrado.")
         result = service.cancel_job(
             job_id,
             requested_by=context_actor(context),
@@ -1755,7 +1832,7 @@ def create_admin_promax_router(
     @router.get("/api/admin/promax/worker/status")
     def api_admin_promax_worker_status(
         request: Request,
-        context: dict[str, Any] = Depends(require_promax_context),
+        context: dict[str, Any] = Depends(require_promax_execucao),
     ) -> dict[str, Any]:
         result = {
             "queue": service.get_queue_state(),
@@ -1764,6 +1841,8 @@ def create_admin_promax_router(
                 limit=100,
             ),
         }
+        if not context.get("is_admin"):
+            result["active_jobs"] = [job for job in result["active_jobs"] if execucao_visivel(context, job)]
         list_worker_heartbeats = getattr(service, "list_worker_heartbeats", None)
         if callable(list_worker_heartbeats):
             result["workers"] = list_worker_heartbeats()
@@ -1897,9 +1976,10 @@ def create_admin_promax_router(
         request: Request,
         enabled: bool | None = Query(default=None),
         limit: int = Query(default=200, ge=1, le=1000),
-        context: dict[str, Any] = Depends(require_promax_context),
+        context: dict[str, Any] = Depends(require_promax_execucao),
     ) -> dict[str, Any]:
         result = service.list_schedules(include_disabled=enabled is not True)
+        result = [schedule for schedule in result if execucao_visivel(context, schedule)]
         if enabled is not None:
             result = [
                 schedule
@@ -1914,9 +1994,10 @@ def create_admin_promax_router(
     def api_admin_promax_get_schedule(
         request: Request,
         schedule_id: str = Path(min_length=1, max_length=120, pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,119}$"),
-        context: dict[str, Any] = Depends(require_promax_context),
+        context: dict[str, Any] = Depends(require_promax_execucao),
     ) -> dict[str, Any]:
         schedule = service.get_schedule(schedule_id)
+        exigir_execucao(context, schedule, "Agenda Promax nao encontrada.")
         record_admin_event(request, "admin_promax_schedule_detail", reason=f"schedule_id={schedule_id}")
         return _item_response(schedule, key="schedule")
 
@@ -1924,8 +2005,10 @@ def create_admin_promax_router(
     def api_admin_promax_run_schedule_now(
         request: Request,
         schedule_id: str = Path(min_length=1, max_length=120, pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,119}$"),
-        context: dict[str, Any] = Depends(require_promax_context),
+        context: dict[str, Any] = Depends(require_promax_execucao),
     ) -> dict[str, Any]:
+        if not context.get("is_admin"):
+            exigir_execucao(context, service.get_schedule(schedule_id), "Agenda Promax nao encontrada.")
         try:
             job = service.enqueue_schedule_now(
                 schedule_id,

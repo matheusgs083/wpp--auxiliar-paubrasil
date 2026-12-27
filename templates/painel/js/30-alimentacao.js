@@ -207,14 +207,14 @@
     function renderAlimentacao(dados) {
       alimentacaoUi.dados = dados;
       const resultado = dados.resultado;
-      const admin = Boolean(dados.is_admin);
+      const podeConfigurar = Boolean(dados.pode_configurar);
       preencherSelect(document.getElementById("alimentacaoFilial"), (dados.filiais || []).map(f => [f.codigo, f.tem_espelho === false ? `${f.nome} (sem espelho)` : f.nome]), dados.filial || (resultado ? resultado.filial : ""));
       const meses = (dados.competencias || []).map(c => [c, alimentacaoMesNome(c)]);
       preencherSelect(document.getElementById("alimentacaoMes"), meses.length ? meses : [["", "Nenhum espelho enviado"]], resultado ? resultado.competencia : "");
       preencherConfig(dados.parametros);
       document.getElementById("alimentacaoPdfBtn")?.classList.toggle("d-none", !resultado || !resultado.espelho);
-      document.getElementById("alimentacaoExportarBtn")?.classList.toggle("d-none", !admin || !resultado);
-      document.getElementById("alimentacaoConfigItem")?.classList.toggle("d-none", !admin);
+      document.getElementById("alimentacaoExportarBtn")?.classList.toggle("d-none", !podeConfigurar || !resultado);
+      document.getElementById("alimentacaoConfigItem")?.classList.toggle("d-none", !podeConfigurar);
       const espelho = document.getElementById("alimentacaoEspelho");
       const tabela = document.getElementById("alimentacaoTabela");
       const pendencias = document.getElementById("alimentacaoPendencias");
@@ -249,7 +249,7 @@
       if (fechar) fechar.disabled = Boolean(resultado.fechado) || !resultado.espelho;
       if (pendencias) {
         const html = pendenciasDoPontoHtml(resultado.pendencias || []);
-        pendencias.innerHTML = html + (html && admin ? ' <button class="btn btn-link btn-sm p-0 align-baseline" type="button" data-ir-colaboradores>Abrir Colaboradores</button>' : "");
+        pendencias.innerHTML = html + (html && state.panel?.canColaboradores ? ' <button class="btn btn-link btn-sm p-0 align-baseline" type="button" data-ir-colaboradores>Abrir Colaboradores</button>' : "");
         pendencias.classList.toggle("d-none", !html);
       }
       const totais = document.getElementById("alimentacaoTotais");

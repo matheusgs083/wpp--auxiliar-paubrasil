@@ -19,6 +19,7 @@ from bot_api.services.alimentacao_pdf import build_alimentacao_pdf
 from bot_api.services.alimentacao_service import AlimentacaoService
 from bot_api.services.alimentacao_store import MesFechado
 from bot_api.services.filial_labels import FILIAL_LABELS
+from bot_api.services.panel_escopo import exigir_permissao, tem_permissao
 
 FEATURE = "alimentacao"
 _COMPETENCIA = r"^\d{4}-(0[1-9]|1[0-2])$"
@@ -72,9 +73,8 @@ def create_admin_alimentacao_router(
         require_admin_panel_feature(context, FEATURE)
         return context
 
-    def so_admin(context: dict[str, Any]) -> None:
-        if not context.get("is_admin"):
-            raise HTTPException(status_code=403, detail="Só o administrador pode fazer isso.")
+    def exigir_valores(context: dict[str, Any]) -> None:
+        exigir_permissao(context, "entrega_valores", "Seu usuário não tem a permissão Valores e metas da Entrega.")
 
     def filiais_do_usuario(context: dict[str, Any]) -> list[str]:
         todas = sorted(FILIAL_LABELS, key=lambda codigo: int(codigo))
@@ -98,7 +98,7 @@ def create_admin_alimentacao_router(
             record_admin_panel_action(request=request, context=context, module="alimentacao", action=acao, metadata=dados)
 
     def sem_cpf(resultado: dict[str, Any], context: dict[str, Any]) -> dict[str, Any]:
-        if context.get("is_admin"):
+        if tem_permissao(context, "entrega_valores"):
             return resultado
         return {**resultado, "linhas": [{**linha, "cpf": ""} for linha in resultado.get("linhas", [])]}
 
@@ -130,12 +130,12 @@ def create_admin_alimentacao_router(
         checar_filial(context, escolhida)
         return {
             "ok": True,
-            "is_admin": bool(context.get("is_admin")),
+            "pode_configurar": tem_permissao(context, "entrega_valores"),
             "filial": escolhida,
             "filiais": [{"codigo": f, "nome": FILIAL_LABELS.get(f, f), "tem_espelho": (mes, f) in arquivos} for f in filiais],
             "competencias": competencias,
             "parametros": asdict(service.parametros(escolhida)),
-            "espelhos_ignorados": list(getattr(service.espelhos, "ignorados", [])) if context.get("is_admin") else [],
+            "espelhos_ignorados": list(getattr(service.espelhos, "ignorados", [])) if tem_permissao(context, "entrega_valores") else [],
             "resultado": sem_cpf(calcular(mes, escolhida), context) if mes else None,
         }
 
@@ -178,7 +178,8 @@ def create_admin_alimentacao_router(
         x_admin_token: str | None = Header(default=None),
     ) -> dict[str, Any]:
         context = contexto(request, authorization, x_api_token, x_admin_token)
-        so_admin(context)
+        exigir_valores(context)
+        checar_filial(context, payload.filial)
         dados = payload.model_dump(exclude={"filial"})
         service.salvar_parametros(payload.filial, dados, actor=autor(context))
         registrar(request, context, "salvar_parametros", {"filial": payload.filial, **dados})
@@ -213,8 +214,9 @@ def create_admin_alimentacao_router(
         x_admin_token: str | None = Header(default=None),
     ) -> Response:
         context = contexto(request, authorization, x_api_token, x_admin_token)
-        so_admin(context)
-        filiais = [filial] if filial else [f for c, f in service.espelhos.arquivos() if c == competencia]
+        exigir_valores(context)
+        permitidas = filiais_do_usuario(context)
+        filiais = [checar_filial(context, filial)] if filial else [f for c, f in service.espelhos.arquivos() if c == competencia and f in permitidas]
         resultados = [calcular(competencia, f) for f in sorted(set(filiais), key=int)]
         registrar(request, context, "exportar", {"competencia": competencia, "filiais": [r["filial"] for r in resultados]})
         return Response(

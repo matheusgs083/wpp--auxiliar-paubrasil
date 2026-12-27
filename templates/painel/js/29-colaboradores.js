@@ -1,4 +1,4 @@
-    // Entrega > Colaboradores: cadastro único de motoristas e ajudantes (só admin).
+    // Entrega > Colaboradores: cadastro único de motoristas e ajudantes (permissão Colaboradores).
     const colaboradoresUi = { lista: [], filiaisCarregadas: false, ligado: false };
 
     function colaboradoresFiltros() {
@@ -59,7 +59,7 @@
     }
 
     async function syncColaboradores() {
-      if (!(state.panel && state.panel.isAdmin)) return false;
+      if (!(state.panel && state.panel.canColaboradores)) return false;
       colaboradoresResumo("Carregando…");
       try {
         renderColaboradores(await req(`/api/admin/colaboradores?${colaboradoresFiltros()}`, { timeoutMs: 30000 }));

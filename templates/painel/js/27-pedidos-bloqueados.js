@@ -1,4 +1,4 @@
-    // Gerencial de pedidos: clientes bloqueados pela 12.06.01 e liberação pelo administrador.
+    // Gerencial de pedidos: clientes bloqueados pela 12.06.01 e liberação por quem tem a permissão.
     const pedidoBloqueadosUi = { pagina: 1, paginas: 1, dias: [1, 3, 7], carregado: false };
 
     function pedidoBloqueadosDataBr(valor) {
@@ -68,7 +68,7 @@
     }
 
     async function syncPedidoBloqueados({ silent = false, pagina = null } = {}) {
-      if (!(state.panel && state.panel.isAdmin)) return false;
+      if (!(state.panel && state.panel.canPedidosLiberar)) return false;
       const query = new URLSearchParams({ pagina: String(pagina || pedidoBloqueadosUi.pagina || 1) });
       const filial = document.getElementById("pedidoBloqueadosFilial")?.value || "";
       const busca = (document.getElementById("pedidoBloqueadosBusca")?.value || "").trim();

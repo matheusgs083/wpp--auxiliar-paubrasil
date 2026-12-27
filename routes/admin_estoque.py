@@ -7,6 +7,9 @@ from fastapi import APIRouter, File, Form, Header, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
+from bot_api.services.panel_escopo import exigir_permissao, filiais_liberadas
+
+_SEM_ATUALIZAR = "Seu usuário não tem a permissão Atualizar estoque."
 _CORA_ESTOQUE_UNIDADE_POR_FILIAL = {
     "1": "487570",  # Sousa
     "2": "820288",  # Itaporanga
@@ -58,10 +61,8 @@ def create_admin_estoque_router(
         return context
 
     def allow_filial(context: Mapping[str, Any], filial: str) -> None:
-        if bool(context.get("is_admin")):
-            return
-        allowed = {str(value).strip().lstrip("0") or "0" for value in (context.get("filiais") or ())}
-        if str(filial) not in allowed:
+        liberadas = filiais_liberadas(context)
+        if liberadas is not None and str(filial) not in liberadas:
             raise HTTPException(status_code=403, detail="Sua conta não possui acesso a esta filial.")
 
     @router.get("/api/admin/estoque")
@@ -95,11 +96,11 @@ def create_admin_estoque_router(
         x_admin_token: str | None = Header(default=None),
     ) -> dict[str, Any]:
         context = context_for_stock(request, authorization, x_api_token, x_admin_token)
-        if not bool(context.get("is_admin")):
-            raise HTTPException(status_code=403, detail="Somente administrador pode importar a grade do Cora.")
+        exigir_permissao(context, "estoque_atualizar", _SEM_ATUALIZAR)
         filial = str(filial).strip().lstrip("0") or "0"
         if not filial.isdigit():
             raise HTTPException(status_code=422, detail="Filial inválida.")
+        allow_filial(context, filial)
         filename = str(arquivo.filename or "").strip()
         if not filename.lower().endswith(".csv"):
             raise HTTPException(status_code=422, detail="Envie o CSV Stock_Product exportado pelo Cora.")
@@ -124,9 +125,13 @@ def create_admin_estoque_router(
     ) -> dict[str, Any]:
         """Enfileira a exportação da grade Cora e a importação automática do CSV."""
         context = context_for_stock(request, authorization, x_api_token, x_admin_token)
-        if not bool(context.get("is_admin")):
-            raise HTTPException(status_code=403, detail="Somente administrador pode atualizar a grade pelo Cora.")
-        filiais = payload.filiais or sorted(_CORA_ESTOQUE_UNIDADE_POR_FILIAL)
+        exigir_permissao(context, "estoque_atualizar", _SEM_ATUALIZAR)
+        liberadas = filiais_liberadas(context)
+        filiais = payload.filiais or [codigo for codigo in sorted(_CORA_ESTOQUE_UNIDADE_POR_FILIAL) if liberadas is None or codigo in liberadas]
+        if not filiais:
+            raise HTTPException(status_code=403, detail="Seu usuário não tem operação marcada.")
+        for codigo in filiais:
+            allow_filial(context, codigo)
         unsupported = [filial for filial in filiais if filial not in _CORA_ESTOQUE_UNIDADE_POR_FILIAL]
         if unsupported:
             raise HTTPException(

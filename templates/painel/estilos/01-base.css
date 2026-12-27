@@ -126,6 +126,7 @@
     body.panel-simple-mode #logoutBtn { min-width: 42px; }
     /* Blocos de administração só aparecem depois que a sessão confirma admin.
        Começam escondidos: se a sessão demorar ou falhar, o usuário comum não vê nada de admin. */
+    body:not(.panel-admin) .so-admin { display: none !important; }
     body:not(.panel-admin) .admin-metrics,
     body:not(.panel-admin) .admin-flow-card,
     body:not(.panel-admin) .admin-hero .hero-subtitle,

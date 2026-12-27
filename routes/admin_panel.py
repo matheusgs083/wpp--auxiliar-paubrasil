@@ -8,6 +8,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from pydantic import BaseModel, Field
 
 from bot_api.services.admin_templates import PAINEL_CSS, PAINEL_FOTOS_CSS, PAINEL_JS
+from bot_api.services.panel_escopo import PERMISSOES_ESPECIFICAS, filiais_liberadas, tem_permissao
 
 
 # Endereços do painel. O painel abre direto na raiz do domínio e cada aba tem
@@ -404,6 +405,8 @@ def create_admin_panel_router(
             "filiais": list(context.get("filiais", ())),
             "seller_scopes": list(context.get("seller_scopes", ())),
             "gv_scopes": list(context.get("gv_scopes", ())),
+            # Operações que a pessoa alcança, já resolvidas ("*" é todas).
+            "operacoes": ["*"] if filiais_liberadas(context) is None else sorted(filiais_liberadas(context), key=int),
             "can_manage_access": is_admin,
             "can_operations": can_operations,
             "can_reports": can_reports,
@@ -419,7 +422,7 @@ def create_admin_panel_router(
             "can_payip": is_admin or is_finance or panel_context_can_access_feature(context, "payip"),
             "can_view_giro": is_admin or is_finance or panel_context_can_access_feature(context, "giro"),
             "can_view_critica": can_critica,
-            "can_manage_promax": is_admin or panel_context_can_access_feature(context, "promax"),
+            "can_manage_promax": tem_permissao(context, "promax"),
             "can_entrega": is_admin or panel_context_can_access_feature(context, "entrega"),
             "can_alimentacao": is_admin or panel_context_can_access_feature(context, "alimentacao"),
             "can_pedidos": is_admin or panel_context_can_access_feature(context, "pedidos"),
@@ -427,6 +430,7 @@ def create_admin_panel_router(
             "can_rota_financeira": is_admin or panel_context_can_access_feature(context, "rota_financeira"),
             "can_estoque": is_admin or panel_context_can_access_feature(context, "estoque"),
             "can_gerar_critica": is_admin or panel_context_can_access_feature(context, "gerar_critica"),
+            **{f"can_{permissao}": tem_permissao(context, permissao) for permissao in PERMISSOES_ESPECIFICAS},
         }
 
     def require_panel_admin(

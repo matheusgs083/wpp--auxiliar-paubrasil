@@ -12,10 +12,10 @@
             </div>
           </div>
           <div class="d-flex flex-wrap gap-2">
-            <button class="btn btn-outline-warning btn-sm" id="promaxPauseBtn" type="button"><i class="bi bi-pause-circle me-1"></i>Pausar fila</button>
-            <button class="btn btn-outline-success btn-sm" id="promaxResumeBtn" type="button"><i class="bi bi-play-circle me-1"></i>Retomar fila</button>
-            <button class="btn btn-outline-danger btn-sm" id="promaxClearBtn" type="button"><i class="bi bi-trash3 me-1"></i>Limpar pendentes</button>
-            <button class="btn btn-outline-primary btn-sm" id="promaxReprocessPublicationsBtn" type="button" disabled title="Tentar novamente o envio dos arquivos preservados no worker"><i class="bi bi-arrow-clockwise me-1"></i>Reprocessar publicacoes</button>
+            <button class="btn btn-outline-warning btn-sm so-admin" id="promaxPauseBtn" type="button"><i class="bi bi-pause-circle me-1"></i>Pausar fila</button>
+            <button class="btn btn-outline-success btn-sm so-admin" id="promaxResumeBtn" type="button"><i class="bi bi-play-circle me-1"></i>Retomar fila</button>
+            <button class="btn btn-outline-danger btn-sm so-admin" id="promaxClearBtn" type="button"><i class="bi bi-trash3 me-1"></i>Limpar pendentes</button>
+            <button class="btn btn-outline-primary btn-sm so-admin" id="promaxReprocessPublicationsBtn" type="button" disabled title="Tentar novamente o envio dos arquivos preservados no worker"><i class="bi bi-arrow-clockwise me-1"></i>Reprocessar publicacoes</button>
           </div>
           <div class="promax-worker-grid" id="promaxWorkerGrid">
             <div class="empty-state py-2">Nenhum worker verificado.</div>
@@ -151,8 +151,8 @@
         </section>
 
         <section class="panel-card p-3 mb-3">
-          <h2 class="h6 fw-bold mb-3"><i class="bi bi-calendar-event me-2 text-primary"></i>Agendar execução</h2>
-          <div class="promax-schedule-form">
+          <h2 class="h6 fw-bold mb-3"><i class="bi bi-calendar-event me-2 text-primary"></i>Agendas</h2>
+          <div class="promax-schedule-form so-admin">
             <div>
               <h3 class="promax-schedule-section-title"><i class="bi bi-clock-history"></i>Execução</h3>
               <div class="row g-2 align-items-end">
@@ -347,7 +347,7 @@
           <pre class="promax-log" id="promaxLogOutput">Selecione "Logs" em uma execução para acompanhar a saída.</pre>
         </section>
 
-        <section class="panel-card p-3 mb-3">
+        <section class="panel-card p-3 mb-3 so-admin">
           <div class="mb-2">
             <h2 class="h6 fw-bold mb-1"><i class="bi bi-key me-2 text-primary"></i>Acesso ao Promax</h2>
             <div class="form-text">A senha fica criptografada no servidor e e enviada apenas ao worker escolhido, no momento da execução.</div>
@@ -361,7 +361,7 @@
           <div class="small text-secondary mt-2" id="promaxCredentialsStatus">Use a linha de cada worker para salvar ou trocar seu acesso.</div>
         </section>
 
-        <section class="panel-card p-3 mb-3">
+        <section class="panel-card p-3 mb-3 so-admin">
           <div class="d-flex flex-wrap gap-2 align-items-start justify-content-between mb-2">
             <div>
               <h2 class="h6 fw-bold mb-1"><i class="bi bi-sliders me-2 text-primary"></i>Configuração dos workers</h2>

@@ -238,12 +238,20 @@
 
     const PANEL_FEATURES = [
       { id: "pedidos", grupo: "vendedor", label: "Pedidos", icon: "bi-cart-plus", description: "Digitação de pedidos para a carteira do vendedor." },
+      { id: "pedidos_gerencial", depende: "pedidos", grupo: "vendedor", label: "Pedidos: gerencial", icon: "bi-clipboard-data", description: "Indicadores e auditoria dos pedidos da carteira ou das operações do usuário." },
+      { id: "pedidos_liberar", depende: "pedidos", grupo: "vendedor", label: "Pedidos: liberar cliente", icon: "bi-unlock", description: "Libera cliente bloqueado por título em aberto, nas operações do usuário." },
+      { id: "pedidos_excecoes", depende: "pedidos", grupo: "vendedor", label: "Pedidos: bonificação e fora do horário", icon: "bi-gift", description: "Digita bonificação e envia pedido depois do bloqueio." },
+      { id: "pedidos_regras", depende: "pedidos", grupo: "vendedor", label: "Pedidos: regras", icon: "bi-sliders2", description: "Motivos, limites e horário. Vale para TODAS as operações." },
       { id: "cliente", grupo: "vendedor", label: "Clientes", icon: "bi-person-vcard", description: "Ficha do cliente: pendências, boletos e comodatos da carteira." },
       { id: "rota_financeira", grupo: "vendedor", label: "Rota Financeira", icon: "bi-signpost-2", description: "Fila do dia por atraso, vencimento e boleto." },
       { id: "gerar_critica", grupo: "vendedor", label: "Gerar crítica", icon: "bi-file-earmark-pdf", description: "PDF da crítica por filial e setor da carteira." },
       { id: "estoque", grupo: "operacao", label: "Estoque", icon: "bi-boxes", description: "Grade Stock_Product do Cora e saldo disponível." },
+      { id: "estoque_atualizar", depende: "estoque", grupo: "operacao", label: "Estoque: atualizar", icon: "bi-cloud-arrow-up", description: "Importa a grade do Cora das operações do usuário." },
       { id: "armazem", grupo: "operacao", label: "Armazem", icon: "bi-box-seam", description: "Consultas basicas de cliente e estoque." },
       { id: "entrega", grupo: "operacao", label: "Entrega", icon: "bi-truck", description: "Liga Entrega, rotas e indicadores." },
+      { id: "liga_regras", depende: "entrega", grupo: "operacao", label: "Entrega: regras e remuneração", icon: "bi-cash-stack", description: "Vê a remuneração e altera as regras da Liga de todas as operações." },
+      { id: "entrega_valores", depende: "entrega", grupo: "operacao", label: "Entrega: valores e metas", icon: "bi-currency-dollar", description: "Valores e metas de diaristas e valores da alimentação." },
+      { id: "colaboradores", depende: "entrega", grupo: "operacao", label: "Entrega: colaboradores", icon: "bi-people", description: "Cadastro de motoristas e ajudantes (com CPF) das operações do usuário." },
       { id: "alimentacao", grupo: "operacao", label: "Alimentação", icon: "bi-cup-hot", description: "Almoços e jantas do mês pelo ponto, para a Caju." },
       { id: "recolhas", grupo: "operacao", label: "Recolhas", icon: "bi-box-arrow-in-down", description: "Solicitações e acompanhamento." },
       { id: "giro", grupo: "operacao", label: "Giro", icon: "bi-arrow-repeat", description: "Giro e oportunidades da carteira." },
@@ -253,9 +261,18 @@
       { id: "protestos", grupo: "financeiro", label: "Protestos", icon: "bi-shield-exclamation", description: "Títulos da inadimplência, provas em PDF e retirada de SPC." },
       { id: "reports", grupo: "dados", label: "Relatórios", icon: "bi-folder2-open", description: "Uploads e histórico de relatórios." },
       { id: "critica", grupo: "dados", label: "Crítica", icon: "bi-clipboard-data", description: "Importação, busca no Cora, dashboard e PDFs." },
-      { id: "promax", grupo: "dados", label: "Promax", icon: "bi-cloud-arrow-down", description: "Execuções, agendas e workers." },
+      { id: "promax", grupo: "dados", label: "Promax", icon: "bi-cloud-arrow-down", description: "Roda e acompanha relatórios das operações do usuário." },
       { id: "operations", grupo: "admin", label: "Acessos e disparos", icon: "bi-sliders", description: "Acessos, disparos e rotinas operacionais." },
       { id: "usage", grupo: "admin", label: "Uso Evolution", icon: "bi-activity", description: "Número x função e auditoria." }
+    ];
+
+    // Pontos de partida para o cadastro: marcam as caixas, e dá para ajustar antes de salvar.
+    const PANEL_PERFIS = [
+      { id: "apr", label: "APR", features: ["pedidos", "pedidos_gerencial", "cliente", "gerar_critica", "critica", "estoque"] },
+      { id: "vendedor", label: "Vendedor", features: ["pedidos", "cliente", "rota_financeira", "gerar_critica", "estoque"] },
+      { id: "gerente", label: "Gerente de vendas", features: ["pedidos", "pedidos_gerencial", "cliente", "rota_financeira", "gerar_critica", "estoque"] },
+      { id: "financeiro", label: "Financeiro", features: ["cliente", "rota_financeira", "financeiro", "payip", "protestos"] },
+      { id: "entrega", label: "Entrega", features: ["entrega", "alimentacao", "recolhas", "conferencia"] }
     ];
 
     const PROMAX_RESELLERS = [

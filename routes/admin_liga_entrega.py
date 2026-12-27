@@ -9,6 +9,7 @@ from typing import Any, Literal
 from fastapi import APIRouter, Header, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field
 
+from bot_api.services.panel_escopo import exigir_permissao
 from bot_api.services.filial_labels import operacoes_da_liga
 from bot_api.services.liga_entrega_dashboard_service import LigaEntregaDashboardService, equipe_da_liga, roster_funcoes, apply_liga_rules_to_dashboard, invalidate_dashboard_cache, refresh_snapshot_from_sql, filial_code_for_liga, norm_code, norm_mapa, to_float, to_iso
 from bot_api.services.liga_entrega_pdf_service import build_liga_entrega_dashboard_pdf
@@ -160,6 +161,12 @@ def create_admin_liga_entrega_router(
         # Liga Entrega é um bloco próprio: não deve exigir acesso amplo aos
         # uploads/histórico de Relatórios para o usuário operacional.
         require_admin_panel_feature(context, "entrega")
+        return context
+
+    def require_liga_regras(**credenciais: Any) -> dict[str, Any]:
+        """Regras e remuneração da Liga: permissão própria, além da Entrega."""
+        context = require_liga_context(**credenciais)
+        exigir_permissao(context, "liga_regras", "Seu usuário não tem a permissão Regras e remuneração da Liga.")
         return context
 
     def actor_from_context(context: dict[str, Any] | None) -> str:
@@ -463,7 +470,7 @@ def create_admin_liga_entrega_router(
         x_api_token: str | None = Header(default=None),
         x_admin_token: str | None = Header(default=None),
     ) -> dict[str, Any]:
-        context = require_liga_context(request=request, authorization=authorization, x_api_token=x_api_token, x_admin_token=x_admin_token)
+        context = require_liga_regras(request=request, authorization=authorization, x_api_token=x_api_token, x_admin_token=x_admin_token)
         if liga_entrega_rules_service is None:
             raise HTTPException(status_code=503, detail="Regras da Liga indisponíveis.")
         if str(payload.operation or "").strip().upper() != str(operation or "").strip().upper():
@@ -481,7 +488,7 @@ def create_admin_liga_entrega_router(
         request: Request, competencia: str = Query(..., pattern=r"^\d{4}-(0[1-9]|1[0-2])$"),
         authorization: str | None = Header(default=None), x_api_token: str | None = Header(default=None), x_admin_token: str | None = Header(default=None),
     ) -> dict[str, Any]:
-        require_liga_context(request=request, authorization=authorization, x_api_token=x_api_token, x_admin_token=x_admin_token)
+        require_liga_regras(request=request, authorization=authorization, x_api_token=x_api_token, x_admin_token=x_admin_token)
         if liga_entrega_rules_service is None:
             raise HTTPException(status_code=503, detail="Configuração de remuneração indisponível.")
         dashboard = LigaEntregaDashboardService(
@@ -522,7 +529,7 @@ def create_admin_liga_entrega_router(
         request: Request, payload: LigaEntregaRemuneracaoRequest,
         authorization: str | None = Header(default=None), x_api_token: str | None = Header(default=None), x_admin_token: str | None = Header(default=None),
     ) -> dict[str, Any]:
-        context = require_liga_context(request=request, authorization=authorization, x_api_token=x_api_token, x_admin_token=x_admin_token)
+        context = require_liga_regras(request=request, authorization=authorization, x_api_token=x_api_token, x_admin_token=x_admin_token)
         if liga_entrega_rules_service is None:
             raise HTTPException(status_code=503, detail="Configuração de remuneração indisponível.")
         try:

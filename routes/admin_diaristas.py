@@ -1,7 +1,7 @@
 """Controle de diaristas na aba Entrega.
 
 Quem tem acesso à Entrega cuida do cadastro, lança, marca refeições, exclui e imprime recibos das operações dele.
-Valores, metas e a importação do controle antigo são só do admin.
+Valores, metas e a importação do controle antigo pedem a permissão ``entrega_valores``.
 """
 from __future__ import annotations
 
@@ -18,6 +18,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from bot_api.services.diaristas_pdf import recibos_pdf
 from bot_api.services.diaristas_service import CONTAS, SETORES, DiaristasService, NomeJaCadastrado, PessoaRepetida
 from bot_api.services.filial_labels import FILIAL_LABELS
+from bot_api.services.panel_escopo import exigir_permissao, tem_permissao
 
 FEATURE = "entrega"
 _FILIAL = r"^\d{1,4}$"
@@ -106,9 +107,8 @@ def create_admin_diaristas_router(
         require_admin_panel_feature(context, FEATURE)
         return context
 
-    def so_admin(context: dict[str, Any] = Depends(contexto)) -> dict[str, Any]:
-        if not context.get("is_admin"):
-            raise HTTPException(status_code=403, detail="Só o administrador pode fazer isso.")
+    def com_valores(context: dict[str, Any] = Depends(contexto)) -> dict[str, Any]:
+        exigir_permissao(context, "entrega_valores", "Seu usuário não tem a permissão Valores e metas da Entrega.")
         return context
 
     def filiais_do_usuario(context: dict[str, Any]) -> list[str]:
@@ -152,7 +152,7 @@ def create_admin_diaristas_router(
         escolhida = checar_filial(context, filial or ("3" if "3" in filiais else filiais[0]))
         return {
             "ok": True,
-            "is_admin": bool(context.get("is_admin")),
+            "pode_configurar": tem_permissao(context, "entrega_valores"),
             "filial": escolhida,
             "filiais": [{"codigo": codigo, "nome": FILIAL_LABELS.get(codigo, codigo)} for codigo in filiais],
             "contas": [{"codigo": codigo, "nome": nome} for codigo, nome in CONTAS.items()],
@@ -234,14 +234,14 @@ def create_admin_diaristas_router(
         )
 
     @router.put("/config")
-    def salvar_config(request: Request, payload: ConfigPayload, context: dict[str, Any] = Depends(so_admin)) -> dict[str, Any]:
+    def salvar_config(request: Request, payload: ConfigPayload, context: dict[str, Any] = Depends(com_valores)) -> dict[str, Any]:
         filial = checar_filial(context, payload.filial)
         config = tentar(lambda: service.salvar_config(filial, payload.model_dump(exclude={"filial"}), actor=autor(context)))
         registrar(request, context, "salvar_config", {"filial": filial, **config})
         return {"ok": True, "config": config}
 
     @router.put("/metas")
-    def salvar_meta(request: Request, payload: MetaPayload, context: dict[str, Any] = Depends(so_admin)) -> dict[str, Any]:
+    def salvar_meta(request: Request, payload: MetaPayload, context: dict[str, Any] = Depends(com_valores)) -> dict[str, Any]:
         checar_filial(context, payload.filial)
         tentar(lambda: service.salvar_meta(actor=autor(context), **payload.model_dump()))
         registrar(request, context, "salvar_meta", payload.model_dump())
@@ -252,7 +252,7 @@ def create_admin_diaristas_router(
         request: Request,
         filial: str = Query(pattern=_FILIAL),
         competencia: str = Query(pattern=_MES),
-        context: dict[str, Any] = Depends(so_admin),
+        context: dict[str, Any] = Depends(com_valores),
     ) -> dict[str, Any]:
         checar_filial(context, filial)
         if not tentar(lambda: service.remover_meta(filial, competencia)):
@@ -261,7 +261,7 @@ def create_admin_diaristas_router(
         return {"ok": True}
 
     @router.post("/importar")
-    def importar(request: Request, payload: ImportarPayload, context: dict[str, Any] = Depends(so_admin)) -> dict[str, Any]:
+    def importar(request: Request, payload: ImportarPayload, context: dict[str, Any] = Depends(com_valores)) -> dict[str, Any]:
         filial = checar_filial(context, payload.filial)
         resultado = tentar(lambda: service.importar_backup(filial, payload.dados, actor=autor(context)))
         resultado["ultimo_dia"] = resultado["ultimo_dia"].isoformat() if resultado["ultimo_dia"] else ""

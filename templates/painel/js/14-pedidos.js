@@ -57,7 +57,7 @@
         if (condicao) condicao.value = pedido.cond_pagto || "";
         const condicaoAusente = Boolean(pedido.cond_pagto && condicao && condicao.value !== pedido.cond_pagto);
         const operacao = document.getElementById("pedidoOperacao");
-        if (operacao && (pedido.operacao !== "2" || state.panel?.isAdmin)) { operacao.value = pedido.operacao; aplicarPedidoOperacao(); }
+        if (operacao && (pedido.operacao !== "2" || pedidosUi.config?.pode_bonificar)) { operacao.value = pedido.operacao; aplicarPedidoOperacao(); }
         pedidosUi.refazendo = true;
         renderPedidoItens();
         const avisoPrecos = resposta.precos_indisponiveis ? " As sugestões de preço estão indisponíveis; o valor anterior foi mantido." : "";
@@ -119,13 +119,13 @@
         aviso.classList.toggle("alert-warning", pedidosUi.bloqueadoPorHorario);
         aviso.classList.toggle("alert-info", !pedidosUi.bloqueadoPorHorario);
         texto.textContent = encerrada && podeIgnorar
-          ? `${String(config?.mensagem || "A digitação está fora do horário para vendedores.")} Como administrador, você ainda pode enviar pedidos.`
+          ? `${String(config?.mensagem || "A digitação está fora do horário para vendedores.")} Você tem permissão para enviar mesmo assim.`
           : String(config?.mensagem || "");
       }
       syncPedidoControls();
     }
 
-    // Bonificação (operação 2 da 03.01.04) só aparece para administrador; venda não muda.
+    // Bonificação (operação 2 da 03.01.04) só aparece para quem tem a permissão; venda não muda.
     function configurePedidoOperacao(config) {
       const wrap = document.getElementById("pedidoOperacaoWrap");
       const select = document.getElementById("pedidoOperacao");
@@ -282,6 +282,31 @@
       alvo.innerHTML = `<div class="mb-3"><strong>${escapeHtml(formatStockNumber(dados.passaram))}</strong> passaram e <strong>${escapeHtml(formatStockNumber(dados.falharam))}</strong> falharam · <strong>${escapeHtml(formatStockNumber(dados.caixas))}</strong> caixa(s) · <strong>${escapeHtml(formatPedidoMoney(dados.valor))}</strong> · <strong>${escapeHtml(formatPedidoHl(dados.hl))}</strong></div><div class="row g-3">${tabela("Gerente", dados.gerentes)}${tabela("Motivo", dados.motivos)}</div>`;
     }
 
+    // O gerencial reúne permissões diferentes: cada um vê só as partes que pode usar.
+    function pedidoAbasGerenciais() {
+      const painel = state.panel || {};
+      return [...(painel.canPedidosGerencial ? ["geral", "pedidos"] : []), ...(painel.canPedidosLiberar || painel.canPedidosRegras ? ["config"] : [])];
+    }
+
+    function pedidoFilialLiberada(filial) {
+      const operacoes = state.panel?.operacoes || [];
+      return Boolean(filial) && (operacoes.includes("*") || operacoes.includes(filial));
+    }
+
+    function aplicarPermissoesGerencial() {
+      const painel = state.panel || {};
+      const abas = pedidoAbasGerenciais();
+      const mostrar = (id, visivel) => { const alvo = document.getElementById(id); if (alvo) alvo.hidden = !visivel; };
+      document.querySelectorAll("[data-gerencial-aba]").forEach(botao => { botao.hidden = !abas.includes(botao.dataset.gerencialAba); });
+      mostrar("pedidoRegrasCard", painel.canPedidosRegras);
+      mostrar("pedidoBloqueadosCard", painel.canPedidosLiberar);
+      const filiais = [...document.querySelectorAll("#pedidoGerencialFilial option")].map(opcao => opcao.value).filter(pedidoFilialLiberada);
+      document.querySelectorAll("#pedidoGerencialGrupo option").forEach(opcao => { if (opcao.value) opcao.hidden = opcao.disabled = !filiais.some(filial => entregaOperacaoNoGrupo(filial, opcao.value)); });
+      aplicarPedidoGrupo();
+      const ativa = document.querySelector("[data-gerencial-aba].is-active")?.dataset.gerencialAba;
+      if (abas.length && !abas.includes(ativa)) setPedidoGerencialAba(abas[0]);
+    }
+
     function setPedidoGerencialAba(aba) {
       document.querySelectorAll("[data-gerencial-parte]").forEach(parte => { parte.hidden = !parte.dataset.gerencialParte.split(" ").includes(aba); });
       document.querySelectorAll("[data-gerencial-aba]").forEach(botao => {
@@ -304,7 +329,7 @@
       const grupo = document.getElementById("pedidoGerencialGrupo")?.value || ""; const revenda = document.getElementById("pedidoGerencialFilial");
       if (!revenda) return "";
       const opcoes = [...revenda.options].filter(option => option.value);
-      opcoes.forEach(option => { option.hidden = option.disabled = !entregaOperacaoNoGrupo(option.value, grupo); });
+      opcoes.forEach(option => { option.hidden = option.disabled = !pedidoFilialLiberada(option.value) || !entregaOperacaoNoGrupo(option.value, grupo); });
       if (revenda.selectedOptions[0]?.disabled) revenda.value = "";
       return revenda.value || (grupo ? opcoes.filter(option => !option.disabled).map(option => option.value).join(",") : "");
     }
@@ -446,7 +471,6 @@
       const motivosBonificacao = document.getElementById("pedidoGerencialMotivosBonificacaoTexto");
       const maxCaixas = document.getElementById("pedidoGerencialMaxCaixas");
       const meta = document.getElementById("pedidoGerencialConfigMeta");
-      const motivoFilter = document.getElementById("pedidoGerencialMotivo");
       if (motivos) motivos.value = (config.motivos || []).join("\n");
       if (motivosBonificacao) motivosBonificacao.value = (config.motivos_bonificacao || []).join("\n");
       if (maxCaixas) maxCaixas.value = config.max_caixas_por_produto || "";
@@ -460,19 +484,24 @@
         campo.innerHTML = '<label class="form-label small mb-1" for="pedidoGerencialHorarioAbertura">Liberar novos pedidos a partir de</label><input class="form-control mono" id="pedidoGerencialHorarioAbertura" type="time" step="60" aria-describedby="pedidoGerencialHorarioAjuda">';
         horarioBloqueio.parentElement.before(campo);
         const ajuda = document.getElementById("pedidoGerencialHorarioAjuda");
-        if (ajuda) ajuda.textContent = "Vendedores podem enviar pedidos a partir da abertura e antes do bloqueio. Deixe a abertura vazia para liberar desde 00:00; deixe o bloqueio vazio para não encerrar. Administradores continuam podendo enviar.";
+        if (ajuda) ajuda.textContent = "Vendedores podem enviar pedidos a partir da abertura e antes do bloqueio. Deixe a abertura vazia para liberar desde 00:00; deixe o bloqueio vazio para não encerrar. Quem tem a permissão de fora do horário continua podendo enviar.";
       }
       if (horarioBloqueio) horarioBloqueio.value = config.horario_bloqueio || "";
       const horarioAbertura = document.getElementById("pedidoGerencialHorarioAbertura");
       if (horarioAbertura) horarioAbertura.value = config.horario_abertura || "";
       if (meta) meta.textContent = config.updated_at ? `Atualizado por ${config.updated_by || "admin"} em ${formatDateTime(config.updated_at)}` : "Regra padrão";
-      if (motivoFilter) {
+      renderPedidoMotivoFiltro(config);
+      pedidosUi.productLimits = Array.isArray(config.limites_por_produto) ? config.limites_por_produto.map(item => ({ ...item })) : [];
+      renderPedidoProductLimits();
+    }
+
+    function renderPedidoMotivoFiltro(config) {
+      const motivoFilter = document.getElementById("pedidoGerencialMotivo");
+      if (motivoFilter && config) {
         const current = motivoFilter.value;
         motivoFilter.innerHTML = `<option value="">Todos</option>${[...new Set([...(config.motivos || []), ...(config.motivos_bonificacao || [])])].map(motivo => `<option value="${escapeHtml(motivo)}">${escapeHtml(motivo)}</option>`).join("")}`;
         if ([...motivoFilter.options].some(option => option.value === current)) motivoFilter.value = current;
       }
-      pedidosUi.productLimits = Array.isArray(config.limites_por_produto) ? config.limites_por_produto.map(item => ({ ...item })) : [];
-      renderPedidoProductLimits();
     }
 
     function renderPedidoProductLimits() {
@@ -549,7 +578,9 @@
       if (!silent && status) status.textContent = "Atualizando regras e auditoria...";
       try {
         // Os bloqueados têm o próprio aviso de erro; uma falha lá não derruba o resto do gerencial.
-        await Promise.all([syncPedidoManagerConfig(), syncPedidoManagerAudit(), syncPedidoBloqueados({ silent: true })]);
+        const painel = state.panel || {};
+        if (!painel.canPedidosRegras) renderPedidoMotivoFiltro(pedidosUi.config);
+        await Promise.all([painel.canPedidosRegras && syncPedidoManagerConfig(), painel.canPedidosGerencial && syncPedidoManagerAudit(), painel.canPedidosLiberar && syncPedidoBloqueados({ silent: true })]);
         if (status) status.textContent = "Dados atualizados.";
         return true;
       } catch (error) {
@@ -588,10 +619,11 @@
     }
 
     function setPedidoSubtab(tab) {
-      const isManager = tab === "gerencial" && Boolean(state.panel?.isAdmin);
+      const isManager = tab === "gerencial" && pedidoAbasGerenciais().length > 0;
       document.getElementById("pedidoDigitacaoWorkspace").hidden = isManager;
       document.getElementById("pedidoGerencialPane").hidden = !isManager;
       document.querySelectorAll(".pedido-subtab").forEach(button => { const active = button.dataset.pedidoSubtab === (isManager ? "gerencial" : "digitacao"); button.classList.toggle("is-active", active); if (active) button.setAttribute("aria-current", "page"); else button.removeAttribute("aria-current"); });
+      if (isManager) aplicarPermissoesGerencial();
       if (isManager && !pedidosUi.gerencialAberto) {
         // Abre no dia de hoje; depois respeita o período que a pessoa escolheu.
         pedidosUi.gerencialAberto = true;

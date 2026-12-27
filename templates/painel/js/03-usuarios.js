@@ -124,6 +124,7 @@
 
     function renderPanelUserFeatureChecks(selected = []) {
       if (!E.panelUserFeatures) return;
+      renderPanelUserPerfis();
       const adminMode = Boolean(E.panelUserAdmin && E.panelUserAdmin.checked);
       const selectedSet = new Set((selected || []).map(item => String(item || "").toLowerCase()));
       const disabled = adminMode ? "disabled" : "";
@@ -140,7 +141,7 @@
         return `<fieldset class="panel-user-feature-grupo"><legend><label class="panel-user-feature-grupo-titulo${disabledClass}"><input class="form-check-input panel-user-feature-grupo-check" type="checkbox" data-grupo="${escapeHtml(grupo.id)}" ${disabled}><i class="bi ${escapeHtml(grupo.icon)}" aria-hidden="true"></i><span>Aba ${escapeHtml(grupo.label)}</span><small class="panel-user-feature-grupo-conta" data-grupo-conta="${escapeHtml(grupo.id)}"></small></label></legend><div class="panel-user-feature-grid">${itens.map(cartao).join("")}</div></fieldset>`;
       }).join("");
       E.panelUserFeatures.querySelectorAll(".panel-user-feature").forEach(input => {
-        input.addEventListener("change", updatePanelUserFeatureCount);
+        input.addEventListener("change", () => { ligarDependencias(input); updatePanelUserFeatureCount(); });
       });
       E.panelUserFeatures.querySelectorAll(".panel-user-feature-grupo-check").forEach(input => {
         input.addEventListener("change", () => {
@@ -149,6 +150,29 @@
         });
       });
       updatePanelUserFeatureCount();
+    }
+
+    // Permissão específica precisa do bloco dela; sem o bloco, ela sai junto.
+    function ligarDependencias(input) {
+      const caixa = id => E.panelUserFeatures.querySelector(`.panel-user-feature[value="${CSS.escape(id)}"]`);
+      const { depende } = PANEL_FEATURES.find(item => item.id === input.value) || {};
+      const servePelaAlimentacao = input.value === "entrega_valores" && caixa("alimentacao")?.checked;
+      if (input.checked && depende && !servePelaAlimentacao && caixa(depende)) caixa(depende).checked = true;
+      if (!input.checked) PANEL_FEATURES.filter(item => item.depende === input.value).forEach(item => {
+        if (caixa(item.id) && !(item.id === "entrega_valores" && caixa("alimentacao")?.checked)) caixa(item.id).checked = false;
+      });
+    }
+
+    function renderPanelUserPerfis() {
+      const alvo = document.getElementById("panelUserPerfis");
+      if (!alvo || alvo.childElementCount) return;
+      alvo.innerHTML = PANEL_PERFIS.map(perfil => `<button class="btn btn-outline-primary btn-sm" type="button" data-perfil="${perfil.id}">${escapeHtml(perfil.label)}</button>`).join("");
+      alvo.addEventListener("click", event => {
+        const perfil = PANEL_PERFIS.find(item => item.id === event.target.closest("[data-perfil]")?.dataset.perfil);
+        if (!perfil) return;
+        if (E.panelUserAdmin) E.panelUserAdmin.checked = false;
+        renderPanelUserFeatureChecks(perfil.features);
+      });
     }
 
     // Caixa da aba: marcada quando todas as sub-abas estão marcadas, "meio marcada" quando só algumas.
@@ -237,7 +261,7 @@
       else if (filiais.length) partes.push(filiais.join(", "));
       if (Array.isArray(user.seller_scopes) && user.seller_scopes.length) partes.push("Setor " + user.seller_scopes.join(", "));
       if (Array.isArray(user.gv_scopes) && user.gv_scopes.length) partes.push("GV " + user.gv_scopes.join(", "));
-      return partes.join(" · ") || "-";
+      return partes.join(" · ") || (user.is_admin ? "-" : "Sem operação marcada");
     }
 
     function panelUserPayload() {

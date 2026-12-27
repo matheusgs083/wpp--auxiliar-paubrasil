@@ -48,7 +48,7 @@ def _normalize_admin_broadcast_filial(value: Any) -> str:
 
 
 def _panel_context_allowed_broadcast_filiais(context: dict[str, Any] | None) -> set[str] | None:
-    if not context or bool(context.get("is_admin")):
+    if not context or bool(context.get("is_admin")) or "*" in (context.get("filiais") or ()):
         return None
     allowed: set[str] = set()
     for filial in context.get("filiais", ()) or ():

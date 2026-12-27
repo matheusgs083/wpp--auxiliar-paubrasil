@@ -18,6 +18,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from bot_api.services.colaboradores_service import ColaboradoresService
 from bot_api.services.filial_labels import FILIAL_LABELS
+from bot_api.services.panel_escopo import exigir_filial, exigir_permissao, filiais_liberadas
 
 FUNCOES = ("MOTORISTA", "AJUDANTE")  # o cadastro é só da entrega
 
@@ -81,14 +82,14 @@ def create_admin_colaboradores_router(
     """``pendencias_do_ponto``: matrículas do espelho de ponto que não estão no cadastro."""
     router = APIRouter()
 
-    def admin_context(request: Request, authorization: str | None, x_api_token: str | None, x_admin_token: str | None) -> dict[str, Any]:
+    def colaboradores_context(request: Request, authorization: str | None, x_api_token: str | None, x_admin_token: str | None) -> dict[str, Any]:
         context = require_admin_panel_auth(request=request, authorization=authorization, x_api_token=x_api_token, x_admin_token=x_admin_token)
-        if not bool(context.get("is_admin")):
-            raise HTTPException(status_code=403, detail="O cadastro de colaboradores é exclusivo para administradores.")
+        exigir_permissao(context, "colaboradores", "Seu usuário não tem a permissão Colaboradores.")
         return context
 
-    def buscar(filial: str | None, busca: str | None, situacao: str) -> list[dict[str, Any]]:
-        filiais = [filial] if filial else None
+    def buscar(context: dict[str, Any], filial: str | None, busca: str | None, situacao: str) -> list[dict[str, Any]]:
+        liberadas = filiais_liberadas(context)
+        filiais = [exigir_filial(context, filial)] if filial else None if liberadas is None else sorted(liberadas, key=int)
         try:
             linhas = service.listar(filiais=filiais, busca=busca or "", somente_ativos=situacao == "ativos")
         except RuntimeError as exc:
@@ -110,13 +111,14 @@ def create_admin_colaboradores_router(
         x_api_token: str | None = Header(default=None),
         x_admin_token: str | None = Header(default=None),
     ) -> dict[str, Any]:
-        admin_context(request, authorization, x_api_token, x_admin_token)
-        fichas = buscar(filial, busca, situacao)
+        context = colaboradores_context(request, authorization, x_api_token, x_admin_token)
+        liberadas = filiais_liberadas(context)
+        fichas = buscar(context, filial, busca, situacao)
         return {
             "ok": True,
             "colaboradores": fichas,
             "total": len(fichas),
-            "filiais": [{"codigo": codigo, "nome": nome} for codigo, nome in sorted(FILIAL_LABELS.items(), key=lambda par: int(par[0]))],
+            "filiais": [{"codigo": codigo, "nome": nome} for codigo, nome in sorted(FILIAL_LABELS.items(), key=lambda par: int(par[0])) if liberadas is None or codigo in liberadas],
         }
 
     @router.get("/api/admin/colaboradores/pendencias")
@@ -126,11 +128,11 @@ def create_admin_colaboradores_router(
         x_api_token: str | None = Header(default=None),
         x_admin_token: str | None = Header(default=None),
     ) -> dict[str, Any]:
-        admin_context(request, authorization, x_api_token, x_admin_token)
+        liberadas = filiais_liberadas(colaboradores_context(request, authorization, x_api_token, x_admin_token))
         if pendencias_do_ponto is None:
             return {"ok": True, "pendencias": []}
         try:
-            return {"ok": True, "pendencias": pendencias_do_ponto()}
+            return {"ok": True, "pendencias": [item for item in pendencias_do_ponto() if liberadas is None or str(item.get("filial") or "") in liberadas]}
         except RuntimeError as exc:
             raise HTTPException(status_code=503, detail="O banco de relatórios não está disponível agora.") from exc
 
@@ -142,9 +144,10 @@ def create_admin_colaboradores_router(
         x_api_token: str | None = Header(default=None),
         x_admin_token: str | None = Header(default=None),
     ) -> dict[str, Any]:
-        context = admin_context(request, authorization, x_api_token, x_admin_token)
+        context = colaboradores_context(request, authorization, x_api_token, x_admin_token)
         if payload.filial not in FILIAL_LABELS:
             raise HTTPException(status_code=422, detail="Operação desconhecida.")
+        exigir_filial(context, payload.filial)
         actor = str(context.get("username") or context.get("user_id") or "admin")
         try:
             linha = service.criar(**payload.model_dump(), actor=actor)
@@ -163,10 +166,13 @@ def create_admin_colaboradores_router(
         x_api_token: str | None = Header(default=None),
         x_admin_token: str | None = Header(default=None),
     ) -> dict[str, Any]:
-        context = admin_context(request, authorization, x_api_token, x_admin_token)
+        context = colaboradores_context(request, authorization, x_api_token, x_admin_token)
         campos = payload.model_dump(exclude_unset=True)
         if not campos:
             raise HTTPException(status_code=422, detail="Nada para alterar.")
+        liberadas = filiais_liberadas(context)
+        if liberadas is not None and not any(int(linha["id"]) == colaborador_id for linha in service.listar(filiais=sorted(liberadas, key=int))):
+            raise HTTPException(status_code=404, detail="Colaborador não encontrado.")
         actor = str(context.get("username") or context.get("user_id") or "admin")
         try:
             linha = service.atualizar(colaborador_id, campos, actor=actor)
@@ -188,8 +194,8 @@ def create_admin_colaboradores_router(
         x_api_token: str | None = Header(default=None),
         x_admin_token: str | None = Header(default=None),
     ) -> Response:
-        context = admin_context(request, authorization, x_api_token, x_admin_token)
-        fichas = buscar(filial, busca, situacao)
+        context = colaboradores_context(request, authorization, x_api_token, x_admin_token)
+        fichas = buscar(context, filial, busca, situacao)
         saida = io.StringIO()
         escritor = csv.writer(saida, delimiter=";")
         escritor.writerow(["Operação", "Nome", "Função", "Código Promax", "Matrícula do ponto", "CPF", "Situação no Promax", "Recebe alimentação", "Ativo"])
