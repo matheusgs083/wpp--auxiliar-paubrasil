@@ -410,7 +410,7 @@
     function pedidoErroHtml(row) {
       if (!row.erro) return '<span class="text-secondary">—</span>';
       const mesmoTexto = String(row.erro_label || "").toLowerCase() === String(row.erro).toLowerCase();
-      const detalhe = ["verba", "preco"].includes(row.erro_tipo) && (row.recusados || []).length ? row.recusados.map(item => `Produto ${item.produto}`).join(", ") : mesmoTexto ? "" : row.erro;
+      const detalhe = ["verba", "preco"].includes(row.erro_tipo) && (row.recusados || []).length ? row.recusados.map(item => ["Produto", item.produto, item.nome].filter(Boolean).join(" ")).join(", ") : mesmoTexto ? "" : row.erro;
       return `${row.erro_label ? `<strong class="d-block">${escapeHtml(row.erro_label)}</strong>` : ""}${escapeHtml(detalhe)}`;
     }
 

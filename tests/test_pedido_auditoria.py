@@ -157,10 +157,30 @@ class AuditoriaTest(unittest.TestCase):
         fila = client.get("/api/admin/pedidos/jobs").json()["jobs"][0]
         self.assertEqual(fila["itens_sem_estoque"], 1)
         self.assertIn("Estoque insuficiente: Use a quantidade disponível", fila["orientacao"])
-        self.assertEqual(fila["detail"], "Produto 20: disponível 0 | Produto 30: preço não corresponde ao cadastro do cliente")
+        self.assertEqual(fila["detail"], "Produto 20: disponível 0 | Produto 30 (R$ 5,00): preço não corresponde ao cadastro do cliente")
         itens = lambda query: [i["produto"] for i in client.get("/api/admin/pedidos/jobs/job2/refazer" + query).json()["pedido"]["itens"]]
         self.assertEqual((itens("?sem_estoque=true"), itens("")), (["30"], ["20", "30"]))  # o de verba fica, para ajustar o preço
         self.assertEqual(client.get("/api/admin/pedidos/gerencial/auditoria").json()["erros"], [{"label": "Estoque insuficiente e Preço não corresponde ao cadastro do cliente", "value": 1}])
+
+    def test_recusa_de_preco_diz_qual_produto(self):
+        # Mensagens como o robô grava: a lista do Promax em texto, com \\n escrito.
+        def promax(nome):
+            return f"Sem saldo disponível para CERVEJA\\nDesc. {nome} : 12,00\\nSaldo Disp. para CERVEJA : -68,40"
+        fim = ": preço não corresponde ao cadastro do cliente"
+        casos = (
+            # Robô atual: informa o código.
+            ({"motivo": "x", "itens_recusados": [{"produto": "30", "quantidade": 1, "motivo": promax("BC GFAVD1L COM")}]}, "Produto 30 BC GFAVD1L COM (R$ 1.205,00)" + fim),
+            # Robô antigo com vários itens: só o nome que o Promax escreveu.
+            ({"motivo": f"Adicionar item: Promax respondeu {[promax('PAGMSG PT1,5 SK')]}"}, "Produto PAGMSG PT1,5 SK" + fim),
+            ({"motivo": "Sem saldo disponível para CERVEJA"}, "Preço não corresponde ao cadastro do cliente"),
+        )
+        for linha, esperado in casos:
+            job = _job(2, "failed", {"status": "recusado", **linha})
+            job["created_by"] = "adm"
+            job["payload"]["digitacao"]["pedidos"][0]["itens"].append({"produto": "30", "quantidade": 1, "preco": "1.205,00"})
+            client = self._client([job])
+            self.assertEqual(client.get("/api/admin/pedidos/jobs").json()["jobs"][0]["detail"], esperado)
+            self.assertEqual(client.get("/api/admin/pedidos/gerencial/auditoria/job2").json()["pedido"]["erro"], esperado)
 
     def test_refazer_reduz_ao_disponivel_em_vez_de_retirar(self):
         job = _job(2, "failed", {"status": "recusado", "motivo": "x", "itens_recusados": [{"produto": "20", "quantidade": 10, "motivo": "Saldo Insuficiente na Cora: 4. Filial estoque 000"}]})

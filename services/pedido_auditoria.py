@@ -101,6 +101,25 @@ def quantidade_disponivel(motivo: Any) -> int | None:
     return max(int(achado.group(1).replace(".", "")), 0) if achado else None
 
 
+def produtos_citados(motivo: Any) -> list[str]:
+    """Nomes que o Promax escreve na recusa de preço: "Desc. BC GFAVD1L COM : 12,00 Saldo Disp. para..."."""
+    texto = " ".join(re.sub(r"\\+n?", " ", str(motivo or "")).split())  # o robô grava a quebra de linha escrita: \\n ou \\\\n
+    return list(dict.fromkeys(re.findall(r"Desc\.\s*(.+?)\s*:\s*-?[\d.,]+\s*Saldo Disp", texto, re.IGNORECASE)))
+
+
+def _preco_digitado(pedido: Mapping[str, Any], produto: str) -> str:
+    """Preço do item como a pessoa digitou, em "1.234,50"; vazio se não informou."""
+    for item in pedido.get("itens") or []:
+        if isinstance(item, Mapping) and produto and str(item.get("produto") or "") == produto:
+            bruto = str(item.get("preco") or "").replace("R$", "").strip()
+            try:
+                valor = float(bruto.replace(".", "").replace(",", ".") if "," in bruto else bruto)
+            except ValueError:
+                return ""
+            return f"{valor:,.2f}".translate(str.maketrans(",.", ".,")) if valor > 0 else ""
+    return ""
+
+
 def itens_recusados(job: Mapping[str, Any], pedido: Mapping[str, Any]) -> list[dict[str, Any]]:
     """Produtos que o robô informou como recusados, cada um com o seu tipo de erro."""
     linhas = resultado_do_pedido(job, pedido).get("itens_recusados")
@@ -109,8 +128,12 @@ def itens_recusados(job: Mapping[str, Any], pedido: Mapping[str, Any]) -> list[d
     if not linhas and len(itens) == 1 and classificar_erro(motivo)["tipo"] in {"estoque", "verba", "preco"}:
         # Robô antigo não dizia o produto, mas com um item só não há dúvida.
         linhas = [{"produto": itens[0].get("produto"), "quantidade": itens[0].get("quantidade"), "motivo": motivo}]
+    elif not linhas and classificar_erro(motivo)["tipo"] == "verba":
+        # Com vários itens não se sabe o código, mas o Promax diz o nome.
+        linhas = [{"nome": nome, "motivo": motivo} for nome in produtos_citados(motivo)]
     return [
-        {"produto": str(item.get("produto") or ""), "quantidade": int(item.get("quantidade") or 0), "motivo": str(item.get("motivo") or ""), "disponivel": quantidade_disponivel(item.get("motivo")), **classificar_erro(item.get("motivo"))}
+        {"produto": str(item.get("produto") or ""), "nome": str(item.get("nome") or next(iter(produtos_citados(item.get("motivo"))), "")),
+         "preco": _preco_digitado(pedido, str(item.get("produto") or "")), "quantidade": int(item.get("quantidade") or 0), "motivo": str(item.get("motivo") or ""), "disponivel": quantidade_disponivel(item.get("motivo")), **classificar_erro(item.get("motivo"))}
         for item in (linhas if isinstance(linhas, list) else [])
         if isinstance(item, Mapping)
     ]
@@ -125,10 +148,18 @@ def texto_da_recusa(item: Mapping[str, Any]) -> str:
     return str(item.get("motivo") or "")
 
 
+def _nome_do_item(item: Mapping[str, Any]) -> str:
+    """"Produto 988 BC GFAVD1L COM (R$ 44,00)"; o preço só aparece quando é ele que está errado."""
+    partes = ["Produto", item.get("produto"), item.get("nome")]
+    if item.get("preco") and item.get("tipo") in {"verba", "preco"}:
+        partes.append(f"(R$ {item['preco']})")
+    return " ".join(str(parte) for parte in partes if parte)
+
+
 def mensagem_para_o_vendedor(erro: str, recusados: list[Mapping[str, Any]]) -> str:
     """Troca a mensagem técnica do Promax pelo que o vendedor precisa saber."""
     if recusados:
-        return " | ".join(f"Produto {item['produto']}: {texto_da_recusa(item)}" for item in recusados)
+        return " | ".join(f"{_nome_do_item(item)}: {texto_da_recusa(item)}" for item in recusados)
     texto = texto_da_recusa({"motivo": erro, "disponivel": quantidade_disponivel(erro), **classificar_erro(erro)})
     return texto[:1].upper() + texto[1:]
 
