@@ -1,11 +1,12 @@
 from __future__ import annotations
 
-import json
 import re
 from datetime import datetime, timezone
 from pathlib import Path
 from threading import RLock
 from typing import Any
+
+from bot_api.services.arquivo_json import ArquivoJson
 
 
 class LigaEntregaStatusService:
@@ -18,6 +19,7 @@ class LigaEntregaStatusService:
 
     def __init__(self, storage_path: str | Path) -> None:
         self.storage_path = Path(storage_path)
+        self._arquivo = ArquivoJson(self.storage_path)
         self._lock = RLock()
 
     def statuses(self, competencia: str) -> dict[str, str]:
@@ -51,6 +53,13 @@ class LigaEntregaStatusService:
         payload = self._read()
         rows = ((payload.get("roster") or {}).get(competencia) or {}) if isinstance(payload, dict) else {}
         return {str(code): dict(item) for code, item in rows.items() if isinstance(item, dict) and item.get("active", True)}
+
+    def ultimo_roster(self, competencia: str) -> dict[str, dict[str, str]]:
+        """Equipe gravada do mês ou, se ele ainda não tem, a do mês anterior mais recente."""
+        self._validate_competencia(competencia)
+        gravados = self._read().get("roster") or {}
+        mes = max((mes for mes, equipe in gravados.items() if mes <= competencia and equipe), default="")
+        return self.roster(mes) if mes else {}
 
     def ensure_roster(self, *, competencia: str, membros: dict[str, dict[str, str]], actor: str = "sistema") -> dict[str, dict[str, str]]:
         """Grava a primeira equipe de uma competência sem sobrescrever a já definida."""
@@ -164,17 +173,10 @@ class LigaEntregaStatusService:
         return True
 
     def _read(self) -> dict[str, Any]:
-        try:
-            payload = json.loads(self.storage_path.read_text(encoding="utf-8"))
-            return payload if isinstance(payload, dict) else {"items": {}}
-        except (OSError, ValueError):
-            return {"items": {}}
+        return self._arquivo.ler()
 
     def _write(self, payload: dict[str, Any]) -> None:
-        self.storage_path.parent.mkdir(parents=True, exist_ok=True)
-        temp = self.storage_path.with_suffix(".tmp")
-        temp.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
-        temp.replace(self.storage_path)
+        self._arquivo.gravar(payload)
 
     @staticmethod
     def _validate_competencia(value: str) -> None:

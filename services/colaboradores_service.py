@@ -28,6 +28,8 @@ from bot_api.services.promax_colaboradores_parser import AJUDANTE, MOTORISTA, Co
 
 _PRIORIDADE_STATUS = {"ATIVO": 0, "BLOQUEADO": 1, "INATIVO": 2}
 _PRIORIDADE_TIPO = {MOTORISTA: 0, AJUDANTE: 1}
+# Uma lista que tira mais da metade dos ativos quase sempre é relatório cortado ou da operação errada.
+_MINIMO_PARA_COMPARAR = 5
 CAMPOS_EDITAVEIS = ("nome", "funcao", "matricula_ponto", "recebe_alimentacao", "ativo")
 _COLUNAS_LISTA = (
     "id", "filial", "nome", "funcao", "codigo_promax", "matricula_ponto", "cpf", "status_promax",
@@ -65,6 +67,19 @@ def validar_lista_promax(colaboradores: Iterable[ColaboradorPromax]) -> None:
     if invalida is not None:
         raise ValueError(
             f"Lista do Promax com código inválido ({invalida.codigo!r}); a lista anterior foi preservada."
+        )
+
+
+def recusar_queda(antes: set[str], lista: ListaPromax, *, aceitar_queda: bool) -> None:
+    """Impede que um relatório com problema derrube a equipe que já está no cadastro."""
+    agora = {linha.codigo for linha in lista.colaboradores if linha.status == "ATIVO"}
+    if antes and not agora:
+        raise ValueError(f"A lista do Promax veio sem ninguém ativo (antes eram {len(antes)}); a lista anterior foi preservada.")
+    saem = len(antes - agora)
+    if not aceitar_queda and len(antes) >= _MINIMO_PARA_COMPARAR and saem * 2 > len(antes):
+        raise ValueError(
+            f"A lista do Promax tiraria {saem} dos {len(antes)} ativos, o que parece relatório incompleto; a lista anterior foi preservada. "
+            "Se estiver certa, importe o arquivo pela aba Relatórios."
         )
 
 
@@ -176,8 +191,22 @@ class ColaboradoresService:
                 )
                 return [dict(zip(_COLUNAS_LISTA, linha)) for linha in cur.fetchall()]
 
+    def situacao_das_listas(self, tipo: str) -> list[dict[str, Any]]:
+        """Por filial: quantos estão na última lista do Promax, quantos ativos e quando ela entrou."""
+        with self._connect() as conn:
+            with conn.cursor() as cur:
+                self._garantir_tabelas(cur)
+                cur.execute(
+                    sql.SQL(
+                        "SELECT filial, COUNT(*), COUNT(*) FILTER (WHERE status = 'ATIVO'), MAX(importado_em) "
+                        "FROM {}.colaboradores_promax WHERE tipo = %s GROUP BY filial"
+                    ).format(sql.Identifier(self.schema)),
+                    (tipo,),
+                )
+                return [{"filial": str(f), "total": t, "ativos": a, "importado_em": quando} for f, t, a, quando in cur.fetchall()]
+
     # --------------------------------------------------------------- importação
-    def importar_promax(self, *, filial: str, lista: ListaPromax, origem: str, actor: str = "") -> dict[str, Any]:
+    def importar_promax(self, *, filial: str, lista: ListaPromax, origem: str, actor: str = "", aceitar_queda: bool = False) -> dict[str, Any]:
         """Troca as linhas daquela lista (filial + tipo) e refaz o cadastro da filial."""
         filial = str(filial or "").strip()
         if not filial:
@@ -187,6 +216,8 @@ class ColaboradoresService:
         with self._connect() as conn:
             with conn.cursor() as cur:
                 self._garantir_tabelas(cur)
+                cur.execute(sql.SQL("SELECT codigo FROM {}.colaboradores_promax WHERE filial = %s AND tipo = %s AND status = 'ATIVO'").format(tabela), (filial, lista.tipo))
+                recusar_queda({str(codigo) for (codigo,) in cur.fetchall()}, lista, aceitar_queda=aceitar_queda)
                 cur.execute(sql.SQL("DELETE FROM {}.colaboradores_promax WHERE filial = %s AND tipo = %s").format(tabela), (filial, lista.tipo))
                 for linha in lista.colaboradores:
                     cur.execute(

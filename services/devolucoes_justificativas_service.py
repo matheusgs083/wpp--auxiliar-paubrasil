@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Callable
 from copy import deepcopy
 from datetime import datetime, timezone
 import hashlib
@@ -45,7 +46,7 @@ class DevolucoesJustificativasService:
             raise ValueError('Arquivo de justificativas inválido.')
         return result
 
-    def list(self, q: str = '', limit: int = 200, *, filial: str = '', inicio: str = '', fim: str = '', status: str = '', plano: str = '') -> dict:
+    def list(self, q: str = '', limit: int = 200, *, filial: str = '', inicio: str = '', fim: str = '', status: str = '', plano: str = '', visivel: Callable[[object], bool] = lambda _: True) -> dict:
         with self._lock:
             records = list(self._read().values())
         query = _search(q).strip()
@@ -56,7 +57,8 @@ class DevolucoesJustificativasService:
             justified = bool(str(record.get('text') or '').strip())
             planned = bool(str(record.get('action_plan') or '').strip())
             return (
-                (not filial or str(row.get('filial') or '').upper() == filial.upper())
+                visivel(row.get('filial'))
+                and (not filial or str(row.get('filial') or '').upper() == filial.upper())
                 and (not inicio or day >= inicio)
                 and (not fim or bool(day) and day <= fim)
                 and (not status or justified == (status == 'justificada'))

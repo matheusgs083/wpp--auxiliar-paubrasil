@@ -220,7 +220,10 @@
       const activeJobs = state.status && Array.isArray(state.status.current_jobs) ? state.status.current_jobs : [];
       const datasetRunning = activeJobs.some(job => String(job.dataset || "") === apiDs);
       return {
-        import: statusItem && statusItem.last_import ? {
+        // Banco fora não é o mesmo que nunca ter importado.
+        semResposta: Boolean(statusItem?.last_import?.indisponivel || (statusItem && !statusItem.last_import && state.status.database_error)),
+        cadastro: statusItem?.last_import && ("ativos" in statusItem.last_import || "recebem_alimentacao" in statusItem.last_import) ? statusItem.last_import : null,
+        import: statusItem && statusItem.last_import && !statusItem.last_import.indisponivel ? {
           batch_id: statusItem.last_import.batch_id,
           total_processed_rows: statusItem.last_import.total_rows,
           reference_date: statusItem.last_import.reference_date,
@@ -229,6 +232,15 @@
         statusItem: statusItem || null,
         activeJob: activeJobs.find(job => String(job.dataset || "") === apiDs) || null
       };
+    }
+
+    // Colaboradores não têm lote: o cartão mostra quem está na base e quando cada lista entrou.
+    function cadastroColaboradoresHtml(base) {
+      const linha = (rotulo, valor) => `<div><span class="label">${escapeHtml(rotulo)}:</span><span class="value">${escapeHtml(String(valor))}</span></div>`;
+      if ("recebem_alimentacao" in base) {
+        return `<div class="dataset-meta">${linha("Recebem alimentação", base.recebem_alimentacao)}${linha("Sem matrícula do ponto", base.sem_matricula)}</div>`;
+      }
+      return `<div class="dataset-meta">${linha("Ativos na base", base.ativos)}${linha("Última lista", formatDateTime(base.imported_at) || "-")}${(base.operacoes || []).map(item => linha(item.nome, `${item.ativos} · ${formatDateTime(item.importado_em) || "-"}`)).join("")}${(base.sem_lista || []).length ? linha("Sem lista", base.sem_lista.join(", ")) : ""}</div>`;
     }
 
     function groupedDatasets(datasets) {
@@ -401,6 +413,13 @@
           const x = map[l.status] || ["text-bg-secondary", l.status || "Status"];
           statusUi = `<span class="badge ${escapeHtml(x[0])}">${escapeHtml(x[1])}</span>`;
           metaHtml = `<div class="dataset-meta"><div><span class="label">Lote:</span><span class="value">${escapeHtml(String(l.batch_id || "").split("-")[0])}...</span></div><div><span class="label">Linhas:</span><span class="value">${escapeHtml(l.total_processed_rows || 0)}</span></div><div><span class="label">Referência:</span><span class="value">${escapeHtml(l.reference_date || "N/A")}</span></div></div>`;
+        }
+
+        if (s.semResposta) {
+          statusUi = '<span class="badge text-bg-warning">Sem resposta do banco</span>';
+          metaHtml = '<div class="dataset-meta"><div><span class="label">Estado:</span><span class="value">Não consegui consultar agora. Atualize em instantes.</span></div></div>';
+        } else if (s.cadastro) {
+          metaHtml = cadastroColaboradoresHtml(s.cadastro);
         }
 
         if (s.statusItem) {

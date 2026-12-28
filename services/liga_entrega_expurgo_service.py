@@ -2,12 +2,13 @@
 from __future__ import annotations
 
 import hashlib
-import json
 import re
 from datetime import datetime, timezone
 from pathlib import Path
 from threading import RLock
 from typing import Any
+
+from bot_api.services.arquivo_json import ArquivoJson
 
 _VALID_TYPES = {"devolucao", "km", "tml", "dispersao"}
 _VALID_SCOPES = {"individual", "equipe"}
@@ -20,6 +21,7 @@ class LigaEntregaExpurgoService:
 
     def __init__(self, storage_path: str | Path) -> None:
         self.storage_path = Path(storage_path)
+        self._arquivo = ArquivoJson(self.storage_path)
         self._lock = RLock()
 
     def list_expurgos(
@@ -149,19 +151,10 @@ class LigaEntregaExpurgoService:
         }
 
     def _read_payload(self) -> dict[str, Any]:
-        if not self.storage_path.exists():
-            return {"version": 1, "items": []}
-        try:
-            payload = json.loads(self.storage_path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
-            return {"version": 1, "items": []}
-        return payload if isinstance(payload, dict) else {"version": 1, "items": []}
+        return self._arquivo.ler() or {"version": 1, "items": []}
 
     def _write_payload(self, payload: dict[str, Any]) -> None:
-        self.storage_path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = self.storage_path.with_name(f"{self.storage_path.name}.tmp")
-        tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2, sort_keys=True), encoding="utf-8")
-        tmp.replace(self.storage_path)
+        self._arquivo.gravar(payload, sort_keys=True)
 
     @staticmethod
     def _now() -> str:

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from datetime import date, datetime, timedelta
 from functools import lru_cache
 import logging
@@ -71,8 +71,8 @@ class JornadaMapasIndicadoresService:
         self.pallets_service = pallets_service
         self.frota_service = frota_service
 
-    def build_dashboard(self, *, competencia: str | None = None) -> dict[str, Any]:
-        """Monta a tabela da competência.
+    def build_dashboard(self, *, competencia: str | None = None, visivel: Callable[[Any], bool] = lambda _: True) -> dict[str, Any]:
+        """Monta a tabela da competência, só com as filiais que ``visivel`` aceita.
 
         A parte pesada (ler as rotinas do mês, rotas da carga extra, pallets e
         frota) fica em cache por competência. As justificativas são aplicadas a
@@ -80,7 +80,7 @@ class JornadaMapasIndicadoresService:
         """
         comp = str(competencia or "").strip()
         base = self._base_pronta(comp)
-        rows = [dict(row) for row in base[0]]
+        rows = [dict(row) for row in base[0] if visivel(row["filial"])]
         return self._finalizar(comp, rows, list(base[1]))
 
     def aquecer(self, competencia: str) -> None:
@@ -266,6 +266,9 @@ class JornadaMapasIndicadoresService:
             occupation_justification = row.get("ocupacao_justificativa") or {}
             row["ocupacao_justificada"] = bool(str(occupation_justification.get("text") or "").strip())
         returned = sum(float(row.get("devolucao_caixas") or 0) for row in rows)
+        sem_cadastro = {(row["filial"], row["placa"]) for row in rows if row.get("pallets") is not None and row.get("placa") and row.get("capacidade_pallets") is None}
+        if sem_cadastro:
+            ocupacao_avisos = [*ocupacao_avisos, f"{len(sem_cadastro)} caminhão(ões) sem capacidade cadastrada na aba Caminhões."]
         vehicles = [
             row for row in rows
             if str(row.get("placa") or "").strip()
@@ -434,7 +437,6 @@ class JornadaMapasIndicadoresService:
             pallets = resultado.get("mapas") or {}
             avisos.extend(resultado.get("warnings") or [])
         frota = self.frota_service.lookup() if self.frota_service is not None else None
-        sem_cadastro: set[str] = set()
         for item in items:
             info = pallets.get((item["filial"], item["mapa"]))
             item["pallets"] = info["pallets"] if info else None
@@ -448,10 +450,6 @@ class JornadaMapasIndicadoresService:
                 if item["pallets"] is not None and item["capacidade_pallets"]
                 else None
             )
-            if info and item.get("placa") and not caminhao:
-                sem_cadastro.add(f"{item['filial']} {item['placa']}")
-        if sem_cadastro:
-            avisos.append(f"{len(sem_cadastro)} caminhão(ões) sem capacidade cadastrada na aba Caminhões.")
         return avisos
 
     @classmethod

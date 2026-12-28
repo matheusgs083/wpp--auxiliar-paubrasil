@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 import re
 from copy import deepcopy
 from datetime import datetime, timezone
@@ -8,6 +7,7 @@ from pathlib import Path
 from threading import RLock
 from typing import Any
 
+from bot_api.services.arquivo_json import ArquivoJson
 from bot_api.services.filial_labels import operacao, operacoes_da_liga
 
 
@@ -31,6 +31,9 @@ DEFAULT_PREMIOS: dict[str, list[float | str]] = {
     "ajudantes": [500, 400, 350, 300, 250, *[200] * 12, 150, 150, *[BRINDE] * 12],
 }
 MAX_POSICOES_PREMIADAS = 100
+# A partir daqui, o mês sem regra ou remuneração própria usa a do mês anterior mais recente.
+# Antes disso valia o padrão: os meses já apurados não podem mudar de resultado.
+HERANCA_DESDE = "2027-01"
 # Fallback quando a dRevendas ainda não carregou; a lista real vem de operacoes_da_liga().
 OPERATIONS = ("SOUSA", "ITAPORANGA", "PATOS", "SUME", "GUARABIRA", "BRUMADO", "BARRA", "CACULE")
 
@@ -44,13 +47,22 @@ class LigaEntregaRulesService:
 
     def __init__(self, storage_path: str | Path) -> None:
         self.storage_path = Path(storage_path)
+        self._arquivo = ArquivoJson(self.storage_path)
         self._lock = RLock()
 
     def all_rules(self, *, competencia: str | None = None) -> dict[str, dict[str, Any]]:
         clean_competencia = _competencia(competencia)
         with self._lock:
-            stored = (self._read().get("competencias", {}).get(clean_competencia) or {})
-            return {operation: _merge_rules(stored.get(operation)) for operation in liga_operations()}
+            por_mes = self._read().get("competencias") or {}
+        origens = {operation: _mes_de_origem(por_mes, clean_competencia, operation) for operation in liga_operations()}
+        return {operation: _merge_rules((por_mes.get(mes) or {}).get(operation)) for operation, mes in origens.items()}
+
+    def origem_das_regras(self, *, competencia: str) -> dict[str, str]:
+        """De que mês vêm as regras de cada operação; ``""`` é o padrão."""
+        clean_competencia = _competencia(competencia)
+        with self._lock:
+            por_mes = self._read().get("competencias") or {}
+        return {operation: _mes_de_origem(por_mes, clean_competencia, operation) for operation in liga_operations()}
 
     def rules_for(self, operation: str, *, competencia: str | None = None) -> dict[str, Any]:
         return self.all_rules(competencia=competencia).get(_operation(operation), deepcopy(DEFAULT_LIGA_RULES))
@@ -72,17 +84,32 @@ class LigaEntregaRulesService:
 
     def remuneracao_for(self, *, competencia: str, operation: str = "") -> dict[str, dict[str, float]]:
         """Valores da operação; enquanto ela não tiver os seus, valem os gerais do mês."""
+        return self._remuneracao_e_origem(competencia, operation)[0]
+
+    def origem_da_remuneracao(self, *, competencia: str, operation: str = "") -> str:
+        """De que mês vêm os valores; ``""`` é o padrão."""
+        return self._remuneracao_e_origem(competencia, operation)[1]
+
+    def _remuneracao_e_origem(self, competencia: str, operation: str) -> tuple[dict[str, dict[str, float]], str]:
         clean_competencia = _competencia(competencia)
         with self._lock:
             document = self._read()
-        proprio = (document.get("remuneracao_operacao", {}).get(clean_competencia) or {}).get(_operation(operation)) if operation else None
-        return _merge_remuneracao(proprio or document.get("remuneracao", {}).get(clean_competencia) or {})
+        gerais = document.get("remuneracao") or {}
+        proprias = document.get("remuneracao_operacao") or {}
+        chave = _operation(operation) if operation else ""
+        # Num mesmo mês, o valor da operação vem antes do geral.
+        por_mes = {mes: {chave: (proprias.get(mes) or {}).get(chave) or gerais.get(mes)} for mes in {*gerais, *proprias}}
+        origem = _mes_de_origem(por_mes, clean_competencia, chave)
+        return _merge_remuneracao((por_mes.get(origem) or {}).get(chave)), origem
 
     def remuneracao_pessoas_for(self, *, competencia: str) -> dict[str, dict[str, int]]:
         clean_competencia = _competencia(competencia)
         with self._lock:
-            stored = (self._read().get("remuneracao_pessoas", {}).get(clean_competencia) or {})
-        return _merge_remuneracao_pessoas(stored)
+            por_mes = self._read().get("remuneracao_pessoas") or {}
+        # Pessoa a pessoa: salvar uma operação não pode apagar o nível de quem é das outras.
+        codigos = {codigo for pessoas in por_mes.values() for codigo in pessoas or {}}
+        origens = {codigo: _mes_de_origem(por_mes, clean_competencia, codigo) for codigo in codigos}
+        return _merge_remuneracao_pessoas({codigo: por_mes[mes][codigo] for codigo, mes in origens.items() if mes})
 
     def remuneracao_audit_for(self, *, competencia: str) -> dict[str, str]:
         clean_competencia = _competencia(competencia)
@@ -133,17 +160,10 @@ class LigaEntregaRulesService:
         return {**tabela, "origem": clean_competencia}
 
     def _read(self) -> dict[str, Any]:
-        try:
-            data = json.loads(self.storage_path.read_text(encoding="utf-8"))
-            return data if isinstance(data, dict) else {"operations": {}}
-        except (OSError, ValueError):
-            return {"operations": {}}
+        return self._arquivo.ler()
 
     def _write(self, payload: dict[str, Any]) -> None:
-        self.storage_path.parent.mkdir(parents=True, exist_ok=True)
-        temp = self.storage_path.with_suffix(".tmp")
-        temp.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
-        temp.replace(self.storage_path)
+        self._arquivo.gravar(payload)
 
 
 def _operation(value: Any) -> str:
@@ -155,6 +175,14 @@ def _competencia(value: Any) -> str:
     if not re.fullmatch(r"\d{4}-(0[1-9]|1[0-2])", competencia):
         raise ValueError("Competência inválida. Use AAAA-MM.")
     return competencia
+
+
+def _mes_de_origem(por_mes: dict[str, Any], competencia: str, chave: str) -> str:
+    """O próprio mês, se tiver ``chave`` gravada; senão, o anterior mais recente que tiver."""
+    meses = [mes for mes, valores in por_mes.items() if mes <= competencia and (valores or {}).get(chave)]
+    if competencia in meses:
+        return competencia
+    return max(meses, default="") if competencia >= HERANCA_DESDE else ""
 
 
 def _merge_rules(value: Any) -> dict[str, Any]:

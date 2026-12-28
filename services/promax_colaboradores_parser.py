@@ -54,6 +54,8 @@ def ler_lista_promax(conteudo: bytes) -> ListaPromax:
     coluna_nome = "Nome Ajudante" if tipo == AJUDANTE else "Nome"
     leitor = csv.reader(io.StringIO(texto), delimiter=";")
     cabecalho = [coluna.strip() for coluna in next(leitor)]
+    if "Status" not in cabecalho:
+        raise ValueError("A lista do Promax veio sem a coluna Status; a lista anterior foi preservada.")
     colaboradores: list[ColaboradorPromax] = []
     avisos: list[str] = []
     ignorados = 0

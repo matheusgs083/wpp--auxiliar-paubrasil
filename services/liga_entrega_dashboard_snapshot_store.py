@@ -11,6 +11,10 @@ from psycopg.rows import dict_row
 SNAPSHOT_VERSION = 5
 
 
+class SnapshotIndisponivel(RuntimeError):
+    """O banco não respondeu. É diferente de não haver snapshot da competência."""
+
+
 class LigaEntregaDashboardSnapshotStore:
     """Persiste o resultado normalizado do painel da Liga no PostgreSQL.
 
@@ -79,7 +83,10 @@ class LigaEntregaDashboardSnapshotStore:
             return None
 
     def get_latest(self, *, competencia: str | None = None, period: str) -> tuple[str, dict[str, Any]] | None:
-        """Retorna o snapshot pronto sem recalcular a assinatura dos arquivos."""
+        """Snapshot pronto da competência, ou ``None`` se não existe.
+
+        Levanta ``SnapshotIndisponivel`` quando o banco não responde.
+        """
         try:
             with self._connect() as conn:
                 self._ensure_schema(conn)
@@ -104,8 +111,8 @@ class LigaEntregaDashboardSnapshotStore:
                 payload = self._payload_from_row(row)
                 if payload is not None:
                     return str(row["competencia"]), payload
-        except Exception:
-            return None
+        except Exception as exc:
+            raise SnapshotIndisponivel("O banco da Liga não respondeu. Tente de novo em instantes.") from exc
         return None
 
     def invalidate(self, *, competencia: str) -> None:

@@ -91,11 +91,12 @@
     .hero-title { margin: 0; font-weight: 800; line-height: 1.15; }
     .hero-subtitle { max-width: 76ch; margin: 0.28rem 0 0; color: #e9edf8; font-weight: 500; }
     .metric-grid, .usage-metric-grid, .recolha-dashboard-grid { display: grid; grid-template-columns: repeat(4, minmax(150px, 1fr)); gap: 0.65rem; margin-bottom: 0.75rem; }
-    .bi-efficiency-card { grid-column: span 2; min-width: 0; border: 1px solid rgba(148,163,184,.22); border-radius: var(--radius-md); background: linear-gradient(145deg, rgba(30,41,59,.92), rgba(15,23,42,.96)); }
+    .bi-efficiency-card { grid-column: span 2; min-width: 0; border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--surface-soft); }
+    body[data-theme="dark"] .bi-efficiency-card { border-color: rgba(148,163,184,.22); background: linear-gradient(145deg, rgba(30,41,59,.92), rgba(15,23,42,.96)); }
     .bi-efficiency-card .bi-metric { min-width: 0; padding: .25rem .25rem .1rem; }
     .bi-efficiency-card .bi-metric-title { min-height: 2.5rem; font-weight: 600; }
     .bi-efficiency-card .bi-metric-value { letter-spacing: -.03em; line-height: 1.1; }
-    .bi-efficiency-card .progress { background: rgba(226,232,240,.35); }
+    .bi-efficiency-card .progress { background: var(--line-strong); }
     @media (max-width: 1200px) { .bi-efficiency-card { grid-column: span 2; } }
     @media (max-width: 746px) { .bi-efficiency-card { grid-column: span 1; } .bi-efficiency-card .bi-metric-grid { grid-template-columns: 1fr !important; } }
     .metric, .usage-card, .recolha-dashboard-card { min-height: 78px; padding: 0.75rem; border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--surface-raised); box-shadow: var(--shadow-sm); }
@@ -256,6 +257,11 @@
     .btn-sm { min-height: 32px; }
     .btn-primary { --bs-btn-bg: var(--brand-700); --bs-btn-border-color: var(--brand-700); --bs-btn-hover-bg: #2b3f87; --bs-btn-hover-border-color: #2b3f87; }
     .btn-success { --bs-btn-bg: var(--success); --bs-btn-border-color: var(--success); }
+    /* O verde e o azul do escuro são claros: pedem letra escura. O amarelo padrão some no branco. */
+    body[data-theme="dark"] .btn-success { --bs-btn-color: #052e1f; --bs-btn-hover-color: #052e1f; --bs-btn-active-color: #052e1f; --bs-btn-disabled-color: #052e1f; }
+    body[data-theme="dark"] .text-bg-primary { color: #0f172a !important; }
+    body:not([data-theme="dark"]) .btn-outline-warning { --bs-btn-color: #92400e; --bs-btn-border-color: #b45309; }
+    body:not([data-theme="dark"]) .text-warning { color: #92400e !important; }
     .btn:focus-visible, .nav-link:focus-visible, .power-slicer-item:focus-visible, .form-check-input:focus-visible { outline: 2px solid var(--brand-600); outline-offset: 2px; box-shadow: 0 0 0 4px var(--focus); }
     .pill { display: inline-flex; align-items: center; gap: 0.35rem; padding: 0.34rem 0.62rem; border: 1px solid var(--line); border-radius: var(--radius-pill); color: var(--ink-700); background: var(--surface); font-size: var(--fs-sm); font-weight: 700; }
     .pill.ok { color: var(--success); background: var(--tone-ok-bg); border-color: rgba(4, 120, 87, 0.28); }
@@ -530,17 +536,20 @@
     .liga-ranking-table tbody tr.top-2 td:first-child { border-left: 3px solid #cbd5e1; }
     .liga-ranking-table tbody tr.top-3 td:first-child { border-left: 3px solid #fb923c; }
     .liga-rank { display: inline-grid; width: 2rem; height: 2rem; place-items: center; border: 1px solid var(--line-strong); border-radius: var(--radius-md); background: var(--soft-panel); color: var(--ink-700); font-size: var(--fs-xs); font-weight: 850; }
-    .liga-rank.top { border-color: transparent; border-radius: 50%; background: linear-gradient(135deg, #fcd34d, #b45309); color: #fff; box-shadow: 0 4px 12px rgba(180, 83, 9, 0.25); }
+    .liga-rank.top { border-color: transparent; border-radius: 50%; background: linear-gradient(135deg, #fcd34d, #e39a1c); color: #3b2300; box-shadow: 0 4px 12px rgba(180, 83, 9, 0.25); }
     .liga-person-name { color: var(--ink-900); font-weight: 850; text-decoration: none; letter-spacing: -0.01em; }
     .liga-person-meta { display: inline-flex; margin-left: 0.38rem; color: var(--ink-500); font-size: var(--fs-2xs); }
     .liga-kpi { display: inline-flex; min-width: 3.8rem; flex-direction: column; align-items: flex-end; gap: 0.12rem; }
     .liga-kpi small { color: var(--ink-500); font-size: var(--fs-2xs); }
-    .liga-kpi.good { color: #10b981; }
-    .liga-kpi.bad { color: #fb4c69; }
+    .liga-kpi.good { color: var(--success); }
+    .liga-kpi.bad { color: var(--danger); }
     .liga-score-wrap { display: inline-flex; align-items: center; gap: 0.55rem; }
     .liga-score-bar { width: 92px; height: 8px; overflow: hidden; border-radius: var(--radius-pill); background: var(--soft-panel); }
     .liga-score-bar i { display: block; height: 100%; border-radius: inherit; background: linear-gradient(90deg, #354b9c, #8ea0e6); }
     .liga-score-bar.gold i { background: linear-gradient(90deg, #b7791f, #fcd34d); }
     .liga-score { display: inline-flex; min-width: 3.3rem; justify-content: flex-end; color: var(--ink-900); font-weight: 850; }
-    .liga-prize { color: #34d399; font-weight: 850; }
-    .liga-prize.gift { color: #fbbf24; }
+    .liga-prize { color: var(--success); font-weight: 850; }
+    .liga-prize.gift { color: var(--warning); }
+    /* O amarelo e o verde do Bootstrap somem no fundo claro. */
+    #entregaPane .text-warning { color: var(--warning) !important; }
+    #entregaPane .text-success { color: var(--success) !important; }

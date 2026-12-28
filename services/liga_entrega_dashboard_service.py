@@ -5,6 +5,7 @@ import csv
 import hashlib
 import io
 import json
+import logging
 import math
 import re
 import threading
@@ -68,8 +69,10 @@ CANONICAL_STATUS = {
     "7431": "ferias", "7432": "desligado", "7470": "desligado", "7478": "desligado",
 }
 
-# Cadastro de motoristas que compõe a Liga. Mantém o denominador operacional
-# estável mesmo quando alguém não aparece no CSV do mês.
+logger = logging.getLogger(__name__)
+
+# Reserva da Liga (só Patos e Sumé): vale apenas numa instalação nova, sem cadastro e sem
+# equipe gravada. Nunca substitui a equipe do mês.
 CANONICAL_MOTORISTAS = {
     "6096": ("JOSIVALDO GOMES DE OLIVEIRA", "PATOS"), "7016": ("RONALDO DINIZ DOS SANTOS", "PATOS"),
     "7302": ("ADRIANO DINIZ PAULO", "PATOS"), "7351": ("LAIRES MENDES DE SOUSA", "PATOS"),
@@ -119,12 +122,14 @@ CANONICAL_ROSTER = set(CANONICAL_MOTORISTAS) | set(CANONICAL_AJUDANTES)
 def equipe_da_liga(
     competencia: str = "", status_service: Any | None = None,
 ) -> tuple[dict[str, tuple[str, str]], dict[str, tuple[str, str]]]:
-    """Equipe da competência; cadastro dinâmico só é a fonte antes do primeiro salvamento."""
+    """Equipe da competência: a do cadastro de colaboradores, que fica gravada mês a mês."""
     if status_service is not None and competencia and hasattr(status_service, "ensure_roster"):
-        motoristas_base, ajudantes_base = liga_entrega_roster.equipe(
-            CANONICAL_MOTORISTAS,
-            CANONICAL_AJUDANTES,
-        )
+        base_do_cadastro = liga_entrega_roster.do_cadastro()
+        if base_do_cadastro is None:
+            # Sem o cadastro não se sabe quem entrou ou saiu: vale a equipe já
+            # gravada, e nada é escrito por cima dela.
+            return _equipe_gravada(status_service, competencia) or (dict(CANONICAL_MOTORISTAS), dict(CANONICAL_AJUDANTES))
+        motoristas_base, ajudantes_base = base_do_cadastro
         # O Promax numera motoristas e ajudantes em listas separadas: o mesmo
         # código pode ser um motorista e um ajudante. Os dois ficam na mesma
         # entrada, com a lista de funções e o nome de cada uma.
@@ -135,17 +140,30 @@ def equipe_da_liga(
                 item["funcoes"].append(funcao)
                 item[f"nome_{funcao.lower()}"] = name
                 item[f"filial_{funcao.lower()}"] = filial
-        saved = status_service.sync_roster(competencia=competencia, membros=membros)
-        motoristas: dict[str, tuple[str, str]] = {}
-        ajudantes: dict[str, tuple[str, str]] = {}
-        for code, item in saved.items():
-            for funcao in roster_funcoes(item):
-                destino = motoristas if funcao == "MOTORISTA" else ajudantes
-                nome = item.get(f"nome_{funcao.lower()}") or item.get("nome")
-                filial = item.get(f"filial_{funcao.lower()}") or item.get("filial") or ""
-                destino[norm_code(code)] = (clean_name(nome), str(filial).strip().upper())
-        return motoristas, ajudantes
+        try:
+            saved = status_service.sync_roster(competencia=competencia, membros=membros)
+        except (OSError, ValueError) as exc:
+            logger.warning("Liga Entrega: não gravei a equipe de %s, usando a do cadastro: %s", competencia, exc)
+            return motoristas_base, ajudantes_base
+        return _separar_funcoes(saved)
     return liga_entrega_roster.equipe(CANONICAL_MOTORISTAS, CANONICAL_AJUDANTES)
+
+
+def _equipe_gravada(status_service: Any | None, competencia: str) -> tuple[dict[str, tuple[str, str]], dict[str, tuple[str, str]]] | None:
+    gravada = status_service.ultimo_roster(competencia) if hasattr(status_service, "ultimo_roster") else {}
+    return _separar_funcoes(gravada) if gravada else None
+
+
+def _separar_funcoes(gravada: dict[str, dict[str, Any]]) -> tuple[dict[str, tuple[str, str]], dict[str, tuple[str, str]]]:
+    motoristas: dict[str, tuple[str, str]] = {}
+    ajudantes: dict[str, tuple[str, str]] = {}
+    for code, item in gravada.items():
+        for funcao in roster_funcoes(item):
+            destino = motoristas if funcao == "MOTORISTA" else ajudantes
+            nome = item.get(f"nome_{funcao.lower()}") or item.get("nome")
+            filial = item.get(f"filial_{funcao.lower()}") or item.get("filial") or ""
+            destino[norm_code(code)] = (clean_name(nome), str(filial).strip().upper())
+    return motoristas, ajudantes
 
 
 def roster_funcoes(item: dict[str, Any]) -> list[str]:
@@ -251,7 +269,7 @@ class LigaEntregaDashboardService:
                             return refreshed[1]
                     return payload
             except Exception:
-                return _sql_snapshot_unavailable(selected_comp, period, "Nao foi possivel consultar o snapshot SQL da Liga.")
+                return {**_sql_snapshot_unavailable(selected_comp, period, "O banco não respondeu agora. Nada foi apagado: atualize em instantes."), "indisponivel": True}
 
         # O caminho normal nunca lê os arquivos. A exceção explícita é o
         # bootstrap one-shot, chamado somente pelo script de materialização
@@ -1161,7 +1179,11 @@ def refresh_snapshot_from_sql(snapshot_store: Any, expurgo_service: Any, compete
                     }
             # Quem entrou no cadastro depois do snapshot passa a jogar (mesmo sem rota no mês),
             # como faz o cálculo completo; quem saiu do cadastro volta a ser candidato.
-            equipe_motoristas, equipe_ajudantes = equipe_da_liga(competencia, status_service)
+            if liga_entrega_roster.do_cadastro() is None and _equipe_gravada(status_service, competencia) is None:
+                # Cadastro fora e nenhuma equipe gravada: fica quem já está no snapshot.
+                equipe_motoristas, equipe_ajudantes = _separar_funcoes(colab)
+            else:
+                equipe_motoristas, equipe_ajudantes = equipe_da_liga(competencia, status_service)
             equipe_codigos = set(equipe_motoristas) | set(equipe_ajudantes)
             for funcao_equipe, pessoas in (("MOTORISTA", equipe_motoristas), ("AJUDANTE", equipe_ajudantes)):
                 for code, (name, filial) in pessoas.items():

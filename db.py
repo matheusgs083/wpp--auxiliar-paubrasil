@@ -4,10 +4,21 @@ import atexit
 from threading import Lock
 from typing import Any
 
+from psycopg import Connection
+from psycopg.rows import tuple_row
 from psycopg_pool import ConnectionPool
 
 _POOL_LOCK = Lock()
 _POOLS: dict[tuple[str, int, int, int], ConnectionPool[Any]] = {}
+
+
+def _devolver_no_formato_padrao(conn: Connection[Any]) -> None:
+    """Desfaz o ``row_factory`` que alguma consulta trocou antes de a conexão voltar ao pool.
+
+    Todos os serviços dividem as mesmas conexões. Sem isto, quem pega a próxima e espera
+    tuplas recebe dicionários e lê o nome da coluna no lugar do valor.
+    """
+    conn.row_factory = tuple_row
 
 
 def get_connection_pool(
@@ -35,6 +46,7 @@ def get_connection_pool(
                 max_size=normalized_max_size,
                 open=True,
                 timeout=max(float(connect_timeout_seconds), 5.0),
+                reset=_devolver_no_formato_padrao,
                 kwargs={
                     "autocommit": False,
                     "connect_timeout": normalized_timeout,

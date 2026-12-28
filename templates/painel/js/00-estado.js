@@ -32,7 +32,7 @@
       return found ? found[2] : null;
     }
     function entregaGrupoOptions(selected = "") {
-      return ENTREGA_GRUPOS.map(([code, name]) => `<option value="${code}" ${selected === code ? "selected" : ""}>${name}</option>`).join("");
+      return entregaGruposLiberados().map(([code, name]) => `<option value="${code}" ${selected === code ? "selected" : ""}>${name}</option>`).join("");
     }
     // Aceita o código da operação (PATOS), o nome (Sumé) ou o número da filial (3).
     function entregaOperacaoNoGrupo(filial, grupo) {
@@ -42,12 +42,24 @@
       const key = /^\d+$/.test(raw) ? (ENTREGA_OPERACOES[Number(raw) - 1] || [""])[0] : entregaOperacaoChave(raw);
       return Boolean(key) && membros.some(code => key === code || key.includes(code));
     }
-    // Na Liga a pessoa só vê as operações marcadas no usuário dela.
+    // Na Entrega a pessoa só vê as operações marcadas no usuário dela.
     function ligaOperacaoLiberada(filial) {
       const liberadas = state.panel?.operacoes || [];
       if (state.panel?.mode !== "usuario" || state.panel?.isAdmin || liberadas.includes("*")) return true;
       const chave = entregaOperacaoChave(filial);
       return liberadas.some(codigo => (ENTREGA_OPERACOES[Number(codigo) - 1] || [""])[0] === chave);
+    }
+    function entregaGruposLiberados() {
+      return ENTREGA_GRUPOS.filter(([, , membros]) => membros.some(ligaOperacaoLiberada));
+    }
+    // Os filtros prontos da página também só oferecem as operações e os grupos da pessoa.
+    function entregaLimitarFiltros() {
+      const grupos = entregaGruposLiberados().map(([codigo]) => codigo);
+      document.querySelectorAll(".entrega-grupo-filtro").forEach(select => {
+        Array.from(select.options).forEach(option => { option.hidden = option.disabled = Boolean(option.value) && !grupos.includes(option.value); });
+        entregaAplicarGrupoNoSelect(document.getElementById(select.dataset.entregaGrupoPara || ""), select.value);
+      });
+      entregaAplicarGrupoNoSelect(E.entregaAcompanhamentoFilial, "");
     }
     function ligaGrupoDaOperacao(filial) {
       return (ENTREGA_GRUPOS.find(([codigo]) => entregaOperacaoNoGrupo(filial, codigo)) || ["", String(filial || "Sem operação")]);
@@ -56,7 +68,7 @@
     function entregaOperacaoOptionsDoGrupo(selected = "", grupo = "") {
       const membros = entregaGrupoMembros(grupo);
       const key = entregaOperacaoChave(selected);
-      return ENTREGA_OPERACOES.filter(([code]) => !membros || membros.includes(code))
+      return ENTREGA_OPERACOES.filter(([code]) => ligaOperacaoLiberada(code) && (!membros || membros.includes(code)))
         .map(([code, name]) => `<option value="${code}" ${key === code ? "selected" : ""}>${name}</option>`).join("");
     }
     // Esconde no select de operação as que ficam fora do grupo e limpa a escolha se ela saiu.
@@ -64,7 +76,7 @@
       if (!select) return;
       const membros = entregaGrupoMembros(grupo);
       Array.from(select.options).forEach(option => {
-        option.hidden = Boolean(membros && option.value && !membros.includes(option.value));
+        option.hidden = option.disabled = Boolean(option.value) && (!ligaOperacaoLiberada(option.value) || Boolean(membros && !membros.includes(option.value)));
       });
       if (select.value && membros && !membros.includes(select.value)) select.value = "";
     }

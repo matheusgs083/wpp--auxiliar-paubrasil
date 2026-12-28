@@ -1,12 +1,14 @@
 from __future__ import annotations
 
-import json
 import re
 from copy import deepcopy
 from datetime import datetime, timezone
 from pathlib import Path
 from threading import RLock
 from typing import Any
+
+from bot_api.services.arquivo_json import ArquivoJson
+from bot_api.services.liga_entrega_escopo import juntar_cadastro
 
 PLACA_PATTERN = re.compile(r"^[A-Z]{3}[0-9][A-Z0-9][0-9]{2}$")
 MAX_PALLETS = 100
@@ -22,6 +24,7 @@ class EntregaFrotaService:
 
     def __init__(self, storage_path: str | Path) -> None:
         self.storage_path = Path(storage_path)
+        self._arquivo = ArquivoJson(self.storage_path)
         self._lock = RLock()
 
     def list(self) -> dict[str, Any]:
@@ -34,13 +37,19 @@ class EntregaFrotaService:
             "updated_by": data.get("updated_by") or "",
         }
 
-    def replace(self, payload: dict[str, Any], *, actor: str = "") -> dict[str, Any]:
+    def replace(self, payload: dict[str, Any], *, actor: str = "", liberadas: set[str] | None = None) -> dict[str, Any]:
+        """Troca o cadastro; com ``liberadas``, só a parte dessas operações."""
         cleaned = {
             "caminhoes": _clean_caminhoes(payload.get("caminhoes")),
             "metas": _clean_metas(payload.get("metas")),
         }
-        record = {**cleaned, "updated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"), "updated_by": actor}
         with self._lock:
+            atual = self._read()
+            cleaned = {
+                "caminhoes": sorted(juntar_cadastro(atual.get("caminhoes"), cleaned["caminhoes"], liberadas), key=lambda item: (item["filial"], item["placa"])),
+                "metas": sorted(juntar_cadastro(atual.get("metas"), cleaned["metas"], liberadas), key=lambda item: item["filial"]),
+            }
+            record = {**cleaned, "updated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"), "updated_by": actor}
             self._write(record)
         return deepcopy(record)
 
@@ -49,17 +58,10 @@ class EntregaFrotaService:
         return FrotaLookup(self.list())
 
     def _read(self) -> dict[str, Any]:
-        try:
-            data = json.loads(self.storage_path.read_text(encoding="utf-8"))
-            return data if isinstance(data, dict) else {}
-        except (OSError, ValueError, TypeError):
-            return {}
+        return self._arquivo.ler()
 
-    def _write(self, data: dict[str, Any]) -> None:
-        self.storage_path.parent.mkdir(parents=True, exist_ok=True)
-        temporary = self.storage_path.with_suffix(".tmp")
-        temporary.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
-        temporary.replace(self.storage_path)
+    def _write(self, payload: dict[str, Any]) -> None:
+        self._arquivo.gravar(payload)
 
 
 class FrotaLookup:

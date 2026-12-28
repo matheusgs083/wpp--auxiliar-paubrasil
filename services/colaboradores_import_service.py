@@ -10,6 +10,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
+import logging
 from typing import Any
 
 from bot_api.services.caju_planilha_parser import ler_planilha_caju
@@ -17,6 +18,8 @@ from bot_api.services.colaboradores_service import ColaboradoresService
 from bot_api.services.filial_labels import FILIAL_LABELS, filial_do_nome_arquivo
 from bot_api.services import liga_entrega_roster
 from bot_api.services.promax_colaboradores_parser import AJUDANTE, MOTORISTA, ler_lista_promax, tipo_da_lista
+
+logger = logging.getLogger(__name__)
 
 ROTULO_TIPO = {MOTORISTA: "motoristas (01.20.01.47)", AJUDANTE: "ajudantes (01.20.01.48)"}
 
@@ -79,18 +82,31 @@ def importar_arquivos(
     tipo_esperado: str | None = None,
     rotulos: Mapping[str, str] | None = None,
     actor: str = "",
+    aceitar_queda: bool = False,
 ) -> dict[str, Any]:
-    """Importa cada arquivo na filial do nome dele. Recusa o lote inteiro se algum não serve."""
+    """Importa cada arquivo na filial do nome dele.
+
+    Arquivo que não é a lista certa recusa o lote inteiro. Lista incompleta recusa só ela:
+    as outras operações entram e o erro diz qual ficou como estava.
+    """
     rotulos = rotulos if rotulos is not None else FILIAL_LABELS
     problemas = [p for nome, conteudo in arquivos.items() if (p := problema_do_arquivo(nome, conteudo, tipo_esperado=tipo_esperado, rotulos=rotulos))]
     if problemas:
         raise ValueError(" ".join(problemas))
     resultados = []
-    for nome, conteudo in sorted(arquivos.items()):
-        lista = ler_lista_promax(conteudo)
-        filial = filial_do_nome_arquivo(nome, rotulos)
-        resultados.append(service.importar_promax(filial=filial, lista=lista, origem=nome, actor=actor))
-    liga_entrega_roster.esquecer()
+    recusados = []
+    try:
+        for nome, conteudo in sorted(arquivos.items()):
+            try:
+                lista = ler_lista_promax(conteudo)
+                filial = filial_do_nome_arquivo(nome, rotulos)
+                resultados.append(service.importar_promax(filial=filial, lista=lista, origem=nome, actor=actor, aceitar_queda=aceitar_queda))
+            except ValueError as exc:
+                recusados.append(f"{nome}: {exc}")
+    finally:
+        liga_entrega_roster.esquecer()
+    if recusados:
+        raise ValueError(" ".join([*recusados, f"Os outros {len(resultados)} arquivo(s) foram importados." if resultados else ""]).strip())
     return {
         "arquivos": len(resultados),
         "rows": sum(r["rows"] for r in resultados),
@@ -137,8 +153,34 @@ class ColaboradoresPromaxImportService:
                 continue
         return ResumoColaboradores(self.dataset_name, self.label, len(arquivos), linhas, sorted(arquivos))
 
+    def latest_status(self) -> dict[str, Any] | None:
+        """Situação para o cartão da aba Relatórios, venha a lista do robô ou da tela."""
+        try:
+            listas = self.service.situacao_das_listas(self.tipo)
+        except Exception as exc:  # noqa: BLE001 - uma falha aqui não pode derrubar os outros cartões
+            logger.warning("Não consegui consultar a base de colaboradores: %s", exc)
+            return {"indisponivel": True}
+        if not listas:
+            return None
+        rotulos = self._rotulos()
+        com_lista = {item["filial"] for item in listas}
+        ultima = max(item["importado_em"] for item in listas)
+        return {
+            "batch_id": "",
+            "source_file": "",
+            "reference_date": ultima.isoformat(),
+            "imported_at": ultima.isoformat(),
+            "total_rows": sum(item["total"] for item in listas),
+            "ativos": sum(item["ativos"] for item in listas),
+            "operacoes": [
+                {"nome": str(rotulos.get(item["filial"], f"Filial {item['filial']}")), "ativos": item["ativos"], "importado_em": item["importado_em"].isoformat()}
+                for item in sorted(listas, key=lambda item: item["filial"].zfill(4))
+            ],
+            "sem_lista": [str(nome) for codigo, nome in rotulos.items() if str(codigo) not in com_lista],
+        }
+
     def import_source(self, source_path: str | Path, reference_date: date | None = None) -> dict[str, Any]:
-        return importar_arquivos(self.service, _ler_pasta(source_path), tipo_esperado=self.tipo, rotulos=self._rotulos(), actor="relatorios")
+        return importar_arquivos(self.service, _ler_pasta(source_path), tipo_esperado=self.tipo, rotulos=self._rotulos(), actor="relatorios", aceitar_queda=True)
 
 
 def _ler_pasta(source_path: str | Path, extensao: str = ".csv") -> dict[str, bytes]:
@@ -223,6 +265,17 @@ class ColaboradoresCajuImportService:
             except ValueError:
                 continue
         return ResumoColaboradores(self.dataset_name, self.label, len(arquivos), linhas, sorted(arquivos))
+
+    def latest_status(self) -> dict[str, Any] | None:
+        """A planilha não deixa registro próprio: mostra o que ela alimenta, quem recebe alimentação."""
+        try:
+            recebem = [item for item in self.service.listar(somente_ativos=True) if item["recebe_alimentacao"]]
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("Não consegui consultar a base de colaboradores: %s", exc)
+            return {"indisponivel": True}
+        if not recebem:
+            return None
+        return {"batch_id": "", "source_file": "", "reference_date": "", "imported_at": "", "total_rows": len(recebem), "recebem_alimentacao": len(recebem), "sem_matricula": sum(not item["matricula_ponto"] for item in recebem)}
 
     def import_source(self, source_path: str | Path, reference_date: date | None = None) -> dict[str, Any]:
         return importar_planilhas_caju(self.service, _ler_pasta(source_path, extensao=".xlsx"), rotulos=self._rotulos(), actor="relatorios")

@@ -22,6 +22,7 @@ GRUPOS_DA_LIGA: tuple[tuple[str, str, tuple[str, ...]], ...] = (
     ("BAHIA", "Bahia (Brumado, Barra e Caculé)", ("6", "7", "8")),
 )
 _GRUPO_DA_FILIAL = {filial: codigo for codigo, _, filiais in GRUPOS_DA_LIGA for filial in filiais}
+SEM_OPERACAO = "Seu usuário está sem operação marcada. Peça ao administrador para marcar as suas operações."
 _NOMES = {codigo: nome for codigo, nome, _ in GRUPOS_DA_LIGA}
 _ORDEM = {codigo: ordem for ordem, (codigo, _, _) in enumerate(GRUPOS_DA_LIGA)}
 
@@ -145,8 +146,82 @@ def recortar_dashboard(
         novo["summary"] = {**(payload.get("summary") or {}), **{campo: total[campo] for campo in ("rotas", "motoristas", "motoristas_ativos", "motoristas_elegiveis", "ajudantes", "devolucoes", "devolucoes_expurgadas", "expurgos")}}
         novo["operacao"] = {**total, "filiais": {op: dados for op, dados in ((payload.get("operacao") or {}).get("filiais") or {}).items() if operacao_liberada(op, liberadas)}}
         if not liberadas:
-            novo["warnings"] = ["Seu usuário está sem operação marcada. Peça ao administrador para marcar as suas operações."]
+            novo["warnings"] = [SEM_OPERACAO]
     return novo
+
+
+def _das_operacoes(itens: Iterable[Any] | None, liberadas: set[str] | None) -> list[dict[str, Any]]:
+    return [item for item in itens or [] if isinstance(item, dict) and operacao_liberada(item.get("filial"), liberadas)]
+
+
+def _avisos(payload: Mapping[str, Any], liberadas: set[str], linhas: list[Any]) -> list[str]:
+    if not liberadas:
+        return [SEM_OPERACAO]
+    return list(payload.get("warnings") or []) if linhas or not payload.get("warnings") else ["Nada para as suas operações nesta competência."]
+
+
+def recortar_indicadores(payload: dict[str, Any], liberadas: set[str] | None) -> dict[str, Any]:
+    """Cartões do 17.06 (uma linha por revenda)."""
+    if liberadas is None:
+        return payload
+    filiais = _das_operacoes(payload.get("branches"), liberadas)
+    # Os avisos do 17.06 citam outras revendas pelo nome: só ficam os de quem não tem operação.
+    return {**payload, "branches": filiais, "summary": {**payload["summary"], "branches": len(filiais)}, "warnings": [] if filiais else _avisos(payload, liberadas, filiais)}
+
+
+def recortar_mapas_mensais(payload: dict[str, Any], liberadas: set[str] | None) -> dict[str, Any]:
+    if liberadas is None:
+        return payload
+    linhas = _das_operacoes(payload.get("rows"), liberadas)
+    cidades = {linha["cidade"] for linha in linhas if linha["cidade"] != "Não informada"}
+    return {**payload, "rows": linhas, "summary": {**payload["summary"], "mapas": len(linhas), "cidades": len(cidades)}, "warnings": _avisos(payload, liberadas, linhas)}
+
+
+def recortar_mapas_operacionais(payload: dict[str, Any], liberadas: set[str] | None, *, resumir: Callable[[list[dict[str, Any]]], dict[str, Any]]) -> dict[str, Any]:
+    """Fechamento: refaz a soma de cada dia só com os mapas da pessoa."""
+    if liberadas is None:
+        return payload
+    dias = [{"data": dia["data"], "summary": resumir(mapas), "maps": mapas} for dia in payload.get("days") or [] if (mapas := _das_operacoes(dia.get("maps"), liberadas))]
+    todos = [mapa for dia in dias for mapa in dia["maps"]]
+    return {**payload, "days": dias, "summary": {**payload["summary"], **resumir(todos), "dias": len(dias)}, "warnings": _avisos(payload, liberadas, dias)}
+
+
+def recortar_devolucoes(payload: dict[str, Any], liberadas: set[str] | None) -> dict[str, Any]:
+    if liberadas is None:
+        return payload
+    filiais = {op: base for op, base in payload["bases_entrega"]["filiais"].items() if operacao_liberada(op, liberadas)}
+    geral = {campo: sum(base[campo] for base in filiais.values()) for campo in payload["bases_entrega"]["geral"]}
+    cadastros = payload.get("cadastros") or {}
+    return {
+        **payload,
+        "rows": _das_operacoes(payload.get("rows"), liberadas),
+        "bases_entrega": {"geral": geral, "filiais": filiais},
+        # Nome cadastrado sem filial vale para todas, então continua aparecendo.
+        "cadastros": recortar_cadastros(cadastros, liberadas, com_gerais=True),
+    }
+
+
+def recortar_cadastros(cadastros: Mapping[str, Any], liberadas: set[str] | None, *, com_gerais: bool = False) -> dict[str, Any]:
+    """Listas de cadastro da Entrega (setores, gerentes, caminhões, metas e operações)."""
+    if liberadas is None:
+        return dict(cadastros)
+
+    def visivel(item: Mapping[str, Any]) -> bool:
+        # A lista de operações do catálogo não tem ``filial``: o código dela é o da própria operação.
+        filial = item["filial"] if "filial" in item else item.get("codigo")
+        return operacao_liberada(filial, liberadas) or (com_gerais and not filial)
+
+    return {campo: [item for item in valor if visivel(item)] if isinstance(valor, list) else valor for campo, valor in cadastros.items()}
+
+
+def juntar_cadastro(atual: Iterable[dict[str, Any]] | None, novo: list[dict[str, Any]], liberadas: set[str] | None) -> list[dict[str, Any]]:
+    """O que a pessoa salvou, mais o que é das outras operações, que ela nem recebeu na tela."""
+    if liberadas is None:
+        return novo
+    dos_outros = [item for item in atual or [] if not operacao_liberada(item.get("filial"), liberadas)]
+    if any(not operacao_liberada(item.get("filial"), liberadas) and item not in dos_outros for item in novo):
+        raise HTTPException(status_code=403, detail="O cadastro tem uma operação fora do seu acesso.")
+    return dos_outros + _das_operacoes(novo, liberadas)
 
 
 def filtrar_rankings(payload: Mapping[str, Any], *, grupo: str = "", operacao: str = "") -> dict[str, Any]:

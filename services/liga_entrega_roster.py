@@ -1,8 +1,8 @@
 """Quem joga a Liga Entrega: motoristas e ajudantes ativos do cadastro de colaboradores.
 
 A Liga identifica a pessoa pelo código do Promax e pela função. Entra todo mundo que está
-ativo no cadastro com código do Promax. Enquanto o cadastro não estiver disponível (banco
-fora ou cadastro vazio), vale a lista de reserva que a Liga sempre usou.
+ativo no cadastro com código do Promax. Se o cadastro não responder (banco fora) ou voltar
+vazio, vale a última equipe lida dele. A lista de reserva só entra quando não há nenhuma.
 
 A fonte é registrada uma vez na subida do app (``definir_fonte``), como a dRevendas em
 ``filial_labels``; as funções da Liga que não recebem serviços leem daqui.
@@ -35,7 +35,7 @@ _BASE_CHAVE = 1_000_000
 _VALIDADE_SEGUNDOS = 60.0
 _trava = threading.Lock()
 _fonte: Callable[[], Iterable[Mapping[str, Any]]] | None = None
-_guardado: tuple[float, tuple[Equipe, Equipe] | None] = (0.0, None)
+_guardado: tuple[float, tuple[Equipe, Equipe] | None] = (float("-inf"), None)  # (quando vence, última equipe boa)
 
 
 def definir_fonte(listar: Callable[[], Iterable[Mapping[str, Any]]] | None) -> None:
@@ -43,14 +43,17 @@ def definir_fonte(listar: Callable[[], Iterable[Mapping[str, Any]]] | None) -> N
     global _fonte, _guardado
     with _trava:
         _fonte = listar
-        _guardado = (0.0, None)
+        _guardado = (float("-inf"), None)
 
 
 def esquecer() -> None:
-    """Relê o cadastro na próxima consulta (depois de editar alguém)."""
+    """Relê o cadastro na próxima consulta (depois de editar alguém).
+
+    A última equipe continua guardada: se a releitura falhar, é ela que vale.
+    """
     global _guardado
     with _trava:
-        _guardado = (0.0, None)
+        _guardado = (float("-inf"), _guardado[1])
 
 
 def _operacao(filial: Any) -> str:
@@ -94,26 +97,37 @@ def montar_equipe(linhas: Iterable[Mapping[str, Any]]) -> tuple[Equipe, Equipe]:
     return motoristas, ajudantes
 
 
-def equipe(reserva_motoristas: Equipe, reserva_ajudantes: Equipe) -> tuple[Equipe, Equipe]:
-    """(motoristas, ajudantes) do cadastro; a reserva quando o cadastro não responde."""
+def do_cadastro() -> tuple[Equipe, Equipe] | None:
+    """(motoristas, ajudantes) do cadastro; ``None`` se ele não respondeu nenhuma vez.
+
+    ``None`` quer dizer "não sei quem é a equipe", nunca "a equipe está vazia": quem recebe
+    não pode apagar nem substituir a equipe que já estiver gravada.
+    """
     global _guardado
     agora = time.monotonic()
     with _trava:
-        momento, valor = _guardado
+        vence, valor = _guardado
         fonte = _fonte
-    if valor is not None and agora - momento < _VALIDADE_SEGUNDOS:
+    if valor is not None and agora < vence:
         return valor
-    if fonte is not None:
-        try:
-            montada = montar_equipe(fonte())
-        except Exception as exc:  # noqa: BLE001 - banco fora não pode derrubar a Liga
-            logger.warning("Liga Entrega: cadastro de colaboradores indisponível, usando a lista de reserva: %s", exc)
-        else:
-            if montada[0] or montada[1]:
-                with _trava:
-                    _guardado = (agora, montada)
-                return montada
-    return dict(reserva_motoristas), dict(reserva_ajudantes)
+    if fonte is None:
+        return None
+    try:
+        montada = montar_equipe(fonte())
+    except Exception as exc:  # noqa: BLE001 - banco fora não pode derrubar a Liga
+        logger.warning("Liga Entrega: cadastro de colaboradores indisponível, mantendo a última equipe: %s", exc)
+        return valor
+    if not (montada[0] or montada[1]):
+        logger.warning("Liga Entrega: o cadastro de colaboradores voltou vazio, mantendo a última equipe.")
+        return valor
+    with _trava:
+        _guardado = (agora + _VALIDADE_SEGUNDOS, montada)
+    return montada
+
+
+def equipe(reserva_motoristas: Equipe, reserva_ajudantes: Equipe) -> tuple[Equipe, Equipe]:
+    """A equipe do cadastro, ou a reserva se ele nunca respondeu."""
+    return do_cadastro() or (dict(reserva_motoristas), dict(reserva_ajudantes))
 
 
 def assinatura(motoristas: Equipe, ajudantes: Equipe) -> str:

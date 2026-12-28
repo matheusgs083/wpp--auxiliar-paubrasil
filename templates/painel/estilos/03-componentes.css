@@ -368,7 +368,7 @@
     .armazem-routine-tabs { border-bottom: 1px solid var(--line); padding-bottom: .65rem; }
     .armazem-routine-tabs .nav-link { cursor: pointer; border: 1px solid transparent; color: var(--ink-700); transition: color .2s ease, background-color .2s ease, border-color .2s ease; }
     .armazem-routine-tabs .nav-link:hover { color: var(--brand-700); background: var(--surface-soft); }
-    .armazem-routine-tabs .nav-link.active { color: var(--brand-700); background: color-mix(in srgb, var(--brand-600) 10%, var(--surface)); border-color: color-mix(in srgb, var(--brand-600) 35%, var(--line)); }
+    .nav-pills.armazem-routine-tabs .nav-link.active { color: var(--brand-700); background: color-mix(in srgb, var(--brand-600) 10%, var(--surface)); border-color: color-mix(in srgb, var(--brand-600) 35%, var(--line)); }
     .armazem-status-strip { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .6rem; margin-top: .85rem; }
     .armazem-status-card { min-height: 70px; padding: .7rem .8rem; border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--surface); }
     .armazem-status-card .label { display: block; color: var(--ink-500); font-size: var(--fs-2xs); font-weight: 800; letter-spacing: .05em; text-transform: uppercase; }

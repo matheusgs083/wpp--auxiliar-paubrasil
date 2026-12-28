@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 from copy import deepcopy
 from datetime import datetime, timezone
 from pathlib import Path
@@ -9,6 +8,9 @@ from typing import Any
 
 from psycopg import sql
 from psycopg.rows import dict_row
+
+from bot_api.services.arquivo_json import ArquivoJson
+from bot_api.services.liga_entrega_escopo import juntar_cadastro
 
 
 # Contingência para quando a dRevendas ainda não tiver sido importada no SQL.
@@ -24,6 +26,7 @@ class DevolucoesCadastrosService:
 
     def __init__(self, storage_path: str | Path) -> None:
         self.storage_path = Path(storage_path)
+        self._arquivo = ArquivoJson(self.storage_path)
         self._lock = RLock()
 
     def list(self) -> dict[str, list[dict[str, str]]]:
@@ -31,24 +34,20 @@ class DevolucoesCadastrosService:
             data = self._read()
         return {key: deepcopy(data.get(key) or []) for key in ("setores", "gerentes")}
 
-    def replace(self, payload: dict[str, Any], *, actor: str = "") -> dict[str, list[dict[str, str]]]:
+    def replace(self, payload: dict[str, Any], *, actor: str = "", liberadas: set[str] | None = None) -> dict[str, list[dict[str, str]]]:
+        """Troca os nomes; com ``liberadas``, só os dessas operações."""
         cleaned = {key: _clean_entries(payload.get(key)) for key in ("setores", "gerentes")}
         with self._lock:
+            atual = self._read()
+            cleaned = {key: sorted(juntar_cadastro(atual.get(key), itens, liberadas), key=lambda item: (item["filial"], item["codigo"])) for key, itens in cleaned.items()}
             self._write({**cleaned, "updated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"), "updated_by": actor})
         return cleaned
 
     def _read(self) -> dict[str, Any]:
-        try:
-            data = json.loads(self.storage_path.read_text(encoding="utf-8"))
-            return data if isinstance(data, dict) else {}
-        except (OSError, ValueError, TypeError):
-            return {}
+        return self._arquivo.ler()
 
-    def _write(self, data: dict[str, Any]) -> None:
-        self.storage_path.parent.mkdir(parents=True, exist_ok=True)
-        temporary = self.storage_path.with_suffix(".tmp")
-        temporary.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
-        temporary.replace(self.storage_path)
+    def _write(self, payload: dict[str, Any]) -> None:
+        self._arquivo.gravar(payload)
 
 
 def _clean_entries(value: Any) -> list[dict[str, str]]:
