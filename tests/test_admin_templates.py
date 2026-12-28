@@ -147,3 +147,15 @@ def test_login_busca_as_fotos_num_css_guardado_em_cache(tmp_path: Path) -> None:
     v1 = outro.load_login_html()
     fotos.write_text(":root{--a:2}", encoding="utf-8")
     assert outro.load_login_html() != v1
+
+
+def test_menu_do_vendedor_tem_link_externo_para_o_sistema_armazem() -> None:
+    html = montar_template(TEMPLATES / "admin_import_panel.html")
+
+    item = html.split('id="sistemaArmazemItem"', 1)[1].split("</li>", 1)[0]
+    assert 'data-grupo="vendedor"' in item
+    assert 'href="https://armazem.paubrasilsistemas.com.br/"' in item
+    assert 'target="_blank"' in item
+    # Não é aba do painel: com nav-link o Bootstrap tentaria abrir o endereço como tela.
+    assert 'class="nav-link"' not in item
+    assert "data-admin-page-link" not in item

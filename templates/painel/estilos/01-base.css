@@ -158,14 +158,15 @@
     .panel-card > header, .dataset-head, .recolha-operation-head { border-bottom: 1px solid var(--line); background: var(--surface-soft); }
     .panel-card h2, .panel-card h3 { color: var(--ink-900); }
     .nav-pills { --bs-nav-pills-border-radius: var(--radius-sm); }
-    .nav-pills .nav-link { min-height: 38px; color: var(--ink-700); border: 1px solid transparent; font-weight: 700; transition: background-color 0.18s ease, color 0.18s ease, border-color 0.18s ease; }
-    .nav-pills .nav-link:hover { color: var(--brand-700); border-color: var(--line); background: var(--surface-soft); }
+    .nav-pills .nav-link, .nav-pills .nav-link-externo { min-height: 38px; color: var(--ink-700); border: 1px solid transparent; font-weight: 700; transition: background-color 0.18s ease, color 0.18s ease, border-color 0.18s ease; }
+    .nav-pills .nav-link:hover, .nav-pills .nav-link-externo:hover { color: var(--brand-700); border-color: var(--line); background: var(--surface-soft); }
     .nav-pills .nav-link.active { color: #fff; background: var(--brand-700); border-color: var(--brand-700); }
     /* Navegação principal: uma linha fina; se não couber, rola na horizontal. */
     .admin-tabs-card { padding: 0.25rem; }
     #adminTabs { display: flex; flex-wrap: nowrap; gap: 0.25rem; overflow-x: auto; scrollbar-width: thin; }
     #adminTabs .nav-item { flex: 0 0 auto; }
-    #adminTabs .nav-link { min-height: 32px; padding: 0.3rem 0.7rem; font-size: var(--fs-sm); white-space: nowrap; }
+    #adminTabs .nav-link, #adminTabs .nav-link-externo { min-height: 32px; padding: 0.3rem 0.7rem; font-size: var(--fs-sm); white-space: nowrap; }
+    #adminTabs .nav-link-externo { display: block; border-radius: var(--bs-nav-pills-border-radius); text-decoration: none; }
     /* Grupos de abas: a primeira linha escolhe a área, a segunda mostra só as abas dela. */
     .panel-groups { display: flex; flex-wrap: wrap; gap: 0.25rem; padding-bottom: 0.25rem; margin-bottom: 0.25rem; border-bottom: 1px solid var(--line); }
     .panel-groups[hidden] { display: none; }
@@ -216,6 +217,8 @@
       .nav-celular-grupo + .nav-celular-grupo { margin: 0; padding-left: .3rem; border-left: 1px solid var(--line); }
       .nav-celular-titulo { display: none; }
       .nav-celular-link { flex-direction: column; justify-content: center; gap: .12rem; min-width: 4.4rem; min-height: 52px; padding: .25rem .35rem; font-size: .7rem; line-height: 1.15; text-align: center; white-space: nowrap; }
+      /* Com o link do Sistema Armazém são 6 itens: o rótulo quebra em duas linhas para caber sem rolar. */
+      #navCelularLista:has(.nav-celular-externo) .nav-celular-link { flex: 1 1 0; min-width: min-content; padding-inline: .15rem; white-space: normal; }
       .nav-celular-link i { font-size: 1.15rem; }
       button.nav-celular-link { border: 0; background: transparent; }
       #pedidosPane .pedido-send-bar { bottom: calc(4.5rem + env(safe-area-inset-bottom)); }
@@ -262,7 +265,7 @@
     body[data-theme="dark"] .text-bg-primary { color: #0f172a !important; }
     body:not([data-theme="dark"]) .btn-outline-warning { --bs-btn-color: #92400e; --bs-btn-border-color: #b45309; }
     body:not([data-theme="dark"]) .text-warning { color: #92400e !important; }
-    .btn:focus-visible, .nav-link:focus-visible, .power-slicer-item:focus-visible, .form-check-input:focus-visible { outline: 2px solid var(--brand-600); outline-offset: 2px; box-shadow: 0 0 0 4px var(--focus); }
+    .btn:focus-visible, .nav-link:focus-visible, .nav-link-externo:focus-visible, .power-slicer-item:focus-visible, .form-check-input:focus-visible { outline: 2px solid var(--brand-600); outline-offset: 2px; box-shadow: 0 0 0 4px var(--focus); }
     .pill { display: inline-flex; align-items: center; gap: 0.35rem; padding: 0.34rem 0.62rem; border: 1px solid var(--line); border-radius: var(--radius-pill); color: var(--ink-700); background: var(--surface); font-size: var(--fs-sm); font-weight: 700; }
     .pill.ok { color: var(--success); background: var(--tone-ok-bg); border-color: rgba(4, 120, 87, 0.28); }
     .pill.warn { color: var(--warning); background: var(--tone-warn-bg); border-color: rgba(180, 83, 9, 0.28); }
