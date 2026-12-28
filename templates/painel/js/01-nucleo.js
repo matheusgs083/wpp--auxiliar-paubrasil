@@ -1437,6 +1437,15 @@
       if (tab && tab.parentElement) tab.parentElement.style.display = visible ? "" : "none";
     }
 
+    // Link externo (não é aba): aparece para quem tem alguma tela do grupo Vendedor.
+    function atualizarLinkSistemaArmazem() {
+      const link = document.getElementById("sistemaArmazemItem");
+      if (!link) return;
+      const temTela = Array.from(document.querySelectorAll('#adminTabs > .nav-item[data-grupo="vendedor"]'))
+        .some(item => item !== link && abaLiberada(item));
+      link.style.display = temTela ? "" : "none";
+    }
+
     function applySimplePanelMode() {
       document.body.classList.toggle("panel-simple-mode", isConferenciaOnlyPanelUser());
     }
@@ -1512,6 +1521,7 @@
       setPanelTabVisible("conferenciaTab", Boolean(state.panel && state.panel.canConferencia) && !isCritica);
       setPanelTabVisible("protestosTab", Boolean(state.panel && state.panel.canProtestos) && !isCritica);
       setPanelTabVisible("giroRecolhaTab", Boolean(state.panel && state.panel.canViewGiro));
+      atualizarLinkSistemaArmazem();
       applySimplePanelMode();
       // Quem tem a Rota Financeira começa por ela (só na primeira carga e só na raiz /;
       // um endereço direto como /clientes continua abrindo a aba pedida).

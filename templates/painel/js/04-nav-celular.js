@@ -24,9 +24,11 @@
         categorias.appendChild(categoria);
         if (grupo !== grupoAtual) return;
         itens.forEach(item => {
-          const aba = item.querySelector(".nav-link"); if (!aba) return;
+          const aba = item.querySelector(".nav-link, .nav-link-externo"); if (!aba) return;
           const link = document.createElement("a"); link.className = "nav-celular-link";
-          link.href = aba.getAttribute("href") || "#"; link.dataset.aba = aba.id;
+          link.href = aba.getAttribute("href") || "#";
+          if (aba.classList.contains("nav-link-externo")) { link.classList.add("nav-celular-externo"); link.target = aba.target; link.rel = aba.rel; }
+          else link.dataset.aba = aba.id;
           const icone = aba.querySelector("i.bi");
           if (icone) { const copia = icone.cloneNode(true); copia.classList.remove("me-1"); copia.setAttribute("aria-hidden", "true"); link.appendChild(copia); }
           const rotulo = document.createElement("span"); rotulo.textContent = aba.textContent.trim(); link.appendChild(rotulo);
