@@ -24,6 +24,7 @@ try:
         ensure_dataset_state_table,
         prune_import_batches,
         resolve_effective_import_batch_id,
+        view_ja_aponta_para_o_lote,
     )
 except ModuleNotFoundError:
     from bot_api.services.report_csv_validation import (
@@ -36,6 +37,7 @@ except ModuleNotFoundError:
         ensure_dataset_state_table,
         prune_import_batches,
         resolve_effective_import_batch_id,
+        view_ja_aponta_para_o_lote,
     )
 
 from bot_api.commercial_scope import normalize_numeric_code
@@ -343,6 +345,10 @@ def ensure_dsetores_schema(conn: psycopg.Connection[Any], schema: str) -> None:
         )
         ensure_dataset_state_table(conn, normalized_schema)
         active_batch_id = resolve_effective_import_batch_id(conn, normalized_schema, "dsetores", activate_if_missing=True)
+        # Clientes e giro tambem passam por aqui: sem mudanca de lote, nao ha por
+        # que travar a view de quem esta consultando o painel.
+        if view_ja_aponta_para_o_lote(conn, normalized_schema, "dsetores_latest", active_batch_id):
+            return
         where_clause = (
             sql.SQL("s.batch_id = {}").format(sql.Literal(active_batch_id))
             if active_batch_id is not None

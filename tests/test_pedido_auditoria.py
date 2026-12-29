@@ -70,7 +70,25 @@ class AuditoriaTest(unittest.TestCase):
         ]
         dados = self._auditoria([job for job, _ in casos])
         self.assertEqual([r["situacao"] for r in dados["rows"]], [esperado for _, esperado in casos])
-        self.assertEqual(dados["rows"][8]["erro"], "03.01.04" if casos[8][0]["result"] else "Login recusado")
+        self.assertEqual(dados["rows"][8]["erro"], "O robô não conseguiu entrar no Promax. O pedido não foi digitado.")
+
+    def test_promax_fora_do_ar(self):
+        queda = "Sem resposta do Promax em http://paubrasil.promaxcloud.com.br/pw/cgi-bin/PP00100.exe: <urlopen error [WinError 10060] Uma tentativa de conexão falhou>"
+        def ver(job):
+            job["created_by"] = "adm"
+            client = self._client([job])
+            fila = client.get("/api/admin/pedidos/jobs").json()["jobs"][0]
+            return client.get("/api/admin/pedidos/gerencial/auditoria/job2").json()["pedido"], fila
+        # Caiu antes de começar o pedido: não digitou nada, pode enviar de novo.
+        pedido, fila = ver(_job(2, "failed", result={"message": f"Falha na 03.01.04: {queda}", "metadata": {"pedidos": []}}))
+        self.assertEqual((pedido["situacao"], pedido["erro"], pedido["orientacao"]), ("falhou", "O Promax não respondeu. O pedido não foi digitado.", "Espere alguns minutos e envie de novo."))
+        self.assertIn("WinError 10060", pedido["erro_promax"])
+        self.assertEqual((fila["detail"], fila["erro_tipo"], fila["pode_refazer"]), (pedido["erro"], "conexao", True))
+        # Caiu com o pedido em digitação: pode ter salvado.
+        pedido, fila = ver(_job(2, "failed", {"status": "recusado", "motivo": queda}))
+        self.assertEqual((pedido["situacao"], pedido["erro"]), ("conferir", "O Promax parou de responder durante a digitação."))
+        self.assertNotIn("http", fila["detail"])
+        self.assertIn("para não duplicar", fila["orientacao"])
 
     def test_ranking_soma_gerente_por_nome_e_so_conta_valor_que_passou(self):
         outra = _job(3, linha=SALVO)
@@ -137,7 +155,8 @@ class AuditoriaTest(unittest.TestCase):
             "TTV maior que preço cheio, assumido preço Cheio', 'Erro ao consultar estoque na Cora! Não será validado o estoque.": "preco",
             "TTV maior que preço cheio, assumido preço Cheio', 'Sem saldo disponível para REFRIGERANTE": "verba",
             "Condição 001 não está liberada na unidade.": "condicao",
-            "Login recusado": "outro",
+            "Login recusado": "login",
+            "Qualquer outra coisa": "outro",
         }
         self.assertEqual({texto: classificar_erro(texto)["tipo"] for texto in casos}, casos)
 

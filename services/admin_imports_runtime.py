@@ -18,6 +18,7 @@ import psycopg
 from fastapi import HTTPException, UploadFile
 
 from bot_api.services.admin_import_job_service import AdminImportLockBusy
+from bot_api.services.import_publication import repetir_em_deadlock
 
 ADMIN_IMPORT_MAX_WORKERS = 3
 ADMIN_IMPORT_HISTORY_RETENTION_DAYS = 3
@@ -314,11 +315,21 @@ def _run_admin_import(dataset: str, reference_date: str | None = None) -> dict[s
         raise HTTPException(status_code=400, detail="A validacao encontrou erros. Corrija o arquivo antes de importar.")
 
     if normalized_dataset == "dsetores":
-        result = getattr(service, str(config["import_method"]))(source_path, reference_date=batch_date)
-        refresh_result = dclientes_import_service.refresh_latest_view()
-        giro_refresh_result = giro_import_service.refresh_latest_view()
-        critica_refresh_result = critica_rn_import_service.refresh_latest_view()
-        critica_operacao_refresh_result = critica_operacao_admin_service.refresh_latest_view()
+        result = repetir_em_deadlock(
+            lambda: getattr(service, str(config["import_method"]))(source_path, reference_date=batch_date),
+            descricao="importar os setores",
+        )
+
+        def atualizar(alvo: Any, nome: str) -> Any:
+            return repetir_em_deadlock(
+                alvo.refresh_latest_view,
+                descricao=f"os setores foram importados, mas falta atualizar {nome}",
+            )
+
+        refresh_result = atualizar(dclientes_import_service, "os clientes")
+        giro_refresh_result = atualizar(giro_import_service, "o giro")
+        critica_refresh_result = atualizar(critica_rn_import_service, "a critica RN")
+        critica_operacao_refresh_result = atualizar(critica_operacao_admin_service, "a critica por operacao")
         _clear_critica_runtime_cache()
         prebuild_result = _queue_critica_pdf_prebuild(normalized_dataset)
         return {
@@ -344,7 +355,10 @@ def _run_admin_import(dataset: str, reference_date: str | None = None) -> dict[s
             summary=validation_payload["summary"],
         )
     else:
-        result = getattr(service, str(config["import_method"]))(source_path, reference_date=batch_date)
+        result = repetir_em_deadlock(
+            lambda: getattr(service, str(config["import_method"]))(source_path, reference_date=batch_date),
+            descricao=f"importar {config['label']}",
+        )
     post_actions: dict[str, Any] = {}
     if normalized_dataset.startswith("liga_") and liga_entrega_raw_sql_import_service is not None:
         report_store = getattr(service, "report_store", None)
@@ -356,9 +370,13 @@ def _run_admin_import(dataset: str, reference_date: str | None = None) -> dict[s
     if normalized_dataset == "drevendas" and callable(_refresh_filial_labels_runtime):
         post_actions["refresh_filial_labels"] = _serialize_admin_import_value(_refresh_filial_labels_runtime())
     if normalized_dataset == "dprecos":
-        post_actions["refresh_critica_rn_view"] = _serialize_admin_import_value(critica_rn_import_service.refresh_latest_view())
+        post_actions["refresh_critica_rn_view"] = _serialize_admin_import_value(
+            repetir_em_deadlock(critica_rn_import_service.refresh_latest_view, descricao="atualizar a critica RN")
+        )
         post_actions["refresh_critica_operacao_view"] = _serialize_admin_import_value(
-            critica_operacao_admin_service.refresh_latest_view()
+            repetir_em_deadlock(
+                critica_operacao_admin_service.refresh_latest_view, descricao="atualizar a critica por operacao"
+            )
         )
     if normalized_dataset in {
         "critica_rn",

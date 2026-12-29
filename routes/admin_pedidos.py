@@ -13,7 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_validator, 
 
 from bot_api.services.clientes_escopo import EscopoClientes, escopo_do_contexto
 from bot_api.services.filial_labels import FILIAL_LABELS, UNIDADE_PROMAX_POR_FILIAL as _UNIT_BY_FILIAL
-from bot_api.services.pedido_auditoria import MAX_JOBS, SITUACAO_LABELS, ajustar_ao_estoque, antes_de, aplicar_hectolitros, bonificacoes, buscar_jobs, codigo_condicao, codigo_produto, comparacao, condicao_fora_da_lista, dia_local, erro_do_pedido, itens_recusados, nome_do_gerente, produtos_em_falta, ranking_gerentes, resultado_do_pedido, resumo, situacao_do_pedido, texto_da_recusa, valor_de_tabela
+from bot_api.services.pedido_auditoria import CONFERIR, MAX_JOBS, SITUACAO_LABELS, ajustar_ao_estoque, antes_de, aplicar_hectolitros, bonificacoes, buscar_jobs, codigo_condicao, codigo_produto, comparacao, condicao_fora_da_lista, dia_local, erro_do_pedido, itens_recusados, nome_do_gerente, produtos_em_falta, ranking_gerentes, resultado_do_pedido, resumo, situacao_do_pedido, texto_da_recusa, valor_de_tabela
 from bot_api.services.pedido_caixa_fechada import DUZIAS_POR_CAIXA, exige_caixa_fechada, mensagem_caixa_fechada
 from bot_api.services.panel_escopo import exigir_permissao, pedido_no_escopo, tem_permissao
 from bot_api.services.pedido_horario_bloqueio import normalizar_horario_abertura, normalizar_horario_bloqueio, situacao_bloqueio, validar_janela
@@ -671,7 +671,10 @@ def create_admin_pedidos_router(
             result = job.get("result") if isinstance(job.get("result"), Mapping) else {}
             detail = _pedido_execution_detail(result, pedido)
             recusados = itens_recusados(job, pedido)
-            falha = erro_do_pedido(situacao_do_pedido(job, pedido, detail), recusados)
+            situacao = situacao_do_pedido(job, pedido, detail)
+            falha = erro_do_pedido(situacao, recusados)
+            if situacao["situacao"] == CONFERIR:
+                falha = {**falha, "erro": situacao["erro"], "orientacao": "Veja no Promax se o pedido entrou antes de refazer, para não duplicar."}
             faltas = sum(item["tipo"] == "estoque" for item in recusados)
             originais = [{"produto": str(item.get("produto") or ""), "quantidade": int(item.get("quantidade") or 0)} for item in (pedido.get("itens") or []) if isinstance(item, Mapping)]
             jobs.append({
@@ -687,6 +690,7 @@ def create_admin_pedidos_router(
                 "finished_at": job.get("finished_at"),
                 "message": str(result.get("message") or job.get("error") or job.get("failure_reason") or "Aguardando execução."),
                 "detail": falha.get("erro") or detail,
+                "erro_tipo": falha["erro_tipo"] or situacao["situacao"],
                 "pode_refazer": _pedido_pode_refazer(job, pedido),
             })
             if len(jobs) >= limit:

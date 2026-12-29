@@ -1,13 +1,57 @@
 from __future__ import annotations
 
-from typing import Any
+import re
+import time
+from collections.abc import Callable
+from typing import Any, TypeVar
 
 import psycopg
 from psycopg import sql
-from psycopg.rows import dict_row
+from psycopg.rows import dict_row, tuple_row
 
 
 DEFAULT_BATCH_RETENTION = 3
+DEADLOCK_TENTATIVAS = 5
+DEADLOCK_ESPERA_SEGUNDOS = 0.4
+
+_T = TypeVar("_T")
+
+
+def repetir_em_deadlock(operacao: Callable[[], _T], *, descricao: str) -> _T:
+    """Refaz a operacao quando o banco a cancela por cruzar com outra consulta.
+
+    O Postgres desfaz a transacao inteira nesse caso, entao repetir e seguro.
+    """
+    for tentativa in range(1, DEADLOCK_TENTATIVAS + 1):
+        try:
+            return operacao()
+        except psycopg.errors.DeadlockDetected as exc:
+            if tentativa == DEADLOCK_TENTATIVAS:
+                raise RuntimeError(
+                    f"O banco estava ocupado e nao foi possivel concluir: {descricao}. "
+                    "Aguarde um minuto e importe de novo."
+                ) from exc
+            time.sleep(DEADLOCK_ESPERA_SEGUNDOS * tentativa)
+    raise AssertionError("inalcancavel")
+
+
+def view_ja_aponta_para_o_lote(
+    conn: psycopg.Connection[Any], schema: str, view: str, batch_id: int | None
+) -> bool:
+    """Diz se a view ja mostra o lote ativo e nao precisa ser recriada.
+
+    Recriar uma view bloqueia quem a consulta ate o fim da transacao.
+    """
+    if batch_id is None:
+        return False
+    with conn.cursor(row_factory=tuple_row) as cur:
+        cur.execute(
+            "SELECT pg_get_viewdef(c.oid) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace "
+            "WHERE n.nspname = %s AND c.relname = %s AND c.relkind = 'v'",
+            (schema, view),
+        )
+        linha = cur.fetchone()
+    return bool(linha and re.search(rf"\bbatch_id = '?{int(batch_id)}\b", str(linha[0])))
 
 
 def ensure_dataset_state_table(conn: psycopg.Connection[Any], schema: str) -> None:

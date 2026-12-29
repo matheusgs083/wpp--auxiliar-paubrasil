@@ -29,7 +29,14 @@ TIPOS_ERRO: tuple[tuple[str, tuple[str, ...], str, str], ...] = (
     ("verba", ("sem saldo disponivel para",), "Preço não corresponde ao cadastro do cliente", "Corrija o preço do item conforme o cadastro do cliente e envie de novo."),
     ("preco", ("ttv maior que preco cheio",), "Preço acima do cheio", "O preço digitado passou do preço cheio do cliente. Baixe o preço e envie de novo."),
     ("condicao", ("condicao",), "Condição de pagamento", "Escolha outra condição liberada para o cliente, por exemplo Dinheiro (2)."),
+    ("conexao", ("sem resposta do promax", "download interrompido", "urlopen error", "winerror", "timed out"), "Promax sem resposta", "Espere alguns minutos e envie de novo."),
+    ("login", ("login recusado", "login nao avancou", "resposta inesperada no login", "menu nao abriu"), "Robô não entrou no Promax", "Avise o TI: o acesso do robô ao Promax precisa ser conferido."),
 )
+# Falhas do robô ou da rede, em que o Promax nem chegou a avaliar o pedido.
+_MENSAGEM_TECNICA = {
+    "conexao": "O Promax não respondeu. O pedido não foi digitado.",
+    "login": "O robô não conseguiu entrar no Promax. O pedido não foi digitado.",
+}
 _STATUS_ATIVOS = {"pending", "queued", "running", "cancel_requested"}
 JOBS_POR_PAGINA = 500
 MAX_JOBS = 5000
@@ -61,6 +68,9 @@ def situacao_do_pedido(job: Mapping[str, Any], pedido: Mapping[str, Any], detalh
     result = job.get("result") if isinstance(job.get("result"), Mapping) else {}
     if linha:
         erro = detalhe or "O Promax recusou o pedido sem informar o motivo."
+        if classificar_erro(erro)["tipo"] == "conexao":
+            # Só existe linha do pedido depois que a digitação começou: a queda pode ter sido ao salvar.
+            return {"situacao": CONFERIR, "erro": "O Promax parou de responder durante a digitação.", "pedido_promax": ""}
         situacao = CONFERIR if "não confirmou a geração" in erro.lower() else FALHOU
         return {"situacao": situacao, "erro": erro, "pedido_promax": ""}
     if status in _STATUS_ATIVOS:
@@ -145,6 +155,8 @@ def texto_da_recusa(item: Mapping[str, Any]) -> str:
         return f"{pedida}disponível {item['disponivel']}"
     if item.get("tipo") in {"verba", "preco"}:
         return str(item["label"]).lower()
+    if item.get("tipo") in _MENSAGEM_TECNICA:
+        return _MENSAGEM_TECNICA[str(item["tipo"])]
     return str(item.get("motivo") or "")
 
 
