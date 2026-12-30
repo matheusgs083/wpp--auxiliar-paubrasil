@@ -12,6 +12,8 @@
             <button class="pedido-subtab" type="button" role="tab" id="monRelacaoTab" tabindex="-1" data-mon-aba="relacao" aria-selected="false" aria-controls="monRelacao"><i class="bi bi-list-check me-1" aria-hidden="true"></i>Relação de produtos</button>
             <button class="pedido-subtab" type="button" role="tab" id="monDevolucoesTab" tabindex="-1" data-mon-aba="devolucoes" aria-selected="false" aria-controls="monDevolucoes"><i class="bi bi-arrow-return-left me-1" aria-hidden="true"></i>Devoluções seguidas</button>
             <button class="pedido-subtab" type="button" role="tab" id="monClientesTab" tabindex="-1" data-mon-aba="clientes" aria-selected="false" aria-controls="monClientes"><i class="bi bi-person-vcard me-1" aria-hidden="true"></i>Clientes</button>
+            <button class="pedido-subtab" type="button" role="tab" id="monAvisosTab" tabindex="-1" data-mon-aba="avisos" aria-selected="false" aria-controls="monAvisos"><i class="bi bi-megaphone me-1" aria-hidden="true"></i>Avisos</button>
+            <button class="pedido-subtab" type="button" role="tab" id="monExcecoesTab" tabindex="-1" data-mon-aba="excecoes" aria-selected="false" aria-controls="monExcecoes" hidden><i class="bi bi-calendar-plus me-1" aria-hidden="true"></i>Exceções</button>
           </div>
 
           <div id="monRotas" role="tabpanel" aria-labelledby="monRotasTab">
@@ -65,6 +67,51 @@
               <div class="mon-cresce"><label class="form-label small fw-semibold mb-1" for="monClientesBusca">Cliente</label><div class="input-group"><input class="form-control" id="monClientesBusca" type="search" minlength="2" maxlength="120" placeholder="NB, nome ou CPF/CNPJ"><button class="btn btn-primary" type="submit"><i class="bi bi-search me-1" aria-hidden="true"></i>Buscar</button></div></div>
             </form>
             <div id="monClientesLista" aria-live="polite"><p class="form-text">Digite o NB ou parte do nome do cliente.</p></div>
+          </div>
+
+          <div id="monAvisos" role="tabpanel" aria-labelledby="monAvisosTab" hidden>
+            <div class="mon-filtros mon-filtros-avisos" id="monAvisosFiltros">
+              <div class="mon-seg" role="group" aria-label="Período">
+                <button type="button" data-mon-avisos-dias="1" aria-pressed="false">Hoje</button>
+                <button type="button" data-mon-avisos-dias="7" aria-pressed="true">7 dias</button>
+                <button type="button" data-mon-avisos-dias="30" aria-pressed="false">30 dias</button>
+              </div>
+              <div class="mon-data"><label class="form-label small fw-semibold mb-1" for="monAvisosDe">De</label><input class="form-control" id="monAvisosDe" type="date"></div>
+              <div class="mon-data"><label class="form-label small fw-semibold mb-1" for="monAvisosAte">Até</label><input class="form-control" id="monAvisosAte" type="date"></div>
+              <div data-mon-grupo-caixa hidden><label class="form-label small fw-semibold mb-1" for="monAvisosGrupo">Grupo</label><select class="form-select" id="monAvisosGrupo" data-mon-grupo></select></div>
+              <div><label class="form-label small fw-semibold mb-1" for="monAvisosFilial">Operação</label><select class="form-select" id="monAvisosFilial" data-mon-filial="todas"></select></div>
+              <div><label class="form-label small fw-semibold mb-1" for="monAvisosTipo">Tipo</label><select class="form-select" id="monAvisosTipo"><option value="">Todos</option><option value="problema">Problema</option><option value="devolucao">Devolução</option></select></div>
+              <div><label class="form-label small fw-semibold mb-1" for="monAvisosMotivo">Motivo</label><select class="form-select" id="monAvisosMotivo"><option value="">Todos</option></select></div>
+              <div class="mon-cresce"><label class="form-label small fw-semibold mb-1" for="monAvisosBusca">Buscar</label><input class="form-control" id="monAvisosBusca" type="search" maxlength="80" placeholder="NB, cliente, mapa, nota ou quem avisou" autocomplete="off"></div>
+            </div>
+            <div id="monAvisosLista" aria-live="polite"></div>
+          </div>
+
+          <div id="monExcecoes" role="tabpanel" aria-labelledby="monExcecoesTab" hidden>
+            <div id="monExcRobo" role="status"></div>
+            <form class="mon-exc" id="monExcForm" autocomplete="off">
+              <fieldset>
+                <legend>Clientes</legend>
+                <label class="form-label small fw-semibold mb-1" for="monExcBusca">Adicionar cliente</label>
+                <input class="form-control mb-3" id="monExcBusca" type="search" maxlength="120" placeholder="NB, nome ou CNPJ">
+                <div id="monExcAchados" aria-live="polite"></div>
+                <ul class="mon-exc-clientes" id="monExcClientes" aria-label="Clientes escolhidos"></ul>
+              </fieldset>
+              <fieldset>
+                <legend>Data</legend>
+                <div class="mon-filtros">
+                  <div class="mon-seg" role="group" aria-label="Tipo de exceção">
+                    <button type="button" data-mon-exc-tipo="inclusao" aria-pressed="true">Incluir entrega</button>
+                    <button type="button" data-mon-exc-tipo="exclusao" aria-pressed="false">Tirar entrega</button>
+                  </div>
+                  <div class="mon-data"><label class="form-label small fw-semibold mb-1" for="monExcEntrega">Data da entrega</label><input class="form-control" id="monExcEntrega" type="date" required></div>
+                  <div class="mon-data" data-mon-exc-prazo><label class="form-label small fw-semibold mb-1" for="monExcPrazoData">Pedir até o dia</label><input class="form-control" id="monExcPrazoData" type="date"></div>
+                  <div class="mon-data" data-mon-exc-prazo><label class="form-label small fw-semibold mb-1" for="monExcPrazoHora">Até a hora</label><input class="form-control" id="monExcPrazoHora" type="time"></div>
+                </div>
+              </fieldset>
+              <div class="mon-exc-pe"><p class="m-0" id="monExcStatus" role="status"></p><button class="btn btn-success" type="submit" id="monExcEnviar" disabled><i class="bi bi-send-check me-1" aria-hidden="true"></i>Enviar para o BEES</button></div>
+            </form>
+            <div id="monExcFila" aria-live="polite"></div>
           </div>
         </section>
         <dialog class="mon mon-aviso mon-agenda" id="monAgenda" aria-labelledby="monAgendaTitulo">

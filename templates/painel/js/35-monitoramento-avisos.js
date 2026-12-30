@@ -265,3 +265,96 @@
         else delete monAviso.rascunhos[a.chave];
       });
     }
+
+    // ---------------------------------------------------------------- histórico de avisos
+    function monAvisosDia(diasAtras) {
+      const d = new Date();
+      d.setDate(d.getDate() - diasAtras);
+      return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+    }
+
+    function monAvisosPeriodo(dias) {
+      monEl("monAvisosDe").value = monAvisosDia(dias - 1);
+      monEl("monAvisosAte").value = monAvisosDia(0);
+      monAvisosMarcarPeriodo();
+    }
+
+    function monAvisosMarcarPeriodo() {
+      document.querySelectorAll("[data-mon-avisos-dias]").forEach(b => b.setAttribute("aria-pressed", String(monEl("monAvisosAte").value === monAvisosDia(0) && monEl("monAvisosDe").value === monAvisosDia(Number(b.dataset.monAvisosDias) - 1))));
+    }
+
+    function monAvisosConsulta() {
+      const params = new URLSearchParams();
+      const operacao = monEl("monAvisosFilial");
+      const filial = operacao.value || (monUi.grupo ? Array.from(operacao.options).map(o => o.value).filter(Boolean).join(",") : "");
+      Object.entries({ desde: monEl("monAvisosDe").value, ate: monEl("monAvisosAte").value, filial, tipo: monEl("monAvisosTipo").value, motivo: monEl("monAvisosMotivo").value, busca: monEl("monAvisosBusca").value.trim() })
+        .forEach(([chave, valor]) => { if (valor) params.set(chave, valor); });
+      return params;
+    }
+
+    async function monCarregarAvisos() {
+      const alvo = monEl("monAvisosLista");
+      if (!alvo) return;
+      const vez = monVez("avisos");
+      if (!alvo.querySelector("table")) alvo.innerHTML = monCarregando("Buscando os avisos...");
+      const consulta = monAvisosConsulta();
+      try {
+        const d = await req(`${monUrl("avisos")}?${consulta}`);
+        if (vez !== monUi.seq.avisos) return;
+        monUi.motivosAviso = d.motivos;
+        monAvisosMotivos();
+        alvo.innerHTML = renderMonAvisos(d, consulta);
+      } catch (error) {
+        if (vez === monUi.seq.avisos) alvo.innerHTML = monErro(error.message || "Não foi possível buscar os avisos.", "avisos");
+      }
+    }
+
+    // Os motivos dependem do tipo; sem tipo, a lista junta os dois sem repetir.
+    function monAvisosMotivos() {
+      const tipo = monEl("monAvisosTipo").value;
+      const motivos = monUi.motivosAviso || {};
+      const lista = tipo ? motivos[tipo] || [] : Array.from(new Set(Object.values(motivos).flat()));
+      monOpcoes(monEl("monAvisosMotivo"), '<option value="">Todos</option>' + lista.map(m => `<option>${escapeHtml(m)}</option>`).join(""));
+    }
+
+    function monAvisoTipoTag(tipo) { return tipo === "devolucao" ? clientesTag("Devolução", "err") : clientesTag("Problema", "warn"); }
+
+    function renderMonAvisos(d, consulta) {
+      if (!d.total) return monVazio("Nenhum aviso com esses filtros. O aviso entra aqui quando alguém copia a imagem ou a legenda.");
+      const problemas = d.total - d.devolucoes;
+      const partes = [problemas ? `${problemas} ${problemas === 1 ? "problema" : "problemas"}` : "", d.devolucoes ? `${d.devolucoes} ${d.devolucoes === 1 ? "devolução" : "devoluções"}` : ""].filter(Boolean);
+      const linhas = d.avisos.map(a => `<tr>
+          <td class="mon-quando" data-rotulo="Quando"><b>${escapeHtml(monQuando(a.em))}</b></td>
+          <td><button type="button" class="mon-link" data-mon-ficha="${escapeHtml(`${a.filial}/${a.cliente}`)}">${escapeHtml(a.nome || `NB ${a.cliente}`)}</button><small>NB ${escapeHtml(a.cliente)}, ${escapeHtml(a.operacao)}, mapa ${escapeHtml(a.mapa)}</small></td>
+          <td class="mon-aviso-motivo"><div>${monAvisoTipoTag(a.tipo)} <b>${escapeHtml(a.motivo)}</b></div>${a.detalhe ? `<small>${escapeHtml(a.detalhe)}</small>` : ""}</td>
+          <td data-rotulo="${a.notas.length === 1 ? "Nota" : "Notas"}">${escapeHtml(a.notas.join(", ")) || '<span class="mon-sem">-</span>'}</td>
+          <td class="mon-n" data-rotulo="Valor">${a.valor === null ? '<span class="mon-sem">-</span>' : monDinheiro(a.valor)}</td>
+          <td data-rotulo="Quem avisou">${escapeHtml(a.por || "Sem registro")}</td>
+        </tr>`).join("");
+      return `<div class="mon-historico-topo"><p class="mon-frase m-0"><b>${d.total} ${d.total === 1 ? "aviso" : "avisos"}</b> (${partes.join(" e ")}) de ${d.clientes} ${d.clientes === 1 ? "cliente" : "clientes"}.</p><a class="btn btn-outline-secondary" href="${escapeHtml(`${monUrl("avisos.xlsx")}?${consulta}`)}"><i class="bi bi-file-earmark-excel me-1" aria-hidden="true"></i>Baixar Excel</a></div>
+        <div class="mon-rolagem"><table class="table mon-tabela mon-dev mon-historico"><thead><tr><th>Quando</th><th>Cliente</th><th>Aviso</th><th>Notas</th><th class="mon-n">Valor</th><th>Quem avisou</th></tr></thead><tbody>${linhas}</tbody></table></div>
+        ${d.total > d.avisos.length ? `<p class="form-text">Mostrando os ${d.avisos.length} mais recentes. O Excel traz todos os ${d.total}.</p>` : ""}`;
+    }
+
+    // Avisos anteriores do cliente, dentro da ficha.
+    function fichaAvisos(avisos) {
+      if (!avisos?.length) return "";
+      return `<h4 class="ficha-avisos-titulo">Últimos avisos</h4><ul class="ficha-avisos">${avisos.map(a => `<li><b>${escapeHtml(monQuando(a.em))}</b><span>${monAvisoTipoTag(a.tipo)} ${escapeHtml(a.motivo)}<small>${escapeHtml([a.detalhe, `mapa ${a.mapa}`, a.por ? `avisado por ${a.por}` : ""].filter(Boolean).join(", "))}</small></span></li>`).join("")}</ul>`;
+    }
+
+    function setupMonHistorico() {
+      const filtros = monEl("monAvisosFiltros");
+      if (!filtros) return;
+      monAvisosPeriodo(7);
+      filtros.addEventListener("click", event => {
+        const botao = event.target.closest("[data-mon-avisos-dias]");
+        if (botao) { monAvisosPeriodo(Number(botao.dataset.monAvisosDias)); monCarregarAvisos(); }
+      });
+      filtros.addEventListener("change", event => {
+        if (event.target.matches("[data-mon-grupo], [type=search]")) return; // o grupo já recarrega; a busca, ao digitar
+        if (event.target.id === "monAvisosTipo") monAvisosMotivos();
+        monAvisosMarcarPeriodo();
+        monCarregarAvisos();
+      });
+      monEl("monAvisosBusca").addEventListener("input", () => { clearTimeout(monUi.avisosTimer); monUi.avisosTimer = setTimeout(monCarregarAvisos, 350); });
+    }

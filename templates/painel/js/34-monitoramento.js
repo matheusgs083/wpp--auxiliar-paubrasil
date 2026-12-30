@@ -1,9 +1,9 @@
     // Aba Monitoramento: rotas abertas (Promax + BEES), relação de produtos, devoluções seguidas e clientes.
     // O servidor aplica as operações do usuário em cada chamada; aqui só se mostra o que ele devolveu.
-    const MON_ABAS = ["rotas", "relacao", "devolucoes", "clientes"];
+    const MON_ABAS = ["rotas", "relacao", "devolucoes", "clientes", "avisos", "excecoes"];
     const MON_ATUALIZA_MS = 60000;
     const MON_COBRANCAS_MS = 120000; // Pix e boletos do mapa aberto são consultados na Numus: menos vezes
-    const monUi = { aba: "rotas", rotas: null, erro: "", aberta: "", detalhes: {}, relacao: null, por: "produto", item: "", dias: 30, seq: {}, timer: null, recado: null, filtros: {}, grupo: "", achados: [], produtos: {}, notasAbertas: new Set(), buscado: "", buscaTimer: null };
+    const monUi = { aba: "rotas", rotas: null, erro: "", aberta: "", detalhes: {}, relacao: null, por: "produto", item: "", dias: 30, seq: {}, timer: null, recado: null, filtros: {}, grupo: "", achados: [], produtos: {}, notasAbertas: new Set(), devAbertas: new Set(), devNotas: {}, buscado: "", buscaTimer: null };
 
     function monUrl(caminho) { return `${CONFIG.endpoints.monitoramento}/${caminho}`; }
     function monEl(id) { return document.getElementById(id); }
@@ -55,6 +55,9 @@
       if (monUi.aberta && monMapaVelho(monUi.aberta)) monCarregarMapa(monUi.aberta, { silent: true });
       if (monUi.aba === "devolucoes") monCarregarDevolucoes();
       if (monUi.aba === "relacao") monPrepararRelacao();
+      if (monUi.aba === "avisos") monCarregarAvisos();
+      monEl("monExcecoesTab").hidden = !monPodeExcecoes();
+      if (monUi.aba === "excecoes") monCarregarExcecoes();
       return !monUi.erro;
     }
 
@@ -101,6 +104,7 @@
       renderMonRotas();
       if (monUi.aba === "relacao") monPrepararRelacao();
       if (monUi.aba === "devolucoes") monMostrarDevolucoes();
+      if (monUi.aba === "avisos") monCarregarAvisos();
       // A operação da busca mudou junto: o resultado na tela seria de fora do grupo.
       if (monEl("monClientesFilial").value !== cliente && monEl("monClientesBusca").value.trim().length >= 2) monBuscarClientes();
     }
@@ -178,8 +182,11 @@
       }
     }
 
+    function monPodeExcecoes() { return Boolean(state.panel && state.panel.canMonitoramentoExcecoes); }
+    function monAbasVisiveis() { return MON_ABAS.filter(aba => aba !== "excecoes" || monPodeExcecoes()); }
+
     function monAbrirAba(aba) {
-      if (!MON_ABAS.includes(aba)) return;
+      if (!monAbasVisiveis().includes(aba)) return;
       monUi.aba = aba;
       document.querySelectorAll("[data-mon-aba]").forEach(botao => {
         const ativa = botao.dataset.monAba === aba;
@@ -191,6 +198,8 @@
       });
       if (aba === "relacao") monPrepararRelacao();
       if (aba === "devolucoes") monCarregarDevolucoes();
+      if (aba === "avisos") monCarregarAvisos();
+      if (aba === "excecoes") monCarregarExcecoes();
     }
 
     // ---------------------------------------------------------------- rotas
@@ -729,6 +738,8 @@
         const d = await req(`${monUrl("devolucoes")}?${params}`);
         if (vez !== monUi.seq.devolucoes) return;
         monUi.devolucoes = d;
+        monUi.devNotas = {};
+        monUi.devAbertas.forEach(monCarregarDevNotas);
         monMostrarDevolucoes();
       } catch (error) {
         if (vez === monUi.seq.devolucoes) alvo.innerHTML = monErro(error.message || "Não foi possível buscar as devoluções.", "devolucoes");
@@ -742,20 +753,55 @@
       monEl("monDevLista").innerHTML = renderMonDevolucoes({ ...d, clientes, em_rota: clientes.filter(c => c.mapa_hoje).length });
     }
 
+    // Notas devolvidas de um cliente, abertas na própria lista.
+    function monAlternarDevNotas(chave) {
+      if (monUi.devAbertas.has(chave)) monUi.devAbertas.delete(chave);
+      else { monUi.devAbertas.add(chave); if (!monUi.devNotas[chave]?.notas) monCarregarDevNotas(chave); }
+      monMostrarDevolucoes();
+      monEl("monDevLista").querySelector(`[data-mon-dev-notas="${CSS.escape(chave)}"]`)?.focus({ preventScroll: true });
+    }
+
+    async function monCarregarDevNotas(chave) {
+      const pedido = monUi.devNotas[chave] = {};
+      try {
+        pedido.notas = (await req(`${monUrl(`devolucoes/${chave}`)}?dias=${monUi.dias}`)).notas;
+      } catch (error) {
+        pedido.erro = error.message || "Não foi possível buscar as notas devolvidas.";
+      }
+      const alvo = document.getElementById(monDevId(chave));
+      if (alvo && monUi.devNotas[chave] === pedido) alvo.firstElementChild.innerHTML = renderMonDevNotas(chave);
+    }
+
+    function monDevId(chave) { return `monDevNotas-${chave.replace("/", "-")}`; }
+
+    function renderMonDevNotas(chave) {
+      const d = monUi.devNotas[chave];
+      if (d?.erro) return monErro(d.erro, `devnotas:${chave}`);
+      if (!d?.notas) return monCarregando("Buscando as notas devolvidas...");
+      if (!d.notas.length) return monVazio("Nenhuma nota devolvida neste período.");
+      return d.notas.map(n => `<section class="mon-dev-nota"><header><b>${escapeHtml(n.data.split("-").reverse().join("/"))}</b><span>Nota ${escapeHtml(n.nota)}</span>${clientesTag(n.motivo, "err")}<b class="mon-dev-total">${monDinheiro(n.total)}</b></header>${notaProdutos(n)}</section>`).join("");
+    }
+
     function renderMonDevolucoes(d) {
       if (!d.clientes.length) return monVazio(`Nenhum cliente devolveu em 2 dias ou mais nos últimos ${d.dias} dias.`);
       const n = d.clientes.length;
-      const linhas = d.clientes.map(c => `<tr>
-          <td><button type="button" class="mon-link" data-mon-ficha="${escapeHtml(`${c.filial}/${c.cliente}`)}">${escapeHtml(c.nome || "Nome não encontrado")}</button><small>NB ${escapeHtml(c.cliente)}, ${escapeHtml(c.operacao)}${c.setor ? `, setor ${escapeHtml(c.setor)}` : ""}</small></td>
-          <td><div class="mon-fita" role="img" aria-label="${c.dias_com_devolucao} dias com devolução em ${d.dias} dias">${Array.from(c.faixa).map(s => `<i class="${s === "x" ? "dev" : s === "o" ? "ok" : ""}">${s === "x" ? "×" : ""}</i>`).join("")}</div>${c.seguidas > 1 ? `<small class="mon-alerta">As últimas ${c.seguidas} entregas voltaram</small>` : ""}</td>
+      const linhas = d.clientes.map(c => {
+        const chave = `${c.filial}/${c.cliente}`;
+        const aberta = monUi.devAbertas.has(chave);
+        return `<tr>
+          <td class="mon-nb" data-rotulo="NB">${escapeHtml(c.cliente)}</td>
+          <td><button type="button" class="mon-link" data-mon-ficha="${escapeHtml(chave)}">${escapeHtml(c.nome || "Nome não encontrado")}</button><small>${escapeHtml(c.operacao)}${c.setor ? `, setor ${escapeHtml(c.setor)}` : ""}</small></td>
+          <td class="mon-bloco"><div class="mon-fita" role="img" aria-label="${c.dias_com_devolucao} dias com devolução em ${d.dias} dias">${Array.from(c.faixa).map(s => `<i class="${s === "x" ? "dev" : s === "o" ? "ok" : ""}">${s === "x" ? "×" : ""}</i>`).join("")}</div>${c.seguidas > 1 ? `<small class="mon-alerta">As últimas ${c.seguidas} entregas voltaram</small>` : ""}</td>
           <td class="mon-n mon-forte" data-rotulo="Dias com devolução">${c.dias_com_devolucao}</td>
           <td class="mon-n" data-rotulo="Valor devolvido">${monDinheiro(c.valor)}</td>
           <td data-rotulo="Motivo mais comum">${escapeHtml(c.motivo)}</td>
           <td data-rotulo="Rota aberta">${c.mapa_hoje ? `<span class="pill warn"><i class="bi bi-truck" aria-hidden="true"></i>Mapa ${escapeHtml(c.mapa_hoje)}</span>` : '<span class="mon-sem">Sem rota</span>'}</td>
-        </tr>`).join("");
+          <td class="mon-bloco"><button type="button" class="mon-ver-produtos" data-mon-dev-notas="${escapeHtml(chave)}" aria-expanded="${aberta}" ${aberta ? `aria-controls="${escapeHtml(monDevId(chave))}"` : ""}><i class="bi bi-chevron-${aberta ? "up" : "down"}" aria-hidden="true"></i>${aberta ? "Fechar" : `Ver ${c.notas} ${c.notas === 1 ? "nota" : "notas"}`}</button></td>
+        </tr>${aberta ? `<tr class="mon-dev-aberta" id="${escapeHtml(monDevId(chave))}"><td colspan="8">${renderMonDevNotas(chave)}</td></tr>` : ""}`;
+      }).join("");
       return `<p class="mon-frase"><b>${n} ${n === 1 ? "cliente devolveu" : "clientes devolveram"}</b> em 2 dias ou mais. ${d.em_rota ? `<b>${d.em_rota}</b> ${d.em_rota === 1 ? "está" : "estão"} em rota agora.` : "Nenhum está em rota agora."}</p>
         <div class="mon-legenda mon-fita"><span><i class="dev">×</i>devolveu</span><span><i class="ok"></i>recebeu normal</span><span><i></i>sem entrega</span></div>
-        <div class="mon-rolagem"><table class="table mon-tabela mon-dev"><thead><tr><th>Cliente</th><th>Últimos ${d.dias} dias</th><th class="mon-n">Dias com devolução</th><th class="mon-n">Valor</th><th>Motivo mais comum</th><th>Rota aberta</th></tr></thead><tbody>${linhas}</tbody></table></div>
+        <div class="mon-rolagem"><table class="table mon-tabela mon-dev"><thead><tr><th>NB</th><th>Cliente</th><th>Últimos ${d.dias} dias</th><th class="mon-n">Dias com devolução</th><th class="mon-n">Valor</th><th>Motivo mais comum</th><th>Rota aberta</th><th>Devolvido</th></tr></thead><tbody>${linhas}</tbody></table></div>
         <p class="form-text">A devolução aparece aqui depois do fechamento do mapa no Promax.</p>`;
     }
 
@@ -793,6 +839,9 @@
       if (alvo.startsWith("produtos:")) { monCarregarProdutos(alvo.slice(9)); renderMonRotas(); }
       else if (alvo === "rotas") syncMonitoramento();
       else if (alvo === "devolucoes") monCarregarDevolucoes();
+      else if (alvo.startsWith("devnotas:")) { monCarregarDevNotas(alvo.slice(9)); monMostrarDevolucoes(); }
+      else if (alvo === "avisos") monCarregarAvisos();
+      else if (alvo === "excecoes") monCarregarExcecoes();
       else if (alvo === "clientes") monBuscarClientes();
       else if (alvo === "relacao") monPrepararRelacao();
       else if (alvo.startsWith("mapa:")) monCarregarMapa(alvo.slice(5));
@@ -812,6 +861,7 @@
         else if ((el = achar("[data-mon-bees]"))) { if (el.dataset.monBees === "agenda") monAbrirAgenda(); else monPedirBees(); }
         else if (achar("[data-mon-agenda-fechar]")) monEl("monAgenda").close();
         else if ((el = achar("[data-mon-produtos]"))) monAlternarProdutos(el.dataset.monProdutos);
+        else if ((el = achar("[data-mon-dev-notas]"))) monAlternarDevNotas(el.dataset.monDevNotas);
         else if ((el = achar("[data-mon-avisar]"))) monAbrirAviso(el.dataset.monAvisar);
         else if ((el = achar("[data-mon-pix]"))) monCopiarPix(el);
         else if ((el = achar("[data-mon-lote]"))) monMontarLote(el.dataset.monLote);
@@ -839,6 +889,8 @@
         else if (achar("#monVoltar")) monEl("monDupla").classList.remove("is-aberta");
       });
       setupMonitoramentoAvisos();
+      setupMonHistorico();
+      setupMonExcecoes();
       monEl("monAgendaForm").addEventListener("submit", monSalvarAgenda);
       monEl("monRotasLista").addEventListener("toggle", event => {
         const grupo = event.target;
@@ -849,7 +901,8 @@
       monEl("monRotasBusca").addEventListener("input", monBuscarRota);
       pane.querySelector(".mon-subabas").addEventListener("keydown", event => {
         const passo = { ArrowRight: 1, ArrowLeft: -1 }[event.key];
-        const destino = passo ? MON_ABAS[(MON_ABAS.indexOf(monUi.aba) + passo + MON_ABAS.length) % MON_ABAS.length] : { Home: MON_ABAS[0], End: MON_ABAS[MON_ABAS.length - 1] }[event.key];
+        const abas = monAbasVisiveis();
+        const destino = passo ? abas[(abas.indexOf(monUi.aba) + passo + abas.length) % abas.length] : { Home: abas[0], End: abas[abas.length - 1] }[event.key];
         if (!destino) return;
         event.preventDefault();
         monAbrirAba(destino);

@@ -119,7 +119,7 @@
     }
 
     function renderFichaRota(d) {
-      if (!d.mapa) return '<span class="text-secondary">Não está em nenhuma rota na rua agora.</span>';
+      if (!d.mapa) return `<span class="text-secondary">Não está em nenhuma rota na rua agora.</span>${fichaAvisos(d.avisos)}`;
       const v = d.visita;
       const quando = !v ? "" : v.chegada ? `Chegou ${monQuando(v.chegada)}` : v.previsao ? `Previsto ${monQuando(v.previsao)}` : "";
       const raio = v?.dentro_do_raio === true ? clientesTag("Dentro do raio", "ok", "bi-geo-alt") : v?.dentro_do_raio === false ? clientesTag("Fora do raio", "err", "bi-geo-alt") : "";
@@ -132,7 +132,7 @@
       return `<p class="ficha-rota-quem"><b>Mapa ${escapeHtml(d.mapa)}</b>${d.motorista ? `, ${escapeHtml(d.motorista)}` : ""}</p>
         ${v ? `<div class="ficha-rota-visita">${clientesTag(v.status_texto || "Sem status", v.tom || "neutral")}${quando ? `<span>${escapeHtml(quando)}</span>` : ""}${raio}</div>` : ""}
         ${notas.length ? fichaFatos(totais) : '<p class="text-secondary mb-0 mt-2">As notas deste cliente ainda não chegaram do BEES nem do Promax.</p>'}
-        ${notas.map(n => `<details class="ficha-pedido" ${notas.length <= 3 ? "open" : ""}><summary><span>Nota ${escapeHtml(n.nota)}</span><b>${monDinheiro(n.total)}</b></summary>${n.bees?.motivo ? `<div class="pb-2">${clientesTag(n.bees.motivo, "err")}</div>` : ""}${notaProdutos(n)}</details>`).join("")}`;
+        ${notas.map(n => `<details class="ficha-pedido" ${notas.length <= 3 ? "open" : ""}><summary><span>Nota ${escapeHtml(n.nota)}</span><b>${monDinheiro(n.total)}</b></summary>${n.bees?.motivo ? `<div class="pb-2">${clientesTag(n.bees.motivo, "err")}</div>` : ""}${notaProdutos(n)}</details>`).join("")}${fichaAvisos(d.avisos)}`;
     }
 
     function renderFichaBlocoCasca(item) {

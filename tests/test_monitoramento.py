@@ -2,17 +2,19 @@ from __future__ import annotations
 
 import unittest
 from datetime import date, datetime, timedelta, timezone
+from io import BytesIO
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import patch
 
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
+from openpyxl import load_workbook
 
 from bot_api.routes.admin_monitoramento import create_admin_monitoramento_router
 from bot_api.services.bees_rotas import hora_local, normalizar_rota
 from bot_api.services.clientes_escopo import telefones_contato
-from bot_api.services.monitoramento_avisos import MOTIVOS, AvisosService, medir
+from bot_api.services.monitoramento_avisos import MOTIVOS, AvisosService, avisos_em_excel, medir
 from bot_api.services.monitoramento_service import (
     MonitoramentoIndisponivel,
     MonitoramentoService,
@@ -357,6 +359,12 @@ class MedidasTest(unittest.TestCase):
         self.assertEqual(AvisosService(monitoramento=base, dclientes=None, medidas_produtos=cair).medidas("3", "9", "1", hoje=HOJE), {})
 
 
+AVISO = {
+    "mapa": "99103", "cliente": "17645", "tipo": "devolucao", "motivo": "PDV fechado", "detalhe": "=1+1", "por": "maria", "em": "2026-12-28T10:30",
+    "filial": "3", "operacao": "Patos", "notas": ["1", "2"], "valor": 10.5, "nome": "Bar Exemplo",
+}
+
+
 class FakeAvisos:
     def __init__(self) -> None:
         self.feitos: list[dict[str, Any]] = []
@@ -375,6 +383,10 @@ class FakeAvisos:
             raise ValueError("Escolha um motivo da lista.")
         self.feitos.append(dados)
         return {"motivo": dados["motivo"]}
+
+    def historico(self, filiais: Any, **filtros: Any) -> list[dict[str, Any]]:
+        self.pedido = (filiais, filtros)
+        return [AVISO]
 
 
 def _app(contexto: dict[str, Any], payip: Any = None, service: Any = None, avisos: Any = None, controle: Any = None) -> TestClient:
@@ -403,7 +415,7 @@ class RotasHttpTest(unittest.TestCase):
         corpo = app.get(f"{BASE}/rotas").json()
         self.assertEqual([m["filial"] for m in corpo["mapas"]], ["3"])
         self.assertEqual([o["filial"] for o in corpo["operacoes"]], ["3"])
-        for fim in ("rotas?filial=4", "devolucoes?filial=4", "clientes-em-rota?filial=4", "mapas/4/7", "mapas/4/7/cobrancas", "mapas/4/7/relacao", "mapas/4/7/relacao.pdf?codigo=503"):
+        for fim in ("rotas?filial=4", "devolucoes?filial=4", "devolucoes/4/10", "clientes-em-rota?filial=4", "mapas/4/7", "mapas/4/7/cobrancas", "mapas/4/7/relacao", "mapas/4/7/relacao.pdf?codigo=503"):
             self.assertEqual(app.get(f"{BASE}/{fim}").status_code, 403, fim)
         self.assertEqual(app.post(f"{BASE}/mapas/4/7/documentos").status_code, 403)
 
@@ -458,6 +470,27 @@ class RotasHttpTest(unittest.TestCase):
         self.assertEqual(app.post(url, json={"tipo": "devolucao", "motivo": "inventado"}).status_code, 422)
         fora = url.replace("/3/", "/4/")
         self.assertEqual((app.get(fora).status_code, app.post(fora, json={"tipo": "problema", "motivo": "Outro"}).status_code), (403, 403))
+
+    def test_historico_respeita_a_operacao_e_o_periodo(self) -> None:
+        avisos = FakeAvisos()
+        app = _app(PATOS, avisos=avisos)
+        corpo = app.get(f"{BASE}/avisos?tipo=devolucao&busca=bar").json()
+        self.assertEqual((corpo["total"], corpo["devolucoes"], corpo["clientes"], corpo["avisos"][0]["nome"]), (1, 1, 1, "Bar Exemplo"))
+        filiais, filtros = avisos.pedido
+        self.assertEqual((filiais, filtros["desde"], filtros["ate"], filtros["tipo"]), ({"3"}, HOJE - timedelta(days=6), HOJE, "devolucao"))
+        for ruim, codigo in (("filial=4", 403), ("filial=3,4", 403), ("desde=2026-12-30", 422), ("desde=2025-01-01", 422), ("tipo=x", 422)):
+            for rota in ("avisos", "avisos.xlsx"):
+                self.assertEqual(app.get(f"{BASE}/{rota}?{ruim}").status_code, codigo, (rota, ruim))
+        self.assertEqual(app.get(f"{BASE}/clientes/3/17645/pedidos").json()["avisos"][0]["motivo"], "PDV fechado")
+        self.assertEqual(_app({**PATOS, "features": ()}, avisos=avisos).get(f"{BASE}/avisos").status_code, 403)
+
+    def test_historico_em_excel_nao_vira_formula(self) -> None:
+        resposta = _app(PATOS, avisos=FakeAvisos()).get(f"{BASE}/avisos.xlsx?desde=2026-12-01&ate=2026-12-29")
+        self.assertIn("avisos-2026-12-01-a-2026-12-29.xlsx", resposta.headers["content-disposition"])
+        folha = load_workbook(BytesIO(resposta.content)).active
+        self.assertEqual((folha["C2"].value, folha["G2"].value, folha["J2"].value, folha["K2"].value), ("Patos", "Devolução", "1, 2", 10.5))
+        self.assertEqual((folha["I2"].value, folha["I2"].data_type), ("=1+1", "s"))
+        self.assertEqual(load_workbook(BytesIO(avisos_em_excel([]))).active.max_row, 1)
 
     def test_pedidos_do_cliente_na_rota(self) -> None:
         app = _app(PATOS)

@@ -23,7 +23,7 @@ from psycopg import sql
 
 from bot_api.commercial_scope import normalize_numeric_code
 from bot_api.services.bees_rotas import FUSO_LOCAL
-from bot_api.services.compras_030237_service import ROTINA, TABELA_GIRO, _texto_codigo, _texto_data, mes_anterior
+from bot_api.services.compras_030237_service import ROTINA, TABELA_GIRO, _texto_codigo, _texto_data, _texto_num, devolucao_payload, mes_anterior
 from bot_api.services.filial_labels import FILIAL_LABELS, codigo_da_operacao
 from bot_api.services.liga_entrega_motivos import MOTIVOS_DEVOLUCAO
 from bot_api.services.liga_entrega_operational_maps_service import ROUTINE_031120, LigaEntregaOperationalMapsService as Portaria
@@ -330,6 +330,53 @@ class MonitoramentoService:
         ]
         itens.sort(key=lambda i: (not i["mapa_hoje"], -i["seguidas"], -i["dias_com_devolucao"], -i["valor"]))
         return {"dias": dias, "desde": desde.isoformat(), "ate": hoje.isoformat(), "clientes": itens, "em_rota": sum(bool(i["mapa_hoje"]) for i in itens)}
+
+    def devolucoes_do_cliente(self, filial: str, cliente: str, *, dias: int = 30, hoje: date | None = None) -> list[dict[str, Any]]:
+        """Notas que o cliente devolveu no período, com os produtos, da mais nova para a mais antiga."""
+        if dias not in DIAS_DEVOLUCAO:
+            raise ValueError("Período inválido: use 15 ou 30 dias.")
+        hoje = hoje or date.today()
+        desde = hoje - timedelta(days=dias - 1)
+        filial, cliente = normalize_numeric_code(filial), normalize_numeric_code(cliente)
+        self._preparar_compras()
+        notas = self._consultar(
+            sql.SQL(
+                """
+                SELECT data, nota, serie, nf_referencia, motivo_codigo, itens, qtde, total, mes_emissao
+                FROM {} WHERE filial = %s AND cliente = %s AND data BETWEEN %s AND %s
+                ORDER BY data DESC, nota DESC
+                """
+            ).format(self._t("devolucoes_030237")),
+            (filial, cliente, desde, hoje),
+        )
+        if not notas:
+            return []
+        meses = sorted({linha[8] for linha in notas})
+        consulta = sql.SQL(
+            f"""
+            WITH linhas AS (
+                SELECT c.mes_emissao, g.payload FROM {{giro}} g
+                JOIN {{cargas}} c ON c.source_key = g.source_key AND c.filial = g.filial AND c.mes_emissao = g.mes_emissao
+                WHERE c.filial = %s AND c.mes_emissao = ANY(%s) AND {_texto_codigo('Cliente')} = %s
+                UNION ALL
+                SELECT c.mes_emissao, r.payload FROM {{raw}} r
+                JOIN {{cargas}} c ON c.source_key = r.source_key
+                  AND c.filial = {_texto_codigo('Filial')}
+                  AND c.mes_emissao = to_char({_texto_data('Emissao')}, 'YYYY-MM')
+                WHERE c.filial = %s AND c.mes_emissao = ANY(%s) AND r.routine = %s AND {_texto_codigo('Cliente')} = %s
+            )
+            SELECT mes_emissao, {_texto_codigo('Nota')}, trim(COALESCE(payload->>'Serie', '')), {_texto_codigo('Produto')},
+                   max(trim(COALESCE(payload->>'Descricao', ''))), lower(trim(COALESCE(payload->>'Unidade', ''))),
+                   sum({_texto_num('Qtde')}), sum({_texto_num('Total')})
+            FROM linhas
+            WHERE upper(trim(COALESCE(payload->>'Status', ''))) = 'D' AND {_texto_codigo('Produto')} <> '0'
+            GROUP BY 1, 2, 3, 4, 6 ORDER BY 8 DESC, 4
+            """
+        ).format(giro=self._t(TABELA_GIRO), cargas=self._t("compras_030237_cargas"), raw=self._t("liga_entrega_raw_rows"))
+        produtos: dict[tuple[str, str, str], list[dict[str, Any]]] = {}
+        for mes, nota, serie, produto, descricao, unidade, qtde, total in self._consultar(consulta, (filial, meses, cliente, filial, meses, ROTINA, cliente)):
+            produtos.setdefault((mes, nota, serie), []).append({"produto": produto, "descricao": descricao, "unidade": unidade, "qtde": float(qtde or 0), "total": float(total or 0)})
+        return [{**devolucao_payload(linha[:8]), "itens": produtos.get((linha[8], linha[1], linha[2]), [])} for linha in notas]
 
     def _preparar_compras(self) -> None:
         """Cria as tabelas de compras/devoluções num banco novo, para a tela abrir vazia em vez de falhar."""

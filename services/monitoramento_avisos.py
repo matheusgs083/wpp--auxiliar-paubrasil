@@ -8,21 +8,29 @@ compartilhar): o painel não posta sozinho no grupo.
 from __future__ import annotations
 
 import logging
+import unicodedata
 from collections.abc import Callable, Iterable, Mapping
-from datetime import date, timedelta
+from datetime import date, datetime, time, timedelta
+from io import BytesIO
 from typing import Any
 
 import psycopg
+from openpyxl import Workbook
+from openpyxl.styles import Font
+from openpyxl.utils import get_column_letter
 from psycopg import sql
 
 from bot_api.commercial_scope import normalize_numeric_code, split_scope_pair
 from bot_api.services.bees_rotas import FUSO_LOCAL
 from bot_api.services.clientes_escopo import telefones_contato
+from bot_api.services.filial_labels import FILIAL_LABELS
 from bot_api.services.monitoramento_service import MonitoramentoIndisponivel, MonitoramentoService, linhas_do_bees, montar_relacao
 
 logger = logging.getLogger(__name__)
 
 DIAS_HISTORICO = 30
+LIMITE_HISTORICO = 5000
+ROTULO_TIPO = {"problema": "Problema", "devolucao": "Devolução"}
 # Motivos tirados das mensagens reais do grupo "Rotas - Entrega" (21 a 29/12/2026).
 MOTIVOS: dict[str, tuple[str, ...]] = {
     "problema": (
@@ -133,6 +141,40 @@ class AvisosService:
             return {}
         return {linha[1]: _aviso(linha) for linha in linhas}
 
+    def historico(
+        self, filiais: Iterable[str] | None, *, desde: date, ate: date, tipo: str = "", motivo: str = "", cliente: str = "", busca: str = "", limite: int = LIMITE_HISTORICO
+    ) -> list[dict[str, Any]]:
+        """Avisos do período, do mais novo para o mais antigo. ``filiais=None`` é quem vê todas."""
+        filtros = [sql.SQL("criado_em >= %s AND criado_em < %s")]
+        valores: list[Any] = [datetime.combine(desde, time.min, FUSO_LOCAL), datetime.combine(ate + timedelta(days=1), time.min, FUSO_LOCAL)]
+        if filiais is not None:
+            filtros.append(sql.SQL("filial = ANY(%s)"))
+            valores.append(sorted(filiais))
+        for coluna, valor in (("tipo", tipo), ("motivo", motivo), ("cliente", cliente)):
+            if valor:
+                filtros.append(sql.SQL("{} = %s").format(sql.Identifier(coluna)))
+                valores.append(valor)
+        try:
+            with self._conectar() as conn:
+                linhas = conn.execute(
+                    sql.SQL("SELECT mapa, cliente, tipo, motivo, detalhe, por, criado_em, filial, notas, valor FROM {} WHERE {} ORDER BY criado_em DESC, id DESC LIMIT %s").format(
+                        self.base._t("monitoramento_avisos"), sql.SQL(" AND ").join(filtros)
+                    ),
+                    (*valores, limite),
+                ).fetchall()
+        except psycopg.Error as exc:
+            raise MonitoramentoIndisponivel("Não foi possível consultar os avisos agora.") from exc
+        cadastro = self.base._cadastro(sorted({(linha[7], linha[1]) for linha in linhas}))
+        itens = [
+            {
+                **_aviso(linha[:7]), "filial": linha[7], "operacao": FILIAL_LABELS.get(linha[7], linha[7]), "notas": list(linha[8] or []),
+                "valor": None if linha[9] is None else float(linha[9]), "nome": cadastro.get((linha[7], linha[1]), {}).get("nome", ""),
+            }
+            for linha in linhas
+        ]
+        alvo = _sem_acento(busca)
+        return [i for i in itens if alvo in _sem_acento(" ".join([i["cliente"], i["nome"], i["mapa"], i["por"], i["detalhe"], *i["notas"]]))] if alvo else itens
+
     def ficha(self, filial: str, cliente: str, *, hoje: date, visita: Mapping[str, Any] | None = None) -> dict[str, Any]:
         """Dados do cliente para a mensagem: cadastro do Promax completado com a visita do BEES."""
         visita = visita or {}
@@ -240,6 +282,39 @@ def _escopo(valor: Any, filial: str) -> str:
         return "_".join(par)
     codigo = normalize_numeric_code(str(valor or ""))
     return f"{filial}_{codigo}" if codigo and codigo != "0" else ""
+
+
+def _sem_acento(texto: str) -> str:
+    return unicodedata.normalize("NFD", str(texto or "").strip().lower()).encode("ascii", "ignore").decode("ascii")
+
+
+def avisos_em_excel(itens: Iterable[Mapping[str, Any]]) -> bytes:
+    livro = Workbook()
+    folha = livro.active
+    folha.title = "Avisos"
+    colunas = (("Data", 12), ("Hora", 8), ("Operação", 16), ("Mapa", 10), ("NB", 10), ("Cliente", 34), ("Tipo", 12), ("Motivo", 32), ("Detalhe", 50), ("Notas", 24), ("Valor", 14), ("Quem avisou", 20))
+    folha.append([nome for nome, _ in colunas])
+    for indice, (_, largura) in enumerate(colunas, start=1):
+        folha.cell(row=1, column=indice).font = Font(bold=True)
+        folha.column_dimensions[get_column_letter(indice)].width = largura
+    for item in itens:
+        quando = datetime.fromisoformat(item["em"])
+        folha.append([
+            quando.date(), quando.time(), item["operacao"], item["mapa"], item["cliente"], item["nome"], ROTULO_TIPO.get(item["tipo"], item["tipo"]),
+            item["motivo"], item["detalhe"], ", ".join(item["notas"]), item["valor"], item["por"],
+        ])
+        linha = folha.max_row
+        folha.cell(row=linha, column=1).number_format = "dd/mm/yyyy"
+        folha.cell(row=linha, column=2).number_format = "hh:mm"
+        folha.cell(row=linha, column=11).number_format = '"R$" #,##0.00'
+        for celula in folha[linha]:
+            if isinstance(celula.value, str):
+                celula.data_type = "s"  # detalhe que começa com "=" é texto, não fórmula
+    folha.freeze_panes = "A2"
+    folha.auto_filter.ref = folha.dimensions
+    saida = BytesIO()
+    livro.save(saida)
+    return saida.getvalue()
 
 
 def _aviso(linha: Any) -> dict[str, Any]:

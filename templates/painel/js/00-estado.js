@@ -275,6 +275,7 @@
       { id: "armazem", grupo: "operacao", label: "Armazem", icon: "bi-box-seam", description: "Consultas basicas de cliente e estoque." },
       { id: "entrega", grupo: "operacao", label: "Entrega", icon: "bi-truck", description: "Liga Entrega, rotas e indicadores." },
       { id: "monitoramento", grupo: "operacao", label: "Monitoramento", icon: "bi-broadcast", description: "Rotas abertas, relação de produtos, devoluções seguidas e clientes das operações do usuário." },
+      { id: "monitoramento_excecoes", depende: "monitoramento", grupo: "operacao", label: "Monitoramento: exceções do BEES", icon: "bi-calendar-plus", description: "Libera ou retira uma data de entrega do cliente no BEES One, nas operações do usuário." },
       { id: "liga_regras", depende: "entrega", grupo: "operacao", label: "Entrega: regras e remuneração", icon: "bi-cash-stack", description: "Vê a remuneração e altera regras, prêmios e valores da Liga, nas operações do usuário." },
       { id: "entrega_valores", depende: "entrega", grupo: "operacao", label: "Entrega: valores e metas", icon: "bi-currency-dollar", description: "Valores e metas de diaristas e valores da alimentação." },
       { id: "colaboradores", depende: "entrega", grupo: "operacao", label: "Entrega: colaboradores", icon: "bi-people", description: "Cadastro de motoristas e ajudantes (com CPF) das operações do usuário." },

@@ -32,6 +32,7 @@ from bot_api.routes.admin_alimentacao import create_admin_alimentacao_router
 from bot_api.routes.admin_diaristas import create_admin_diaristas_router
 from bot_api.routes.admin_colaboradores import create_admin_colaboradores_router
 from bot_api.routes.admin_pedidos import create_admin_pedidos_router
+from bot_api.routes.admin_bees_excecoes import create_admin_bees_excecoes_router
 from bot_api.routes.admin_pedidos_liberacoes import create_admin_pedidos_liberacoes_router
 from bot_api.routes.admin_monitoramento import create_admin_monitoramento_router
 from bot_api.routes.admin_rota_financeira import create_admin_rota_financeira_router
@@ -86,6 +87,7 @@ def build_admin_route_registrars(deps: dict[str, Any]) -> tuple[RouteRegistrar, 
         lambda app: _register_admin_clientes_routes(app, deps=deps),
         lambda app: _register_admin_rota_financeira_routes(app, deps=deps),
         lambda app: _register_admin_monitoramento_routes(app, deps=deps),
+        lambda app: _register_admin_bees_excecoes_routes(app, deps=deps),
         lambda app: _register_admin_estoque_routes(app, deps=deps),
         lambda app: _register_admin_usage_routes(app, deps=deps),
         lambda app: _register_admin_broadcast_routes(app, deps=deps),
@@ -307,6 +309,31 @@ def _register_admin_pedidos_routes(app: FastAPI, *, deps: dict[str, Any]) -> Non
             pedido_liberacoes_service=deps["pedido_liberacoes_service"],
             record_security_event=deps["record_security_event"],
             record_admin_panel_action=deps.get("record_admin_panel_action"),
+        )
+    )
+
+
+def _register_admin_bees_excecoes_routes(app: FastAPI, *, deps: dict[str, Any]) -> None:
+    from bot_api.services.bees_excecoes_service import BeesExcecoesService
+    from bot_api.services.filial_labels import codigo_da_operacao
+    from bot_api.services.monitoramento_service import MonitoramentoService
+
+    settings = deps["settings"]
+    drevendas = deps.get("drevendas_import_service")
+
+    def centros() -> dict[str, str]:
+        return {puxada: codigo_da_operacao(nome) for puxada, nome in drevendas.latest_labels_by_puxada().items()} if drevendas else {}
+
+    app.include_router(
+        create_admin_bees_excecoes_router(
+            # Só a conexão com escrita e o schema dos relatórios; a fila tem tabelas próprias.
+            service=BeesExcecoesService(base=MonitoramentoService(database_url=settings.reports_database_url, schema=settings.reports_db_schema), centros=centros),
+            dclientes_query_service=deps["dclientes_query_service"],
+            require_admin_panel_auth=deps["require_admin_panel_auth"],
+            require_admin_panel_feature=deps["require_admin_panel_feature"],
+            record_security_event=deps["record_security_event"],
+            record_admin_panel_action=deps.get("record_admin_panel_action"),
+            worker_token=settings.promax_worker_token,
         )
     )
 

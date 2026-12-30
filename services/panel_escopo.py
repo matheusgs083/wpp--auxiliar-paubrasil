@@ -24,6 +24,7 @@ PERMISSOES_ESPECIFICAS: dict[str, str] = {
     "colaboradores": "entrega",
     "entrega_valores": "entrega",
     "liga_regras": "entrega",
+    "monitoramento_excecoes": "monitoramento",
 }
 
 

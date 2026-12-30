@@ -18,7 +18,7 @@ from pydantic import BaseModel, Field
 from bot_api.commercial_scope import normalize_numeric_code
 from bot_api.services.bees_rotas import normalizar_rota
 from bot_api.services.filial_labels import FILIAL_LABELS
-from bot_api.services.monitoramento_avisos import MOTIVOS
+from bot_api.services.monitoramento_avisos import MOTIVOS, avisos_em_excel
 from bot_api.services.monitoramento_pdf import relacao_pdf
 from bot_api.services.monitoramento_service import (
     MonitoramentoIndisponivel,
@@ -34,6 +34,9 @@ logger = logging.getLogger(__name__)
 FEATURE = "monitoramento"
 CACHE_PAYIP_SEGUNDOS = 120
 MAX_COBRANCAS_MAPA = 300
+MAX_DIAS_AVISOS = 366
+AVISOS_NA_TELA = 300
+AVISOS_NA_FICHA = 5
 
 
 class NovoAviso(BaseModel):
@@ -227,6 +230,14 @@ def create_admin_monitoramento_router(
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
 
+    @router.get("/api/admin/monitoramento/devolucoes/{filial}/{cliente}")
+    def devolucoes_do_cliente(filial: str, cliente: str, dias: int = Query(default=30), context: dict[str, Any] = Depends(contexto)) -> dict[str, Any]:
+        codigo = exigir_filial(context, filial)
+        try:
+            return {"ok": True, "notas": tentar(lambda: service.devolucoes_do_cliente(codigo, cliente, dias=dias, hoje=hoje()))}
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
     @router.get("/api/admin/monitoramento/clientes-em-rota")
     def clientes_em_rota(filial: str = Query(max_length=8), context: dict[str, Any] = Depends(contexto)) -> dict[str, Any]:
         codigo = exigir_filial(context, filial)
@@ -238,7 +249,7 @@ def create_admin_monitoramento_router(
         codigo, nb = exigir_filial(context, filial), normalize_numeric_code(cliente)
         numero = normalize_numeric_code(mapa) or tentar(lambda: service.clientes_em_rota({codigo}, hoje=hoje())).get(codigo, {}).get(nb, "")
         if not numero:
-            return {"ok": True, "mapa": "", "motorista": "", "visita": None, "notas": [], "medidas": {}}
+            return {"ok": True, "mapa": "", "motorista": "", "visita": None, "notas": [], "medidas": {}, "avisos": avisos_do_cliente(codigo, nb)}
         rota = service.bees({codigo}, mapa=numero)["rotas"].get((codigo, numero)) or {}
         visita = (rota.get("clientes") or {}).get(nb)
         return {
@@ -246,9 +257,56 @@ def create_admin_monitoramento_router(
             "visita": {k: visita.get(k) for k in ("status_texto", "tom", "chegada", "previsao", "minutos", "dentro_do_raio")} if visita else None,
             "notas": tentar(lambda: service.pedidos_do_cliente(codigo, numero, nb, rota=rota, hoje=hoje())),
             "medidas": avisos.medidas(codigo, numero, nb, hoje=hoje(), rota=rota) if avisos else {},
+            "avisos": avisos_do_cliente(codigo, nb),
         }
 
     # ------------------------------------------------------ avisos para o grupo
+    def avisos_do_cliente(filial: str, cliente: str) -> list[dict[str, Any]]:
+        if avisos is None:
+            return []
+        try:
+            return avisos.historico({filial}, desde=hoje() - timedelta(days=MAX_DIAS_AVISOS - 1), ate=hoje(), cliente=cliente, limite=AVISOS_NA_FICHA)
+        except MonitoramentoIndisponivel:
+            return []  # a ficha não pode cair por causa do histórico
+
+    def consultar_avisos(
+        desde: date | None = Query(default=None),
+        ate: date | None = Query(default=None),
+        filial: str = Query(default="", max_length=40, description="Uma ou mais operações, separadas por vírgula"),
+        tipo: str = Query(default="", pattern="^(problema|devolucao|)$"),
+        motivo: str = Query(default="", max_length=80),
+        busca: str = Query(default="", max_length=80),
+        context: dict[str, Any] = Depends(contexto),
+    ) -> dict[str, Any]:
+        if avisos is None:
+            raise HTTPException(status_code=503, detail="Avisos não configurados.")
+        fim = ate or hoje()
+        inicio = desde or fim - timedelta(days=6)
+        if inicio > fim:
+            raise HTTPException(status_code=422, detail="A data inicial está depois da final.")
+        if (fim - inicio).days >= MAX_DIAS_AVISOS:
+            raise HTTPException(status_code=422, detail="Escolha um período de até um ano.")
+        filiais = {exigir_filial(context, f) for f in filial.split(",") if f.strip()} or filiais_liberadas(context)
+        itens = tentar(lambda: avisos.historico(filiais, desde=inicio, ate=fim, tipo=tipo, motivo=motivo, busca=busca))
+        return {"desde": inicio, "ate": fim, "itens": itens}
+
+    @router.get("/api/admin/monitoramento/avisos")
+    def listar_avisos(dados: dict[str, Any] = Depends(consultar_avisos)) -> dict[str, Any]:
+        itens = dados["itens"]
+        return {
+            "ok": True, "desde": dados["desde"].isoformat(), "ate": dados["ate"].isoformat(), "total": len(itens),
+            "devolucoes": sum(i["tipo"] == "devolucao" for i in itens),
+            "clientes": len({(i["filial"], i["cliente"]) for i in itens}), "avisos": itens[:AVISOS_NA_TELA], "motivos": MOTIVOS,
+        }
+
+    @router.get("/api/admin/monitoramento/avisos.xlsx")
+    def avisos_excel(dados: dict[str, Any] = Depends(consultar_avisos)) -> Response:
+        nome = f"avisos-{dados['desde'].isoformat()}-a-{dados['ate'].isoformat()}.xlsx"
+        return Response(
+            avisos_em_excel(dados["itens"]), media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            headers={"Content-Disposition": f'attachment; filename="{nome}"', "Cache-Control": "no-store"},
+        )
+
     def alvo_do_aviso(context: dict[str, Any], filial: str, mapa: str, cliente: str) -> tuple[str, str, str]:
         codigo, numero, nb = exigir_filial(context, filial), normalize_numeric_code(mapa), normalize_numeric_code(cliente)
         if avisos is None:

@@ -614,6 +614,33 @@
     .ficha-cabecalho { display: grid; gap: .6rem; margin-bottom: .85rem; padding: .85rem; border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--surface); }
     .ficha-resumo { display: grid; gap: .65rem; margin-bottom: .85rem; padding: .85rem; border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--surface); }
     .ficha-alerta { margin: 0 0 .55rem; padding: .5rem .65rem; border: 1px solid var(--line-strong); border-radius: var(--radius-sm); color: var(--ink-900); background: var(--tone-warn-bg); font-size: var(--fs-sm); font-weight: 700; }
+    .mon-filtros > .mon-data:not(.mon-seg) { flex: 0 1 165px; min-width: 150px; }
+    .mon-historico-topo { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem 1rem; margin-bottom: .6rem; }
+    .mon-quando { white-space: nowrap; font-variant-numeric: tabular-nums; }
+    .mon-aviso-motivo small { max-width: 60ch; }
+    #monExcRobo .alert { margin: .8rem 0; }
+    #monExcForm { margin-top: .8rem; }
+    .mon-exc-tabela td:first-child small { max-width: 38ch; }
+    .mon-exc fieldset { margin-bottom: .4rem; }
+    .mon-exc legend { margin-bottom: .4rem; font-size: 1.05rem; font-weight: 800; }
+    .mon-exc-clientes { display: flex; flex-wrap: wrap; gap: .45rem; margin: 0 0 .8rem; padding: 0; list-style: none; }
+    .mon-exc-clientes:empty { display: none; }
+    .mon-exc-clientes li { display: flex; align-items: center; gap: .3rem; padding-left: .75rem; border: 1px solid var(--line-strong); border-radius: 12px; background: var(--surface-soft); font-size: var(--fs-md); }
+    .mon-exc-clientes small { color: var(--ink-500); }
+    .mon-exc-clientes button { display: grid; place-items: center; width: 40px; height: 40px; border: 0; color: var(--ink-700); background: none; }
+    .mon-exc-achados { max-width: 720px; margin: -.3rem 0 .8rem; padding: 0; border: 1px solid var(--line-strong); border-radius: 12px; list-style: none; overflow: hidden; }
+    .mon-exc-achados li + li { border-top: 1px solid var(--line); }
+    .mon-exc-achados button { display: flex; flex-wrap: wrap; gap: .1rem .8rem; width: 100%; min-height: 44px; padding: .55rem .8rem; border: 0; color: var(--ink-900); background: var(--surface); text-align: left; }
+    .mon-exc-achados button:hover { background: var(--surface-soft); }
+    .mon-exc-achados small { color: var(--ink-500); }
+    .mon-exc-pe { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .6rem 1rem; padding: .8rem 0 1.1rem; border-bottom: 1px solid var(--line); }
+    .mon-exc-pe .btn { min-height: 44px; }
+    .mon-exc-fila-acoes { display: flex; gap: .4rem; justify-content: flex-end; }
+    .mon-exc-titulo { margin: 1.1rem 0 .5rem; font-size: 1.05rem; font-weight: 800; }
+    .ficha-avisos-titulo { margin: 1rem 0 .3rem; font-size: var(--fs-md); font-weight: 700; }
+    .ficha-avisos { margin: 0; padding: 0; list-style: none; }
+    .ficha-avisos li { display: grid; grid-template-columns: 92px minmax(0, 1fr); gap: .6rem; padding: .4rem 0; border-top: 1px solid var(--line); font-size: var(--fs-sm); }
+    .ficha-avisos small { display: block; margin-top: .15rem; color: var(--ink-500); }
     .ficha-secao-topo { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem; }
     .ficha-secao-topo .btn-outline-secondary { color: var(--ink-700); border-color: var(--line-strong); }
     .ficha-endereco { margin: 0; color: var(--ink-700); font-size: var(--fs-sm); }
@@ -887,6 +914,12 @@
     .mon-fita i { display: inline-grid; place-items: center; flex: 0 0 13px; width: 13px; height: 20px; border-radius: 3px; color: #fff; background: var(--line-strong); font: 800 13px/1 sans-serif; }
     .mon-fita i.ok { background: #3f8a69; }
     .mon-fita i.dev { background: #b91c1c; }
+    .mon-nb { font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
+    .mon-dev-nota { padding: .5rem 0; }
+    .mon-dev-nota + .mon-dev-nota { border-top: 1px solid var(--line); }
+    .mon-dev-nota header { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem .9rem; }
+    .mon-dev-total { margin-left: auto; }
+    .mon-dev .mon-dev-aberta > td { padding: .25rem 1rem; background: var(--surface-soft); }
     .mon-legenda { flex-wrap: wrap; gap: 1.1rem; margin-bottom: .6rem; color: var(--ink-700); font-size: var(--fs-sm); }
     .mon-legenda span { display: flex; align-items: center; gap: .35rem; }
     .mon .mon-alerta { margin-top: .3rem; color: var(--danger); font-weight: 700; }
@@ -940,6 +973,9 @@
       .mon-topo .btn { min-height: 44px; min-width: 44px; white-space: nowrap; }
       .mon-topo > div:first-child { flex: 1 1 auto; }
       .mon-filtros { gap: .6rem; margin: .7rem 0; }
+      .mon-filtros-avisos { display: grid; grid-template-columns: 1fr 1fr; }
+      .mon-filtros-avisos > div { min-width: 0 !important; }
+      .mon-filtros-avisos > .mon-seg, .mon-filtros-avisos > .mon-cresce { grid-column: 1 / -1; }
       .mon-filtros-rotas { display: grid; grid-template-columns: 2fr 3fr; }
       .mon-filtros-rotas:has([data-mon-grupo-caixa]:not([hidden])) { grid-template-columns: 1fr 1fr; }
       .mon-filtros-rotas:has([data-mon-grupo-caixa]:not([hidden])) > .mon-cresce { grid-column: 1 / -1; }
@@ -979,7 +1015,8 @@
       .mon-dev thead { display: none; }
       .mon-dev tr { padding: .6rem 0; border-bottom: 1px solid var(--line); }
       .mon-dev td { display: flex; justify-content: space-between; gap: 1rem; padding: .2rem 0; border: 0; white-space: normal; }
-      .mon-dev td:first-child, .mon-dev td:nth-child(2) { display: block; }
+      .mon-dev td:first-child, .mon-dev td:nth-child(2), .mon-dev td.mon-aviso-motivo, .mon-dev td.mon-bloco, .mon-dev .mon-dev-aberta > td { display: block; }
+      .mon-dev td.mon-quando, .mon-dev td.mon-nb { display: flex; }
       .mon-dev td[data-rotulo]::before { content: attr(data-rotulo); color: var(--ink-500); font-size: var(--fs-sm); font-weight: 500; }
       .mon-dev .mon-fita i { flex: 1 1 0; width: auto; min-width: 0; font-size: 9px; }
     }

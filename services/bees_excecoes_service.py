@@ -1,0 +1,277 @@
+"""Exceções de entrega do BEES One pedidas no painel e lançadas pelo robô.
+
+Mesmo desenho da digitação de pedidos: a pessoa pede, a fila guarda, o robô lança e devolve o
+resultado. Fica fora da fila do Promax, então um relatório não atrasa uma exceção.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Iterable, Mapping
+from datetime import date, datetime, time, timedelta
+from time import monotonic
+from typing import Any
+
+import psycopg
+from psycopg import sql
+from psycopg.rows import dict_row
+
+from bot_api.services.bees_rotas import FUSO_LOCAL
+from bot_api.services.filial_labels import FILIAL_LABELS
+from bot_api.services.monitoramento_service import MonitoramentoIndisponivel
+
+MINUTOS_ABANDONADA = 10  # robô que sumiu no meio: outro retoma (ele confere no BEES antes de lançar)
+MINUTOS_ROBO_SUMIU = 3
+POR_VEZ = 10
+SEGUNDOS_CENTROS = 600
+REPETIVEIS = ("recusada", "falhou")
+RESULTADOS = ("salva", "ja_existia", "recusada", "falhou", "conferir")
+
+
+class ExcecaoRepetida(ValueError):
+    pass
+
+
+class BeesExcecoesService:
+    def __init__(self, *, base: Any, centros: Callable[[], Mapping[str, str]]) -> None:
+        """``centros`` é a dRevendas: Cód. CDD do BEES (coluna PUXADA) -> filial do painel."""
+        self.base = base
+        self._ler_centros = centros
+        self._centros: tuple[float, dict[str, str]] = (0.0, {})
+        self._pronto = False
+
+    def centros(self) -> dict[str, str]:
+        lidos_em, centros = self._centros
+        if not centros or monotonic() - lidos_em > SEGUNDOS_CENTROS:
+            novos = {_centro(codigo): filial for codigo, filial in self._ler_centros().items() if _centro(codigo) and filial}
+            if novos:  # banco fora do ar: fica com a última lista boa
+                centros = novos
+                self._centros = (monotonic(), centros)
+        return centros
+
+    def _tabelas(self) -> dict[str, sql.Composed]:
+        return {"t": self.base._t("bees_excecoes"), "r": self.base._t("bees_excecoes_robos")}
+
+    def _executar(self, consulta: str, parametros: Mapping[str, Any] | None = None) -> list[dict[str, Any]]:
+        try:
+            with self.base._connect() as conn:
+                if not self._pronto:
+                    self._criar(conn)
+                with conn.cursor(row_factory=dict_row) as cur:
+                    cur.execute(sql.SQL(consulta).format(**self._tabelas()), parametros or {})
+                    return cur.fetchall() if cur.description else []
+        except psycopg.errors.UniqueViolation as exc:
+            raise ExcecaoRepetida("Já existe um envio igual na fila para este cliente e esta data.") from exc
+        except psycopg.Error as exc:
+            raise MonitoramentoIndisponivel("Não foi possível falar com o banco agora.") from exc
+
+    def _criar(self, conn: psycopg.Connection[Any]) -> None:
+        for comando in (
+            """
+            CREATE TABLE IF NOT EXISTS {t} (
+                id BIGSERIAL PRIMARY KEY,
+                filial VARCHAR(10) NOT NULL,
+                cliente VARCHAR(20) NOT NULL,
+                documento VARCHAR(20) NOT NULL,
+                nome TEXT NOT NULL DEFAULT '',
+                tipo VARCHAR(10) NOT NULL,
+                data_entrega DATE NOT NULL,
+                prazo TIMESTAMP,
+                status VARCHAR(12) NOT NULL DEFAULT 'fila',
+                mensagem TEXT NOT NULL DEFAULT '',
+                por TEXT NOT NULL,
+                robo TEXT NOT NULL DEFAULT '',
+                criado_em TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                inicio_em TIMESTAMPTZ,
+                fim_em TIMESTAMPTZ
+            )
+            """,
+            # Dois cliques, ou duas pessoas, não geram a mesma exceção duas vezes.
+            "CREATE UNIQUE INDEX IF NOT EXISTS bees_excecoes_aberta_uq ON {t} (filial, cliente, tipo, data_entrega) WHERE status IN ('fila', 'enviando')",
+            "CREATE INDEX IF NOT EXISTS bees_excecoes_filial_idx ON {t} (filial, criado_em DESC)",
+            """
+            CREATE TABLE IF NOT EXISTS {r} (
+                robo TEXT PRIMARY KEY,
+                filiais TEXT[] NOT NULL DEFAULT '{{}}',
+                visto_em TIMESTAMPTZ NOT NULL,
+                erro TEXT NOT NULL DEFAULT ''
+            )
+            """,
+        ):
+            conn.execute(sql.SQL(comando).format(**self._tabelas()))
+        conn.commit()
+        self._pronto = True
+
+    # ------------------------------------------------------------------ painel
+    def pedir(self, clientes: Iterable[Mapping[str, str]], *, tipo: str, data_entrega: date, prazo: datetime | None, por: str) -> list[dict[str, Any]]:
+        """Grava todos ou nenhum: metade de um envio na fila confunde quem pediu."""
+        linhas = [
+            {"filial": c["filial"], "cliente": c["cliente"], "documento": c["documento"], "nome": c["nome"], "tipo": tipo, "data": data_entrega, "prazo": prazo, "por": por}
+            for c in clientes
+        ]
+        self._executar("SELECT 1 FROM {t} LIMIT 1")
+        try:
+            with self.base._connect() as conn, conn.cursor(row_factory=dict_row) as cur:
+                saida = []
+                for linha in linhas:
+                    try:
+                        cur.execute(
+                            sql.SQL(
+                                "INSERT INTO {t} (filial, cliente, documento, nome, tipo, data_entrega, prazo, por) "
+                                "VALUES (%(filial)s, %(cliente)s, %(documento)s, %(nome)s, %(tipo)s, %(data)s, %(prazo)s, %(por)s) RETURNING *"
+                            ).format(**self._tabelas()),
+                            linha,
+                        )
+                    except psycopg.errors.UniqueViolation as exc:
+                        raise ExcecaoRepetida(f"O NB {linha['cliente']} já tem este mesmo envio na fila. Nada foi enviado.") from exc
+                    saida.append(_excecao(cur.fetchone()))
+                return saida
+        except psycopg.Error as exc:
+            raise MonitoramentoIndisponivel("Não foi possível falar com o banco agora.") from exc
+
+    def recentes(self, filiais: Iterable[str] | None, *, limite: int = 100) -> list[dict[str, Any]]:
+        """A fila é da equipe: um vê o que o outro já pediu. ``filiais=None`` é quem vê todas."""
+        self._vencer()
+        lista = None if filiais is None else sorted(filiais)
+        return [
+            _excecao(l)
+            for l in self._executar(
+                "SELECT * FROM {t} WHERE (%(filiais)s::text[] IS NULL OR filial = ANY(%(filiais)s)) AND criado_em > NOW() - INTERVAL '30 days' ORDER BY criado_em DESC, id DESC LIMIT %(limite)s",
+                {"filiais": lista, "limite": limite},
+            )
+        ]
+
+    def filial_de(self, identificador: int) -> str:
+        linhas = self._executar("SELECT filial FROM {t} WHERE id = %(id)s", {"id": identificador})
+        return linhas[0]["filial"] if linhas else ""
+
+    def cancelar(self, identificador: int) -> bool:
+        """Só enquanto está na fila; depois disso quem desfaz é o BEES One."""
+        return bool(self._executar("UPDATE {t} SET status = 'cancelada', fim_em = NOW() WHERE id = %(id)s AND status = 'fila' RETURNING id", {"id": identificador}))
+
+    def repetir(self, identificador: int) -> bool:
+        return bool(self._executar(
+            "UPDATE {t} SET status = 'fila', mensagem = '', robo = '', inicio_em = NULL, fim_em = NULL WHERE id = %(id)s AND status = ANY(%(repetiveis)s) RETURNING id",
+            {"id": identificador, "repetiveis": list(REPETIVEIS)},
+        ))
+
+    def robo(self, *, agora: datetime | None = None) -> dict[str, Any]:
+        """Quem está ligado e quais operações a conta do BEES One deste robô alcança."""
+        desde = (agora or datetime.now(FUSO_LOCAL)) - timedelta(minutes=MINUTOS_ROBO_SUMIU)
+        linhas = self._executar("SELECT * FROM {r} ORDER BY visto_em DESC")
+        vivos = [l for l in linhas if l["visto_em"] >= desde]
+        prontos = [l for l in vivos if not l["erro"]]
+        # Sem ninguém ligado, valem as operações do último que apareceu: dá para deixar na fila.
+        base = prontos or vivos or linhas[:1]
+        return {
+            "situacao": "ligado" if prontos else "com_erro" if vivos else "desligado",
+            "filiais": sorted({f for l in base for f in l["filiais"]}),
+            "erro": "" if prontos else next((l["erro"] for l in vivos), ""),
+        }
+
+    # -------------------------------------------------------------------- robô
+    def proximas(self, robo: str, centros: Iterable[str], *, ligou: bool = False, agora: datetime | None = None) -> list[dict[str, Any]]:
+        """O robô avisa que está vivo e leva o que há para lançar nas operações da conta dele.
+
+        Sem ``centros`` (ainda não entrou no BEES One) valem os da última vez.
+        """
+        agora = agora or datetime.now(FUSO_LOCAL)
+        por_centro = self.centros()
+        lista = sorted({por_centro[c] for c in map(_centro, centros) if c in por_centro})
+        # Ligar de novo é o sinal de que alguém conferiu a senha: limpa a trava.
+        linha = self._executar(
+            """
+            INSERT INTO {r} AS atual (robo, filiais, visto_em) VALUES (%(robo)s, %(filiais)s, %(agora)s)
+            ON CONFLICT (robo) DO UPDATE SET filiais = CASE WHEN cardinality(EXCLUDED.filiais) = 0 THEN atual.filiais ELSE EXCLUDED.filiais END, visto_em = EXCLUDED.visto_em,
+                erro = CASE WHEN %(ligou)s THEN '' ELSE atual.erro END
+            RETURNING erro, filiais
+            """,
+            {"robo": robo, "filiais": lista, "agora": agora, "ligou": ligou},
+        )
+        if linha[0]["erro"]:
+            return []
+        self._vencer(agora=agora)
+        linhas = self._executar(
+            """
+            UPDATE {t} SET status = 'enviando', robo = %(robo)s, inicio_em = %(agora)s
+            WHERE id IN (
+                SELECT id FROM {t}
+                WHERE filial = ANY(%(filiais)s) AND (status = 'fila' OR (status = 'enviando' AND inicio_em < %(abandonada)s))
+                ORDER BY criado_em, id LIMIT %(limite)s FOR UPDATE SKIP LOCKED
+            )
+            RETURNING *
+            """,
+            {"robo": robo, "agora": agora, "filiais": linha[0]["filiais"], "abandonada": agora - timedelta(minutes=MINUTOS_ABANDONADA), "limite": POR_VEZ},
+        )
+        centro_da_filial = {filial: centro for centro, filial in por_centro.items()}
+        return [
+            {
+                "id": l["id"], "centro": centro_da_filial.get(l["filial"], ""), "filial": l["filial"], "cliente": l["cliente"], "documento": l["documento"], "nome": l["nome"], "tipo": l["tipo"],
+                "data_entrega": l["data_entrega"].isoformat(), "prazo_data": l["prazo"].strftime("%Y-%m-%d") if l["prazo"] else "", "prazo_hora": l["prazo"].strftime("%H:%M") if l["prazo"] else "",
+            }
+            for l in sorted(linhas, key=lambda l: l["id"])
+        ]
+
+    def resultado(self, identificador: int, robo: str, *, status: str, mensagem: str = "") -> bool:
+        if status not in RESULTADOS:
+            raise ValueError("Resultado desconhecido.")
+        return bool(self._executar(
+            "UPDATE {t} SET status = %(status)s, mensagem = %(mensagem)s, fim_em = NOW() WHERE id = %(id)s AND robo = %(robo)s AND status = 'enviando' RETURNING id",
+            {"id": identificador, "robo": robo, "status": status, "mensagem": mensagem[:400]},
+        ))
+
+    def travar(self, robo: str, erro: str) -> None:
+        """Senha recusada: insistir bloqueia a conta. O que estava com ele volta para a fila."""
+        self._executar("UPDATE {r} SET erro = %(erro)s WHERE robo = %(robo)s", {"robo": robo, "erro": erro[:300] or "Acesso recusado."})
+        self._executar("UPDATE {t} SET status = 'fila', robo = '', inicio_em = NULL WHERE robo = %(robo)s AND status = 'enviando'", {"robo": robo})
+
+    def _vencer(self, *, agora: datetime | None = None) -> None:
+        """Depois do prazo a exceção não serve mais: avisa em vez de lançar atrasada."""
+        local = (agora or datetime.now(FUSO_LOCAL)).astimezone(FUSO_LOCAL).replace(tzinfo=None)
+        self._executar(
+            "UPDATE {t} SET status = 'falhou', fim_em = NOW(), mensagem = 'O prazo passou antes de o robô lançar. Envie de novo com outro prazo.' "
+            "WHERE status = 'fila' AND (prazo <= %(agora)s OR data_entrega < %(hoje)s)",
+            {"agora": local, "hoje": local.date()},
+        )
+
+
+def conferir_datas(tipo: str, data_entrega: date, prazo_data: date | None, prazo_hora: time | None, *, agora: datetime) -> datetime | None:
+    """As mesmas travas da tela do BEES One, para o erro aparecer antes de ir para a fila."""
+    local = agora.astimezone(FUSO_LOCAL).replace(tzinfo=None)
+    if data_entrega < local.date():
+        raise ValueError("A data da entrega já passou.")
+    if data_entrega > local.date() + timedelta(days=60):
+        raise ValueError("Escolha uma data de entrega nos próximos 60 dias.")
+    if tipo == "exclusao":
+        return None  # tirar uma data não tem prazo de pedido
+    if (prazo_data is None) != (prazo_hora is None):
+        raise ValueError("Informe a data e a hora do prazo, ou deixe as duas em branco.")
+    if prazo_data is None or prazo_hora is None:
+        return None
+    if prazo_data > data_entrega:
+        raise ValueError("O prazo do pedido não pode ser depois da entrega.")
+    prazo = datetime.combine(prazo_data, prazo_hora.replace(second=0, microsecond=0, tzinfo=None))
+    if prazo <= local:
+        raise ValueError("O prazo do pedido já passou.")
+    return prazo
+
+
+def _centro(codigo: Any) -> str:
+    """747530, 0747530 e 00747530 são o mesmo CDD."""
+    return "".join(c for c in str(codigo or "") if c.isdigit()).lstrip("0")
+
+
+def _no_prazo(linha: Mapping[str, Any]) -> bool:
+    local = datetime.now(FUSO_LOCAL).replace(tzinfo=None)
+    return linha["data_entrega"] >= local.date() and (linha["prazo"] is None or linha["prazo"] > local)
+
+
+def _excecao(linha: Mapping[str, Any]) -> dict[str, Any]:
+    def quando(valor: datetime | None) -> str:
+        return valor.astimezone(FUSO_LOCAL).strftime("%Y-%m-%dT%H:%M") if valor else ""
+
+    return {
+        "id": linha["id"], "filial": linha["filial"], "operacao": FILIAL_LABELS.get(linha["filial"], linha["filial"]), "cliente": linha["cliente"], "nome": linha["nome"],
+        "tipo": linha["tipo"], "data_entrega": linha["data_entrega"].isoformat(), "prazo": linha["prazo"].strftime("%Y-%m-%dT%H:%M") if linha["prazo"] else "",
+        "por": linha["por"], "status": linha["status"], "mensagem": linha["mensagem"], "criado_em": quando(linha["criado_em"]), "fim_em": quando(linha["fim_em"]),
+        "pode_repetir": linha["status"] in REPETIVEIS and _no_prazo(linha), "pode_cancelar": linha["status"] == "fila",
+    }
