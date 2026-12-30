@@ -16,6 +16,7 @@
 
           <div id="monRotas" role="tabpanel" aria-labelledby="monRotasTab">
             <div class="mon-filtros mon-filtros-rotas">
+              <div data-mon-grupo-caixa hidden><label class="form-label small fw-semibold mb-1" for="monRotasGrupo">Grupo</label><select class="form-select" id="monRotasGrupo" data-mon-grupo></select></div>
               <div><label class="form-label small fw-semibold mb-1" for="monRotasFilial">Operação</label><select class="form-select" id="monRotasFilial" data-mon-filial="todas"></select></div>
               <div class="mon-cresce"><label class="form-label small fw-semibold mb-1" for="monRotasBusca">Buscar cliente ou rota</label><input class="form-control" id="monRotasBusca" type="search" placeholder="NB, cliente, mapa, motorista ou placa" autocomplete="off"></div>
             </div>
@@ -26,6 +27,7 @@
 
           <div id="monRelacao" role="tabpanel" aria-labelledby="monRelacaoTab" hidden>
             <div class="mon-filtros">
+              <div data-mon-grupo-caixa hidden><label class="form-label small fw-semibold mb-1" for="monRelacaoGrupo">Grupo</label><select class="form-select" id="monRelacaoGrupo" data-mon-grupo></select></div>
               <div class="mon-cresce"><label class="form-label small fw-semibold mb-1" for="monMapa">Mapa aberto</label><select class="form-select" id="monMapa"></select></div>
               <div class="mon-seg" role="group" aria-label="Ver por">
                 <button type="button" data-mon-por="produto" aria-pressed="true">Por produto</button>
@@ -46,6 +48,7 @@
 
           <div id="monDevolucoes" role="tabpanel" aria-labelledby="monDevolucoesTab" hidden>
             <div class="mon-filtros">
+              <div data-mon-grupo-caixa hidden><label class="form-label small fw-semibold mb-1" for="monDevGrupo">Grupo</label><select class="form-select" id="monDevGrupo" data-mon-grupo></select></div>
               <div><label class="form-label small fw-semibold mb-1" for="monDevFilial">Operação</label><select class="form-select" id="monDevFilial" data-mon-filial="todas"></select></div>
               <div class="mon-seg" role="group" aria-label="Período">
                 <button type="button" data-mon-dias="15" aria-pressed="false">15 dias</button>
@@ -57,6 +60,7 @@
 
           <div id="monClientes" role="tabpanel" aria-labelledby="monClientesTab" hidden>
             <form class="mon-filtros" id="monClientesForm" role="search" autocomplete="off">
+              <div data-mon-grupo-caixa hidden><label class="form-label small fw-semibold mb-1" for="monClientesGrupo">Grupo</label><select class="form-select" id="monClientesGrupo" data-mon-grupo></select></div>
               <div><label class="form-label small fw-semibold mb-1" for="monClientesFilial">Operação</label><select class="form-select" id="monClientesFilial" data-mon-filial="uma"></select></div>
               <div class="mon-cresce"><label class="form-label small fw-semibold mb-1" for="monClientesBusca">Cliente</label><div class="input-group"><input class="form-control" id="monClientesBusca" type="search" minlength="2" maxlength="120" placeholder="NB, nome ou CPF/CNPJ"><button class="btn btn-primary" type="submit"><i class="bi bi-search me-1" aria-hidden="true"></i>Buscar</button></div></div>
             </form>

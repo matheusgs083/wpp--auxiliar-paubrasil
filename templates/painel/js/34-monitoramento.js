@@ -3,7 +3,7 @@
     const MON_ABAS = ["rotas", "relacao", "devolucoes", "clientes"];
     const MON_ATUALIZA_MS = 60000;
     const MON_COBRANCAS_MS = 120000; // Pix e boletos do mapa aberto são consultados na Numus: menos vezes
-    const monUi = { aba: "rotas", rotas: null, erro: "", aberta: "", detalhes: {}, relacao: null, por: "produto", item: "", dias: 30, seq: {}, timer: null, recado: null, filtros: {}, achados: [], produtos: {}, notasAbertas: new Set(), buscado: "", buscaTimer: null };
+    const monUi = { aba: "rotas", rotas: null, erro: "", aberta: "", detalhes: {}, relacao: null, por: "produto", item: "", dias: 30, seq: {}, timer: null, recado: null, filtros: {}, grupo: "", achados: [], produtos: {}, notasAbertas: new Set(), buscado: "", buscaTimer: null };
 
     function monUrl(caminho) { return `${CONFIG.endpoints.monitoramento}/${caminho}`; }
     function monEl(id) { return document.getElementById(id); }
@@ -68,13 +68,41 @@
       return !d?.detalhe || Boolean(d.erroCobrancas) || d.versao !== monVersaoMapa(chave) || Date.now() - d.pedidoEm >= MON_COBRANCAS_MS;
     }
 
-    function monPreencherFiliais(operacoes) {
-      document.querySelectorAll("[data-mon-filial]").forEach(select => {
-        const atual = select.value;
-        const todas = select.dataset.monFilial === "todas" && operacoes.length > 1 ? '<option value="">Todas</option>' : "";
-        select.innerHTML = todas + operacoes.map(o => `<option value="${escapeHtml(o.filial)}">${escapeHtml(o.nome)}</option>`).join("");
-        if (Array.from(select.options).some(o => o.value === atual)) select.value = atual;
+    // Grupo de operações: os mesmos da Entrega, e um só para todas as telas do Monitoramento.
+    function monNoGrupo(filial) { return entregaOperacaoNoGrupo(filial, monUi.grupo); }
+
+    function monOpcoes(select, html) {
+      if (select.dataset.html === html) return; // não fecha a lista que a pessoa está usando
+      const atual = select.value;
+      select.dataset.html = html;
+      select.innerHTML = html;
+      if (Array.from(select.options).some(o => o.value === atual)) select.value = atual;
+    }
+
+    function monPreencherFiliais(todasOperacoes) {
+      const grupos = ENTREGA_GRUPOS.filter(([id]) => todasOperacoes.some(o => entregaOperacaoNoGrupo(o.filial, id)));
+      if (!grupos.some(([id]) => id === monUi.grupo)) monUi.grupo = "";
+      document.querySelectorAll("[data-mon-grupo-caixa]").forEach(caixa => { caixa.hidden = grupos.length < 2; });
+      document.querySelectorAll("[data-mon-grupo]").forEach(select => {
+        monOpcoes(select, '<option value="">Todos</option>' + grupos.map(([id, nome]) => `<option value="${id}">${escapeHtml(nome)}</option>`).join(""));
+        select.value = monUi.grupo;
       });
+      const operacoes = todasOperacoes.filter(o => monNoGrupo(o.filial));
+      document.querySelectorAll("[data-mon-filial]").forEach(select => {
+        const todas = select.dataset.monFilial === "todas" && operacoes.length > 1 ? '<option value="">Todas</option>' : "";
+        monOpcoes(select, todas + operacoes.map(o => `<option value="${escapeHtml(o.filial)}">${escapeHtml(o.nome)}</option>`).join(""));
+      });
+    }
+
+    function monEscolherGrupo(grupo) {
+      const cliente = monEl("monClientesFilial").value;
+      monUi.grupo = grupo;
+      monPreencherFiliais(monUi.rotas?.operacoes || []);
+      renderMonRotas();
+      if (monUi.aba === "relacao") monPrepararRelacao();
+      if (monUi.aba === "devolucoes") monMostrarDevolucoes();
+      // A operação da busca mudou junto: o resultado na tela seria de fora do grupo.
+      if (monEl("monClientesFilial").value !== cliente && monEl("monClientesBusca").value.trim().length >= 2) monBuscarClientes();
     }
 
     function renderMonAtualizado() {
@@ -201,9 +229,9 @@
       const filial = monEl("monRotasFilial").value;
       const busca = monEl("monRotasBusca").value.trim().toLowerCase();
       const comCliente = new Set(monAchados().map(monChave));
-      const mapas = monUi.rotas.mapas.filter(m => (!filial || m.filial === filial) && (!busca || comCliente.has(monChave(m)) || `${m.mapa} ${monMotorista(m)} ${m.placa}`.toLowerCase().includes(busca)));
+      const mapas = monUi.rotas.mapas.filter(m => monNoGrupo(m.filial) && (!filial || m.filial === filial) && (!busca || comCliente.has(monChave(m)) || `${m.mapa} ${monMotorista(m)} ${m.placa}`.toLowerCase().includes(busca)));
       if (!mapas.length) {
-        alvo.innerHTML = monVazio(monUi.rotas.sem_importacao ? "A portaria (03.11.20) ainda não foi importada neste mês." : busca ? monUi.buscado !== busca && busca.length >= 3 ? "Procurando nos clientes das rotas..." : "Nenhum cliente, mapa, motorista ou placa com essa busca nas rotas abertas." : "Nenhuma rota aberta agora.");
+        alvo.innerHTML = monVazio(monUi.rotas.sem_importacao ? "A portaria (03.11.20) ainda não foi importada neste mês." : busca ? monUi.buscado !== busca && busca.length >= 3 ? "Procurando nos clientes das rotas..." : "Nenhum cliente, mapa, motorista ou placa com essa busca nas rotas abertas." : filial || monUi.grupo ? "Nenhuma rota aberta agora neste grupo ou operação." : "Nenhuma rota aberta agora.");
         return;
       }
       const grupos = [["na_rua", "Na rua"], ["falta_fechar", "Voltaram, falta fechar"], ["nao_saiu", "Ainda não saíram"], ["parado", "Sem movimento há mais de 7 dias"]];
@@ -244,7 +272,7 @@
         }
         monUi.buscado = busca.toLowerCase();
         const filial = monEl("monRotasFilial").value;
-        const visiveis = monUi.achados.filter(a => !filial || a.filial === filial);
+        const visiveis = monUi.achados.filter(a => monNoGrupo(a.filial) && (!filial || a.filial === filial));
         // Um cliente só: abre a rota já no cliente.
         if (visiveis.length === 1) monIrAoCliente(visiveis[0]); else renderMonRotas();
       }, 350);
@@ -511,12 +539,12 @@
     function monPrepararRelacao() {
       const select = monEl("monMapa");
       if (!select || !monUi.rotas) return;
-      const mapas = monUi.rotas.mapas.filter(m => m.situacao !== "parado");
+      const mapas = monUi.rotas.mapas.filter(m => m.situacao !== "parado" && monNoGrupo(m.filial));
       const atual = select.value;
       select.innerHTML = mapas.length ? mapas.map(m => `<option value="${escapeHtml(monChave(m))}">${escapeHtml(`${m.mapa}, ${monMotorista(m)} (${m.operacao})`)}</option>`).join("") : '<option value="">Nenhum mapa aberto</option>';
       if (mapas.some(m => monChave(m) === atual)) select.value = atual;
       if (select.value && monUi.relacao?.chave !== select.value) monCarregarRelacao(select.value);
-      if (!select.value) { monEl("monItens").innerHTML = ""; monEl("monFolha").innerHTML = monVazio("Nenhum mapa aberto agora."); }
+      if (!select.value) { monEl("monItens").innerHTML = ""; monEl("monFolha").innerHTML = monVazio(monUi.grupo ? "Nenhum mapa aberto agora neste grupo." : "Nenhum mapa aberto agora."); monUi.relacao = null; monVez("relacao"); }
     }
 
     async function monCarregarRelacao(chave) {
@@ -667,10 +695,19 @@
       if (filial) params.set("filial", filial);
       try {
         const d = await req(`${monUrl("devolucoes")}?${params}`);
-        if (vez === monUi.seq.devolucoes) alvo.innerHTML = renderMonDevolucoes(d);
+        if (vez !== monUi.seq.devolucoes) return;
+        monUi.devolucoes = d;
+        monMostrarDevolucoes();
       } catch (error) {
         if (vez === monUi.seq.devolucoes) alvo.innerHTML = monErro(error.message || "Não foi possível buscar as devoluções.", "devolucoes");
       }
+    }
+
+    function monMostrarDevolucoes() {
+      const d = monUi.devolucoes;
+      if (!d) return;
+      const clientes = d.clientes.filter(c => monNoGrupo(c.filial));
+      monEl("monDevLista").innerHTML = renderMonDevolucoes({ ...d, clientes, em_rota: clientes.filter(c => c.mapa_hoje).length });
     }
 
     function renderMonDevolucoes(d) {
@@ -775,6 +812,7 @@
         const grupo = event.target;
         if (grupo.open && grupo.dataset.grupoMon && !grupo.querySelector(".mon-rota")) renderMonRotas();
       }, true);
+      pane.querySelectorAll("[data-mon-grupo]").forEach(select => select.addEventListener("change", () => monEscolherGrupo(select.value)));
       monEl("monRotasFilial").addEventListener("change", renderMonRotas);
       monEl("monRotasBusca").addEventListener("input", monBuscarRota);
       pane.querySelector(".mon-subabas").addEventListener("keydown", event => {

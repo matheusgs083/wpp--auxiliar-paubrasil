@@ -933,6 +933,8 @@
       .mon-topo > div:first-child { flex: 1 1 auto; }
       .mon-filtros { gap: .6rem; margin: .7rem 0; }
       .mon-filtros-rotas { display: grid; grid-template-columns: 2fr 3fr; }
+      .mon-filtros-rotas:has([data-mon-grupo-caixa]:not([hidden])) { grid-template-columns: 1fr 1fr; }
+      .mon-filtros-rotas:has([data-mon-grupo-caixa]:not([hidden])) > .mon-cresce { grid-column: 1 / -1; }
       .mon-filtros-rotas > div:not(.mon-seg) { min-width: 0; }
       .mon-link, .mon-bt, .mon-ver-produtos, .mon-voltar, .mon-seg button, .mon-motivos button, .mon-filtro-rota button { min-height: 44px; }
       .mon-filtro-rota { flex-wrap: nowrap; margin-inline: -.2rem; padding: .2rem .2rem .7rem; overflow-x: auto; }
