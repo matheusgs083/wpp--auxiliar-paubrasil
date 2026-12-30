@@ -10,7 +10,7 @@ from pydantic import BaseModel, Field
 
 from bot_api.commercial_scope import normalize_numeric_code
 from bot_api.services.bees_excecoes_gerencial import SITUACOES, excecoes_em_excel, resumir
-from bot_api.services.bees_excecoes_service import ExcecaoRepetida, conferir_datas
+from bot_api.services.bees_excecoes_service import DIAS_FIXOS, ExcecaoRepetida, conferir_datas
 from bot_api.services.bees_rotas import FUSO_LOCAL
 from bot_api.services.filial_labels import FILIAL_LABELS
 from bot_api.services.monitoramento_service import MonitoramentoIndisponivel
@@ -31,8 +31,9 @@ class ClienteDaExcecao(BaseModel):
 
 class NovaExcecao(BaseModel):
     clientes: list[ClienteDaExcecao] = Field(min_length=1, max_length=MAX_CLIENTES)
-    tipo: Literal["inclusao", "exclusao"] = "inclusao"
-    data_entrega: date
+    tipo: Literal["inclusao", "exclusao", "fixo"] = "inclusao"
+    data_entrega: date | None = None
+    dias_fixos: list[Literal["MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY", "SUNDAY"]] = Field(default_factory=list, max_length=7)
     prazo_data: date | None = None
     prazo_hora: hora_do_dia | None = None
 
@@ -41,6 +42,7 @@ class PedidoRobo(BaseModel):
     worker: str = Field(min_length=1, max_length=120)
     centros: list[str] = Field(default_factory=list, max_length=100)
     ligou: bool = False
+    fixo: bool = False
     nota: str = Field(default="", max_length=600)
 
 
@@ -80,11 +82,11 @@ def create_admin_bees_excecoes_router(
         return context
 
     def quem_envia(context: dict[str, Any] = Depends(contexto)) -> dict[str, Any]:
-        exigir_permissao(context, PERMISSAO, "Seu usuário não tem a permissão Exceções do BEES.")
+        exigir_permissao(context, PERMISSAO, "Seu usuário não tem a permissão Datas no BEES.")
         return context
 
     def quem_acompanha(context: dict[str, Any] = Depends(contexto)) -> dict[str, Any]:
-        exigir_permissao(context, PERMISSAO_GERENCIAL, "Seu usuário não tem a permissão Gerencial das exceções.")
+        exigir_permissao(context, PERMISSAO_GERENCIAL, "Seu usuário não tem a permissão Gerencial das datas.")
         return context
 
     def nome_de(context: dict[str, Any]) -> str:
@@ -124,8 +126,14 @@ def create_admin_bees_excecoes_router(
         fora = sorted({FILIAL_LABELS.get(f, f) for f, _ in pedidos if not alcanca(f, conta)})
         if fora:
             raise HTTPException(status_code=409, detail=f"A conta do BEES One usada pelo robô não tem acesso a {', '.join(fora)}. Nada foi enviado.")
+        fixo = nova.tipo == "fixo"
+        if fixo and not nova.dias_fixos:
+            raise HTTPException(status_code=422, detail="Escolha pelo menos um dia da semana.")
+        if not fixo and nova.data_entrega is None:
+            raise HTTPException(status_code=422, detail="Informe a data da entrega.")
+        entrega = None if fixo else nova.data_entrega
         try:
-            prazo = conferir_datas(nova.tipo, nova.data_entrega, nova.prazo_data, nova.prazo_hora, agora=agora())
+            prazo = None if entrega is None else conferir_datas(nova.tipo, entrega, nova.prazo_data, nova.prazo_hora, agora=agora())
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
         cadastro = _tentar(lambda: service.clientes(pedidos))
@@ -138,25 +146,25 @@ def create_admin_bees_excecoes_router(
             # O mesmo NB existe em mais de uma operação: sem o CPF/CNPJ o robô poderia lançar no cliente errado.
             raise HTTPException(status_code=422, detail=f"Sem CPF ou CNPJ no cadastro: NB {', '.join(sem_documento)}. Nada foi enviado.")
         try:
-            criadas = _tentar(lambda: service.pedir(clientes, tipo=nova.tipo, data_entrega=nova.data_entrega, prazo=prazo, por=nome_de(context)))
+            criadas = _tentar(lambda: service.pedir(clientes, tipo=nova.tipo, data_entrega=entrega, prazo=prazo, por=nome_de(context), dias_fixos=nova.dias_fixos if fixo else ()))
         except ExcecaoRepetida as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
-        record_security_event(request, channel="api", event_type="admin_bees_excecao", decision="allowed", reason=f"filial={','.join(sorted({f for f, _ in pedidos}))};clientes={len(clientes)};tipo={nova.tipo};entrega={nova.data_entrega}")
-        registrar(request, context, "excecao_bees", clientes=[f"{filial}/{nb}" for filial, nb in pedidos], tipo=nova.tipo, data_entrega=nova.data_entrega.isoformat(), prazo=prazo.isoformat() if prazo else "")
+        record_security_event(request, channel="api", event_type="admin_bees_excecao", decision="allowed", reason=f"filial={','.join(sorted({f for f, _ in pedidos}))};clientes={len(clientes)};tipo={nova.tipo};entrega={entrega or nova.dias_fixos}")
+        registrar(request, context, "excecao_bees", clientes=[f"{filial}/{nb}" for filial, nb in pedidos], tipo=nova.tipo, data_entrega=entrega.isoformat() if entrega else "", dias_fixos=[DIAS_FIXOS[d] for d in nova.dias_fixos] if fixo else [], prazo=prazo.isoformat() if prazo else "")
         return {"ok": True, "excecoes": criadas}
 
     @router.post("/api/admin/monitoramento/excecoes/{identificador}/{acao}")
     def mudar(request: Request, identificador: int, acao: Literal["cancelar", "repetir"], context: dict[str, Any] = Depends(quem_envia)) -> dict[str, Any]:
         filial = _tentar(lambda: service.filial_de(identificador))
         if not filial:
-            raise HTTPException(status_code=404, detail="Exceção não encontrada.")
+            raise HTTPException(status_code=404, detail="Envio não encontrado.")
         exigir_filial(context, filial)
         try:
             feito = _tentar(lambda: getattr(service, acao)(identificador, nome_de(context)))
         except ExcecaoRepetida as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
         if not feito:
-            raise HTTPException(status_code=409, detail="Esta exceção já mudou de situação. Atualize a lista.")
+            raise HTTPException(status_code=409, detail="Este envio já mudou de situação. Atualize a lista.")
         registrar(request, context, f"excecao_bees_{acao}", id=identificador)
         return {"ok": True}
 
@@ -165,7 +173,7 @@ def create_admin_bees_excecoes_router(
         desde: date | None = Query(default=None),
         ate: date | None = Query(default=None),
         filial: str = Query(default="", max_length=40, description="Uma ou mais, separadas por vírgula"),
-        tipo: Literal["", "inclusao", "exclusao"] = Query(default=""),
+        tipo: Literal["", "inclusao", "exclusao", "fixo"] = Query(default=""),
         situacao: str = Query(default="", max_length=20),
         por: str = Query(default="", max_length=160),
         busca: str = Query(default="", max_length=80),
@@ -193,16 +201,16 @@ def create_admin_bees_excecoes_router(
     def gerencial_excel(dados: dict[str, Any] = Depends(consulta_gerencial)) -> Response:
         return Response(
             excecoes_em_excel(dados["itens"]), media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-            headers={"Content-Disposition": f'attachment; filename="excecoes-bees-{dados["desde"]}-a-{dados["ate"]}.xlsx"', "Cache-Control": "no-store"},
+            headers={"Content-Disposition": f'attachment; filename="datas-bees-{dados["desde"]}-a-{dados["ate"]}.xlsx"', "Cache-Control": "no-store"},
         )
 
     @router.get("/api/admin/monitoramento/excecoes/{identificador}/historico")
     def historico(identificador: int, context: dict[str, Any] = Depends(contexto)) -> dict[str, Any]:
         if not (tem_permissao(context, PERMISSAO) or tem_permissao(context, PERMISSAO_GERENCIAL)):
-            raise HTTPException(status_code=403, detail="Seu usuário não tem acesso às exceções.")
+            raise HTTPException(status_code=403, detail="Seu usuário não tem acesso às datas do BEES.")
         filial = _tentar(lambda: service.filial_de(identificador))
         if not filial:
-            raise HTTPException(status_code=404, detail="Exceção não encontrada.")
+            raise HTTPException(status_code=404, detail="Envio não encontrado.")
         exigir_filial(context, filial)
         return {"ok": True, "eventos": _tentar(lambda: service.historico(identificador))}
 
@@ -216,7 +224,7 @@ def create_admin_bees_excecoes_router(
 
     @router.post("/api/internal/bees/excecoes/proximas")
     def proximas(pedido: PedidoRobo, _robo: None = Depends(exigir_robo)) -> dict[str, Any]:
-        return {"ok": True, "excecoes": _tentar(lambda: service.proximas(pedido.worker, pedido.centros, ligou=pedido.ligou, nota=pedido.nota))}
+        return {"ok": True, "excecoes": _tentar(lambda: service.proximas(pedido.worker, pedido.centros, ligou=pedido.ligou, nota=pedido.nota, fixo=pedido.fixo))}
 
     @router.post("/api/internal/bees/excecoes/travar")
     def travar(pedido: RoboTravado, _robo: None = Depends(exigir_robo)) -> dict[str, Any]:

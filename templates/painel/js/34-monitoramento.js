@@ -200,7 +200,8 @@
       if (aba === "relacao") monPrepararRelacao();
       if (aba === "devolucoes") monCarregarDevolucoes();
       if (aba === "avisos") monCarregarAvisos();
-      if (aba === "excecoes") monCarregarExcecoes();
+      // Sempre começa pela exceção: o fixo muda toda semana e não pode ir por engano.
+      if (aba === "excecoes") { monExcModo("excecao"); monCarregarExcecoes(); }
     }
 
     // ---------------------------------------------------------------- rotas

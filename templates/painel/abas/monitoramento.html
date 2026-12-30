@@ -13,7 +13,7 @@
             <button class="pedido-subtab" type="button" role="tab" id="monDevolucoesTab" tabindex="-1" data-mon-aba="devolucoes" aria-selected="false" aria-controls="monDevolucoes"><i class="bi bi-arrow-return-left me-1" aria-hidden="true"></i>Devoluções seguidas</button>
             <button class="pedido-subtab" type="button" role="tab" id="monClientesTab" tabindex="-1" data-mon-aba="clientes" aria-selected="false" aria-controls="monClientes"><i class="bi bi-person-vcard me-1" aria-hidden="true"></i>Clientes</button>
             <button class="pedido-subtab" type="button" role="tab" id="monAvisosTab" tabindex="-1" data-mon-aba="avisos" aria-selected="false" aria-controls="monAvisos"><i class="bi bi-megaphone me-1" aria-hidden="true"></i>Avisos</button>
-            <button class="pedido-subtab" type="button" role="tab" id="monExcecoesTab" tabindex="-1" data-mon-aba="excecoes" aria-selected="false" aria-controls="monExcecoes" hidden><i class="bi bi-calendar-plus me-1" aria-hidden="true"></i>Exceções</button>
+            <button class="pedido-subtab" type="button" role="tab" id="monExcecoesTab" tabindex="-1" data-mon-aba="excecoes" aria-selected="false" aria-controls="monExcecoes" hidden><i class="bi bi-calendar-plus me-1" aria-hidden="true"></i>Data</button>
           </div>
 
           <div id="monRotas" role="tabpanel" aria-labelledby="monRotasTab">
@@ -88,13 +88,17 @@
           </div>
 
           <div id="monExcecoes" role="tabpanel" aria-labelledby="monExcecoesTab" hidden>
-            <div class="mon-seg mon-exc-partes" id="monExcPartes" role="group" aria-label="Partes das exceções" hidden>
+            <div class="mon-seg mon-exc-partes" id="monExcPartes" role="group" aria-label="Enviar datas ou acompanhar" hidden>
               <button type="button" data-mon-exc-parte="enviar" aria-pressed="true">Enviar</button>
               <button type="button" data-mon-exc-parte="gerencial" aria-pressed="false">Gerencial</button>
             </div>
             <div id="monExcEnvio">
             <div id="monExcRobo" role="status"></div>
             <form class="mon-exc" id="monExcForm" autocomplete="off">
+              <div class="mon-exc-modo" role="group" aria-label="O que mudar">
+                <button type="button" data-mon-exc-modo="excecao" aria-pressed="true"><b>Exceção</b><small>Só num dia</small></button>
+                <button type="button" data-mon-exc-modo="fixo" aria-pressed="false"><b>Fixo</b><small>Toda semana</small></button>
+              </div>
               <fieldset>
                 <legend>Clientes</legend>
                 <div class="mon-filtros">
@@ -106,8 +110,8 @@
                 <ul class="mon-exc-clientes" id="monExcClientes" aria-label="Clientes escolhidos"></ul>
               </fieldset>
               <fieldset>
-                <legend>Data</legend>
-                <div class="mon-filtros">
+                <legend id="monExcLegenda">Data</legend>
+                <div class="mon-filtros" data-mon-exc-campos="excecao">
                   <div class="mon-seg" role="group" aria-label="Tipo de exceção">
                     <button type="button" data-mon-exc-tipo="inclusao" aria-pressed="true">Incluir entrega</button>
                     <button type="button" data-mon-exc-tipo="exclusao" aria-pressed="false">Tirar entrega</button>
@@ -115,6 +119,18 @@
                   <div class="mon-data"><label class="form-label small fw-semibold mb-1" for="monExcEntrega">Data da entrega</label><input class="form-control" id="monExcEntrega" type="date" required></div>
                   <div class="mon-data" data-mon-exc-prazo><label class="form-label small fw-semibold mb-1" for="monExcPrazoData">Pedir até o dia</label><input class="form-control" id="monExcPrazoData" type="date"></div>
                   <div class="mon-data" data-mon-exc-prazo><label class="form-label small fw-semibold mb-1" for="monExcPrazoHora">Até a hora</label><input class="form-control" id="monExcPrazoHora" type="time"></div>
+                </div>
+                <div data-mon-exc-campos="fixo" hidden>
+                  <div class="mon-exc-dias" role="group" aria-label="Dias fixos da semana">
+                    <button type="button" data-mon-exc-dia="MONDAY" data-nome="segunda" aria-pressed="false">Segunda</button>
+                    <button type="button" data-mon-exc-dia="TUESDAY" data-nome="terça" aria-pressed="false">Terça</button>
+                    <button type="button" data-mon-exc-dia="WEDNESDAY" data-nome="quarta" aria-pressed="false">Quarta</button>
+                    <button type="button" data-mon-exc-dia="THURSDAY" data-nome="quinta" aria-pressed="false">Quinta</button>
+                    <button type="button" data-mon-exc-dia="FRIDAY" data-nome="sexta" aria-pressed="false">Sexta</button>
+                    <button type="button" data-mon-exc-dia="SATURDAY" data-nome="sábado" aria-pressed="false">Sábado</button>
+                    <button type="button" data-mon-exc-dia="SUNDAY" data-nome="domingo" aria-pressed="false">Domingo</button>
+                  </div>
+                  <p class="form-text">Os dias marcados substituem os dias fixos que o cliente tem hoje no BEES.</p>
                 </div>
               </fieldset>
               <div class="mon-exc-pe"><p class="m-0" id="monExcStatus" role="status"></p><button class="btn btn-success" type="submit" id="monExcEnviar" disabled><i class="bi bi-send-check me-1" aria-hidden="true"></i>Enviar para o BEES</button></div>
@@ -134,7 +150,7 @@
                 <div><label class="form-label small fw-semibold mb-1" for="monGerFilial">Operação</label><select class="form-select" id="monGerFilial" data-mon-filial="todas"></select></div>
                 <div><label class="form-label small fw-semibold mb-1" for="monGerPor">Quem enviou</label><select class="form-select" id="monGerPor"><option value="">Todos</option></select></div>
                 <div><label class="form-label small fw-semibold mb-1" for="monGerSituacao">Situação</label><select class="form-select" id="monGerSituacao"><option value="">Todas</option><option value="confirmadas">Confirmadas no BEES</option><option value="falharam">Falharam</option><option value="conferir">Confira no BEES</option><option value="andamento">Em andamento</option><option value="canceladas">Canceladas</option></select></div>
-                <div><label class="form-label small fw-semibold mb-1" for="monGerTipo">Exceção</label><select class="form-select" id="monGerTipo"><option value="">Todas</option><option value="inclusao">Incluir entrega</option><option value="exclusao">Tirar entrega</option></select></div>
+                <div><label class="form-label small fw-semibold mb-1" for="monGerTipo">Tipo</label><select class="form-select" id="monGerTipo"><option value="">Todos</option><option value="inclusao">Exceção: incluir entrega</option><option value="exclusao">Exceção: tirar entrega</option><option value="fixo">Fixo</option></select></div>
                 <div class="mon-cresce"><label class="form-label small fw-semibold mb-1" for="monGerBusca">Buscar</label><input class="form-control" id="monGerBusca" type="search" maxlength="80" placeholder="NB, cliente, quem enviou ou mensagem" autocomplete="off"></div>
               </div>
               <div id="monGerDados" aria-live="polite"></div>

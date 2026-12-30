@@ -1,4 +1,4 @@
-"""Gerencial das exceções do BEES: números, ranking e planilha a partir da lista já filtrada."""
+"""Gerencial das datas do BEES (exceções e fixo): números, ranking e planilha a partir da lista já filtrada."""
 
 from __future__ import annotations
 
@@ -26,10 +26,12 @@ MOTIVOS = (
     ("O prazo passou", "Prazo passou na fila"),
     ("O BEES One não encontrou este NB", "Cliente não está no BEES"),
     ("O BEES One não tem este NB", "CPF/CNPJ diferente do cadastro"),
+    ("Este cliente está em outra operação", "Cliente em outra operação no BEES"),
     ("O login do BEES", "Robô sem acesso ao BEES"),
     ("Entrei no portal", "Robô sem acesso ao BEES"),
     ("O BEES One negou o acesso", "Robô sem acesso ao BEES"),
 )
+TIPOS = {"inclusao": "Incluir entrega", "exclusao": "Tirar entrega", "fixo": "Fixo"}
 MAX_DIAS_NO_GRAFICO = 62
 
 
@@ -61,7 +63,7 @@ def resumir(itens: Sequence[Mapping[str, Any]], *, desde: date, ate: date) -> di
         "total": len(itens), **{grupo: contar(grupo) for grupo in SITUACOES}, "clientes": len(clientes),
         "taxa": round(contar("confirmadas") / concluidas * 100) if concluidas else None,
         "minutos": round(median(tempos), 1) if tempos else None,
-        "inclusoes": sum(i["tipo"] == "inclusao" for i in itens),
+        "inclusoes": sum(i["tipo"] == "inclusao" for i in itens), "exclusoes": sum(i["tipo"] == "exclusao" for i in itens), "fixos": sum(i["tipo"] == "fixo" for i in itens),
         "ranking": sorted(ranking, key=lambda r: (-r["confirmadas"], -r["enviadas"], r["por"].lower())),
         "operacoes": _contagem(i["operacao"] for i in itens),
         "motivos": _contagem(motivo(i["mensagem"]) for i in itens if i["status"] in FALHARAM),
@@ -72,17 +74,17 @@ def resumir(itens: Sequence[Mapping[str, Any]], *, desde: date, ate: date) -> di
 
 def excecoes_em_excel(itens: Iterable[Mapping[str, Any]]) -> bytes:
     colunas = (
-        ("Enviada em", 12, DIA), ("Hora", 8, HORA), ("Quem enviou", 20), ("Operação", 14), ("NB", 10), ("Cliente", 34), ("Exceção", 16), ("Entrega", 12, DIA), ("Prazo do pedido", 18, f"{DIA} {HORA}"),
+        ("Enviada em", 12, DIA), ("Hora", 8, HORA), ("Quem enviou", 20), ("Operação", 14), ("NB", 10), ("Cliente", 34), ("Tipo", 16), ("Entrega", 12, DIA), ("Dias fixos", 22), ("Prazo do pedido", 18, f"{DIA} {HORA}"),
         ("Situação", 18), ("Concluída em", 18, f"{DIA} {HORA}"), ("Minutos até concluir", 12, "0"), ("Tentativas a mais", 11, "0"), ("Mensagem", 60), ("Protocolo do BEES", 38), ("Robô", 18),
     )
     linhas = []
     for i in itens:
         criado, fim = _quando(i["criado_em"]), _quando(i["fim_em"]) if i["fim_em"] else None
         linhas.append((
-            criado.date(), criado.time(), i["por"], i["operacao"], i["cliente"], i["nome"], "Tirar entrega" if i["tipo"] == "exclusao" else "Incluir entrega", date.fromisoformat(i["data_entrega"]),
+            criado.date(), criado.time(), i["por"], i["operacao"], i["cliente"], i["nome"], TIPOS.get(i["tipo"], i["tipo"]), date.fromisoformat(i["data_entrega"]) if i["data_entrega"] else None, ", ".join(i["dias_fixos"]),
             _quando(i["prazo"]) if i["prazo"] else None, ROTULOS.get(i["status"], i["status"]), fim, round((fim - criado).total_seconds() / 60) if fim else None, i["tentativas"], i["mensagem"], i["protocolo"], i["robo"],
         ))
-    return lista_em_excel("Exceções", colunas, linhas)
+    return lista_em_excel("Datas", colunas, linhas)
 
 
 def _quando(texto: str) -> datetime:

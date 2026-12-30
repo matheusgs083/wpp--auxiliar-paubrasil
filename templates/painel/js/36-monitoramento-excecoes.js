@@ -1,5 +1,5 @@
-    // Exceções do BEES One: a pessoa escolhe os clientes e a data, a fila guarda e o robô lança.
-    const monExc = { parte: "", tipo: "inclusao", clientes: [], maximo: 30, aguarda: null, busca: null, enviando: false };
+    // Datas de entrega no BEES One: exceção (um dia) ou fixo (toda semana). A fila guarda e o robô lança.
+    const monExc = { parte: "", modo: "excecao", tipo: "inclusao", dias: new Set(), clientes: [], maximo: 30, aguarda: null, busca: null, enviando: false };
     const MON_EXC_STATUS = {
       fila: ["Na fila", "neutral"], enviando: ["Lançando", "info"], salva: ["No BEES", "ok"], ja_existia: ["Já estava no BEES", "ok"],
       recusada: ["Recusada", "err"], falhou: ["Falhou", "err"], conferir: ["Confira no BEES", "warn"], cancelada: ["Cancelada", "neutral"]
@@ -17,6 +17,17 @@
       monEl("monExcGerencial").hidden = monExc.parte !== "gerencial";
       return monExc.parte;
     }
+    function monExcTexto(e) { return e.tipo === "fixo" ? `Fixo: ${e.dias_fixos.join(", ")}` : `${e.tipo === "exclusao" ? "Tirar" : "Incluir"} entrega em ${monExcDia(e.data_entrega)}`; }
+    function monExcModo(modo) {
+      monExc.modo = modo;
+      document.querySelectorAll("[data-mon-exc-modo]").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.monExcModo === modo)));
+      document.querySelectorAll("[data-mon-exc-campos]").forEach(c => { c.hidden = c.dataset.monExcCampos !== modo; });
+      monEl("monExcLegenda").textContent = modo === "fixo" ? "Dias fixos" : "Data";
+      monExcAviso("");
+      monExcControles();
+    }
+    function monExcDiasEscolhidos() { return Array.from(document.querySelectorAll("[data-mon-exc-dia]")).filter(b => monExc.dias.has(b.dataset.monExcDia)); }
+    function monExcMarcarDias() { document.querySelectorAll("[data-mon-exc-dia]").forEach(b => b.setAttribute("aria-pressed", String(monExc.dias.has(b.dataset.monExcDia)))); monExcControles(); }
     function monExcAviso(texto, erro = false) {
       const alvo = monEl("monExcStatus");
       alvo.textContent = texto;
@@ -27,7 +38,7 @@
       if (monExcMostrarParte() === "gerencial") return monCarregarGerencial();
       const alvo = monEl("monExcFila");
       const vez = monVez("excecoes");
-      if (!alvo.innerHTML) alvo.innerHTML = monCarregando("Buscando as exceções...");
+      if (!alvo.innerHTML) alvo.innerHTML = monCarregando("Buscando os envios...");
       clearTimeout(monExc.aguarda);
       try {
         const d = await req(monUrl("excecoes"));
@@ -38,7 +49,7 @@
         // Enquanto houver algo na fila, a lista se atualiza sozinha.
         if (d.excecoes.some(e => ["fila", "enviando"].includes(e.status))) monExc.aguarda = setTimeout(() => { if (monUi.aba === "excecoes" && monExc.parte === "enviar" && !document.hidden && monEl("monExcecoes").offsetParent) monCarregarExcecoes(); }, 6000);
       } catch (error) {
-        if (vez === monUi.seq.excecoes) alvo.innerHTML = monErro(error.message || "Não foi possível buscar as exceções.", "excecoes");
+        if (vez === monUi.seq.excecoes) alvo.innerHTML = monErro(error.message || "Não foi possível buscar os envios.", "excecoes");
       }
     }
 
@@ -47,24 +58,24 @@
     function monExcRobo(robo) {
       const fila = "O que você enviar fica na fila até lá.";
       const texto = robo.situacao === "com_erro" ? `O robô não conseguiu entrar no BEES One: ${robo.erro}`
-        : robo.situacao === "desligado" ? "O robô das exceções está desligado. O que você enviar fica na fila até ele voltar."
+        : robo.situacao === "desligado" ? "O robô das datas está desligado. O que você enviar fica na fila até ele voltar."
         : robo.nota ? `O robô ainda não conseguiu entrar no BEES One: ${robo.nota} ${fila}`
         : !robo.operacoes.length ? `O robô está entrando no BEES One. ${fila}` : "";
       return texto ? `<div class="alert alert-warning">${escapeHtml(texto)}</div>` : "";
     }
 
     function renderMonExcFila(lista) {
-      if (!lista.length) return monVazio("Nenhuma exceção enviada nos últimos 30 dias.");
-      return `<h3 class="mon-exc-titulo">Enviadas</h3><div class="mon-rolagem"><table class="table mon-tabela mon-dev mon-exc-tabela"><thead><tr><th>Situação</th><th>Cliente</th><th>Exceção</th><th>Prazo do pedido</th><th>Enviada</th><th><span class="visually-hidden">Ações</span></th></tr></thead><tbody>${lista.map(e => {
+      if (!lista.length) return monVazio("Nenhuma data enviada nos últimos 30 dias.");
+      return `<h3 class="mon-exc-titulo">Enviadas</h3><div class="mon-rolagem"><table class="table mon-tabela mon-dev mon-exc-tabela"><thead><tr><th>Situação</th><th>Cliente</th><th>Data</th><th>Prazo do pedido</th><th>Enviada</th><th><span class="visually-hidden">Ações</span></th></tr></thead><tbody>${lista.map(e => {
         const [rotulo, tom] = MON_EXC_STATUS[e.status] || [e.status, "neutral"];
         const quem = `${e.nome || "cliente"} (NB ${e.cliente})`;
         return `<tr>
-          <td>${clientesTag(rotulo, tom)}<small>${escapeHtml(e.mensagem || (e.status === "salva" ? `Confirmada no BEES ${monExcQuando(e.fim_em)}` : ""))}</small></td>
+          <td>${clientesTag(rotulo, tom)}${[e.status === "salva" ? `Confirmada no BEES ${monExcQuando(e.fim_em)}` : "", e.mensagem].filter(Boolean).map(t => `<small>${escapeHtml(t)}</small>`).join("")}</td>
           <td><b>${escapeHtml(e.nome || "Nome não encontrado")}</b><small>NB ${escapeHtml(e.cliente)}, ${escapeHtml(e.operacao)}</small></td>
-          <td data-rotulo="Exceção">${e.tipo === "exclusao" ? "Tirar" : "Incluir"} entrega em ${escapeHtml(monExcDia(e.data_entrega))}</td>
-          <td data-rotulo="Prazo do pedido">${e.prazo ? `${escapeHtml(monExcDia(e.prazo))} às ${escapeHtml(e.prazo.slice(11))}` : '<span class="mon-sem">Sem prazo</span>'}</td>
+          <td data-rotulo="Data">${escapeHtml(monExcTexto(e))}</td>
+          <td data-rotulo="Prazo do pedido">${e.prazo ? `${escapeHtml(monExcDia(e.prazo))} às ${escapeHtml(e.prazo.slice(11))}` : `<span class="mon-sem">${e.tipo === "fixo" ? "Não se aplica" : "Sem prazo"}</span>`}</td>
           <td data-rotulo="Enviada">${escapeHtml(monQuando(e.criado_em))}, ${escapeHtml(e.por)}</td>
-          <td class="mon-bloco"><div class="mon-exc-fila-acoes">${e.pode_cancelar ? `<button type="button" class="btn btn-outline-secondary btn-sm" data-mon-exc-acao="cancelar" data-id="${e.id}" aria-label="Cancelar a exceção de ${escapeHtml(quem)}">Cancelar</button>` : ""}${e.pode_repetir ? `<button type="button" class="btn btn-outline-primary btn-sm" data-mon-exc-acao="repetir" data-id="${e.id}" aria-label="Tentar de novo a exceção de ${escapeHtml(quem)}">Tentar de novo</button>` : ""}</div></td>
+          <td class="mon-bloco"><div class="mon-exc-fila-acoes">${e.pode_cancelar ? `<button type="button" class="btn btn-outline-secondary btn-sm" data-mon-exc-acao="cancelar" data-id="${e.id}" aria-label="Cancelar o envio de ${escapeHtml(quem)}">Cancelar</button>` : ""}${e.pode_repetir ? `<button type="button" class="btn btn-outline-primary btn-sm" data-mon-exc-acao="repetir" data-id="${e.id}" aria-label="Tentar de novo o envio de ${escapeHtml(quem)}">Tentar de novo</button>` : ""}</div></td>
         </tr>`;
       }).join("")}</tbody></table></div>`;
     }
@@ -78,7 +89,7 @@
     function monExcControles() {
       const n = monExc.clientes.length;
       const botao = monEl("monExcEnviar");
-      botao.disabled = !n || monExc.enviando;
+      botao.disabled = !n || monExc.enviando || (monExc.modo === "fixo" && !monExc.dias.size);
       botao.lastChild.textContent = n > 1 ? `Enviar ${n} para o BEES` : "Enviar para o BEES";
     }
 
@@ -126,22 +137,30 @@
     async function monExcEnviar(event) {
       event.preventDefault();
       if (monExc.enviando || !monExc.clientes.length) return;
-      const inclusao = monExc.tipo === "inclusao";
+      const fixo = monExc.modo === "fixo";
+      const inclusao = !fixo && monExc.tipo === "inclusao";
       const [entrega, prazoData, prazoHora] = ["monExcEntrega", "monExcPrazoData", "monExcPrazoHora"].map(id => monEl(id).value);
-      if (!entrega) { monExcAviso("Informe a data da entrega.", true); return; }
+      if (!fixo && !entrega) { monExcAviso("Informe a data da entrega.", true); return; }
       if (inclusao && Boolean(prazoData) !== Boolean(prazoHora)) { monExcAviso("Informe o dia e a hora do prazo, ou deixe os dois em branco.", true); return; }
       const n = monExc.clientes.length;
       const quem = n === 1 ? `${monExc.clientes[0].nome} (NB ${monExc.clientes[0].cliente}, ${monExc.clientes[0].operacao})` : `${n} clientes`;
       const prazo = inclusao ? (prazoData ? ` Pedidos até ${monExcDia(prazoData)} às ${prazoHora}.` : " Sem prazo para o pedido.") : "";
-      if (!await askConfirmation(`${inclusao ? "Incluir" : "Tirar"} a entrega de ${monExcDia(entrega)} para ${quem} no BEES?${prazo}`)) return;
+      const dias = monExcDiasEscolhidos();
+      const nomes = dias.map(b => b.dataset.nome).join(", ").replace(/, ([^,]*)$/, " e $1");
+      const pergunta = fixo
+        ? `Deixar ${nomes} como ${dias.length === 1 ? "dia fixo" : "dias fixos"} de entrega de ${quem} no BEES? Isso vale toda semana e substitui os dias fixos de hoje.`
+        : `${inclusao ? "Incluir" : "Tirar"} a entrega de ${monExcDia(entrega)} para ${quem} no BEES?${prazo}`;
+      if (!await askConfirmation(pergunta)) return;
       monExc.enviando = true;
       monExcControles();
       monExcAviso("Enviando...");
       try {
-        await req(monUrl("excecoes"), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({
-          clientes: monExc.clientes.map(c => ({ filial: c.filial, cliente: c.cliente })), tipo: monExc.tipo, data_entrega: entrega,
-          prazo_data: inclusao && prazoData ? prazoData : null, prazo_hora: inclusao && prazoHora ? prazoHora : null
-        }) });
+        const clientes = monExc.clientes.map(c => ({ filial: c.filial, cliente: c.cliente }));
+        await req(monUrl("excecoes"), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(fixo
+          ? { clientes, tipo: "fixo", dias_fixos: dias.map(b => b.dataset.monExcDia) }
+          : { clientes, tipo: monExc.tipo, data_entrega: entrega, prazo_data: inclusao && prazoData ? prazoData : null, prazo_hora: inclusao && prazoHora ? prazoHora : null }) });
+        monExc.dias.clear();
+        monExcMarcarDias();
         monExc.clientes = [];
         monExcMostrarClientes();
         monExcAviso(n === 1 ? "Enviado para a fila. O resultado aparece abaixo." : `${n} clientes enviados para a fila. O resultado aparece abaixo.`);
@@ -180,7 +199,9 @@
       monEl("monExcecoes").addEventListener("click", event => {
         const achar = seletor => event.target.closest(seletor);
         let el;
-        if ((el = achar("[data-mon-exc-parte]"))) { monExcMostrarParte(el.dataset.monExcParte); monCarregarExcecoes(); }
+        if ((el = achar("[data-mon-exc-modo]"))) monExcModo(el.dataset.monExcModo);
+        else if ((el = achar("[data-mon-exc-dia]"))) { const dia = el.dataset.monExcDia; if (!monExc.dias.delete(dia)) monExc.dias.add(dia); monExcMarcarDias(); }
+        else if ((el = achar("[data-mon-exc-parte]"))) { monExcMostrarParte(el.dataset.monExcParte); monCarregarExcecoes(); }
         else if ((el = achar("[data-mon-exc-por]"))) monExcEscolher(monExc.achados[Number(el.dataset.monExcPor)]);
         else if ((el = achar("[data-mon-exc-tirar]"))) { monExc.clientes = monExc.clientes.filter(c => monExcChave(c) !== el.dataset.monExcTirar); monExcMostrarClientes(); }
         else if ((el = achar("[data-mon-exc-acao]"))) monExcAcao(el);

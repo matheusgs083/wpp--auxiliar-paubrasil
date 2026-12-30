@@ -21,7 +21,7 @@ NOVA = {"clientes": [{"filial": "3", "cliente": "011633"}, {"filial": "3", "clie
 
 def _item(identificador: int, status: str, por: str, **muda: Any) -> dict[str, Any]:
     return {
-        "id": identificador, "filial": "3", "operacao": "Patos", "cliente": "11633", "nome": "RC", "tipo": "inclusao", "data_entrega": "2026-12-31", "prazo": "2026-12-30T17:00", "por": por, "status": status,
+        "id": identificador, "filial": "3", "operacao": "Patos", "cliente": "11633", "nome": "RC", "tipo": "inclusao", "dias_fixos": [], "data_entrega": "2026-12-31", "prazo": "2026-12-30T17:00", "por": por, "status": status,
         "mensagem": "", "protocolo": "", "criado_em": "2026-12-30T09:00:00", "fim_em": "", "tentativas": 0, "robo": "PC", **muda,
     }
 
@@ -67,10 +67,10 @@ class FakeService:
         return [
             _item(1, "salva", "maria", fim_em="2026-12-30T09:02:00", protocolo="abc"), _item(2, "salva", "maria", fim_em="2026-12-30T11:00:00", tentativas=1),
             _item(3, "recusada", "ana", mensagem="Já existe no BEES One para esta data, com prazo 30/12 às 12:00. Para mudar, edite.", fim_em="2026-12-30T09:01:00"),
-            _item(4, "falhou", "ana", mensagem="=1+1", cliente="9", fim_em="2026-12-30T09:01:00"),
+            _item(4, "falhou", "ana", mensagem="=1+1", cliente="9", tipo="fixo", data_entrega="", prazo="", dias_fixos=["quarta"], fim_em="2026-12-30T09:01:00"),
         ]
 
-    def proximas(self, robo: str, centros: list[str], *, ligou: bool, nota: str) -> list[Any]:
+    def proximas(self, robo: str, centros: list[str], *, ligou: bool, nota: str, fixo: bool) -> list[Any]:
         return [{"id": 1, "robo": robo, "centros": centros, "ligou": ligou}]
 
 
@@ -120,6 +120,15 @@ class RotasTest(unittest.TestCase):
         servico.repetida = True
         self.assertEqual(_app(service=servico).post(BASE, json=NOVA).status_code, 409)
 
+    def test_fixo_vai_sem_data_e_exige_um_dia(self) -> None:
+        servico = FakeService()
+        fixo = {"clientes": NOVA["clientes"], "tipo": "fixo", "dias_fixos": ["WEDNESDAY"], "data_entrega": "2020-01-01"}
+        self.assertEqual(_app(service=servico).post(BASE, json=fixo).status_code, 202)
+        dados = servico.pedidos[0][1]
+        self.assertEqual((dados["tipo"], dados["dias_fixos"], dados["data_entrega"], dados["prazo"]), ("fixo", ["WEDNESDAY"], None, None))
+        for ruim in ({**fixo, "dias_fixos": []}, {**fixo, "dias_fixos": ["quarta"]}, {**NOVA, "data_entrega": None}):
+            self.assertEqual(_app().post(BASE, json=ruim).status_code, 422)
+
     def test_precisa_da_permissao_propria(self) -> None:
         sem = {**PATOS, "features": ("monitoramento",)}
         self.assertEqual((_app(sem).get(BASE).status_code, _app(sem).post(BASE, json=NOVA).status_code), (403, 403))
@@ -165,8 +174,8 @@ class RotasTest(unittest.TestCase):
     def test_planilha_do_gerencial(self) -> None:
         resposta = _app({"is_admin": True}).get(f"{BASE}/gerencial.xlsx?desde=2026-12-30&ate=2026-12-30")
         folha = load_workbook(BytesIO(resposta.content)).active
-        self.assertEqual((folha.max_row, folha["J2"].value, folha["L2"].value, folha["O2"].value), (5, "No BEES", 2, "abc"))
-        self.assertEqual((folha["N5"].value, folha["N5"].data_type), ("=1+1", "s"))
+        self.assertEqual((folha.max_row, folha["K2"].value, folha["M2"].value, folha["P2"].value), (5, "No BEES", 2, "abc"))
+        self.assertEqual((folha["O5"].value, folha["O5"].data_type, folha["G5"].value, folha["H5"].value, folha["I5"].value), ("=1+1", "s", "Fixo", None, "quarta"))
 
     def test_robo_precisa_do_token(self) -> None:
         url, corpo = "/api/internal/bees/excecoes/proximas", {"worker": "PC", "centros": ["747530"], "ligou": True}

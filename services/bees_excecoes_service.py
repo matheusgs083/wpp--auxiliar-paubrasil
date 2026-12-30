@@ -1,4 +1,7 @@
-"""Exceções de entrega do BEES One pedidas no painel e lançadas pelo robô.
+"""Datas de entrega do BEES One pedidas no painel e lançadas pelo robô.
+
+São dois pedidos na mesma fila: a exceção (incluir ou tirar uma data) e o fixo (os dias da
+semana em que o cliente sempre recebe).
 
 Mesmo desenho da digitação de pedidos: a pessoa pede, a fila guarda, o robô lança e devolve o
 resultado. Fica fora da fila do Promax, então um relatório não atrasa uma exceção.
@@ -27,6 +30,8 @@ POR_VEZ = 10
 SEGUNDOS_CENTROS = 600
 LIMITE_GERENCIAL = 5000
 REPETIVEIS = ("recusada", "falhou")
+# Na ordem da semana, com os nomes que o BEES One usa.
+DIAS_FIXOS = {"MONDAY": "segunda", "TUESDAY": "terça", "WEDNESDAY": "quarta", "THURSDAY": "quinta", "FRIDAY": "sexta", "SATURDAY": "sábado", "SUNDAY": "domingo"}
 RESULTADOS = ("salva", "ja_existia", "recusada", "falhou", "conferir")
 
 
@@ -101,6 +106,9 @@ class BeesExcecoesService:
             """,
             "ALTER TABLE {r} ADD COLUMN IF NOT EXISTS nota TEXT NOT NULL DEFAULT ''",
             "ALTER TABLE {t} ADD COLUMN IF NOT EXISTS protocolo TEXT NOT NULL DEFAULT ''",
+            "ALTER TABLE {t} ADD COLUMN IF NOT EXISTS dias_fixos TEXT[] NOT NULL DEFAULT '{{}}'",
+            "ALTER TABLE {t} ALTER COLUMN data_entrega DROP NOT NULL",  # o fixo não tem data
+            "CREATE UNIQUE INDEX IF NOT EXISTS bees_excecoes_fixo_uq ON {t} (filial, cliente) WHERE tipo = 'fixo' AND status IN ('fila', 'enviando')",
             """
             CREATE TABLE IF NOT EXISTS {e} (
                 id BIGSERIAL PRIMARY KEY,
@@ -168,10 +176,11 @@ class BeesExcecoesService:
         ]
 
     # ------------------------------------------------------------------ painel
-    def pedir(self, clientes: Iterable[Mapping[str, str]], *, tipo: str, data_entrega: date, prazo: datetime | None, por: str) -> list[dict[str, Any]]:
+    def pedir(self, clientes: Iterable[Mapping[str, str]], *, tipo: str, data_entrega: date | None, prazo: datetime | None, por: str, dias_fixos: Iterable[str] = ()) -> list[dict[str, Any]]:
         """Grava todos ou nenhum: metade de um envio na fila confunde quem pediu."""
+        escolhidos = [d for d in DIAS_FIXOS if d in set(dias_fixos)]
         linhas = [
-            {"filial": c["filial"], "cliente": c["cliente"], "documento": c["documento"], "nome": c["nome"], "tipo": tipo, "data": data_entrega, "prazo": prazo, "por": por}
+            {"filial": c["filial"], "cliente": c["cliente"], "documento": c["documento"], "nome": c["nome"], "tipo": tipo, "data": data_entrega, "prazo": prazo, "por": por, "dias": escolhidos}
             for c in clientes
         ]
         self._executar("SELECT 1 FROM {t} LIMIT 1")
@@ -182,14 +191,14 @@ class BeesExcecoesService:
                     try:
                         cur.execute(
                             sql.SQL(
-                                "WITH m AS (INSERT INTO {t} (filial, cliente, documento, nome, tipo, data_entrega, prazo, por) "
-                                "VALUES (%(filial)s, %(cliente)s, %(documento)s, %(nome)s, %(tipo)s, %(data)s, %(prazo)s, %(por)s) RETURNING *), "
+                                "WITH m AS (INSERT INTO {t} (filial, cliente, documento, nome, tipo, data_entrega, prazo, por, dias_fixos) "
+                                "VALUES (%(filial)s, %(cliente)s, %(documento)s, %(nome)s, %(tipo)s, %(data)s, %(prazo)s, %(por)s, %(dias)s) RETURNING *), "
                                 "h AS (INSERT INTO {e} (excecao_id, acao, por) SELECT id, 'enviada', por FROM m) SELECT * FROM m"
                             ).format(**self._tabelas()),
                             linha,
                         )
                     except psycopg.errors.UniqueViolation as exc:
-                        raise ExcecaoRepetida(f"O NB {linha['cliente']} já tem este mesmo envio na fila. Nada foi enviado.") from exc
+                        raise ExcecaoRepetida(f"O NB {linha['cliente']} já tem um envio igual na fila. Nada foi enviado.") from exc
                     saida.append(_excecao(cur.fetchone()))
                 return saida
         except psycopg.Error as exc:
@@ -260,10 +269,11 @@ class BeesExcecoesService:
         }
 
     # -------------------------------------------------------------------- robô
-    def proximas(self, robo: str, centros: Iterable[str], *, ligou: bool = False, nota: str = "", agora: datetime | None = None) -> list[dict[str, Any]]:
+    def proximas(self, robo: str, centros: Iterable[str], *, ligou: bool = False, nota: str = "", fixo: bool = True, agora: datetime | None = None) -> list[dict[str, Any]]:
         """O robô avisa que está vivo e leva o que há para lançar nas operações da conta dele.
 
         Sem ``centros`` (ainda não entrou no BEES One) valem os da última vez.
+        ``fixo=False`` é o robô antigo, que só sabe lançar exceção.
         """
         agora = agora or datetime.now(FUSO_LOCAL)
         por_centro = self.centros()
@@ -286,19 +296,19 @@ class BeesExcecoesService:
             UPDATE {t} SET status = 'enviando', robo = %(robo)s, inicio_em = %(agora)s
             WHERE id IN (
                 SELECT id FROM {t}
-                WHERE filial = ANY(%(filiais)s) AND (status = 'fila' OR (status = 'enviando' AND inicio_em < %(abandonada)s))
-                ORDER BY criado_em, id LIMIT %(limite)s FOR UPDATE SKIP LOCKED
+                WHERE filial = ANY(%(filiais)s) AND (%(fixo)s OR tipo <> 'fixo') AND (status = 'fila' OR (status = 'enviando' AND inicio_em < %(abandonada)s))
+                ORDER BY (tipo = 'fixo'), criado_em, id LIMIT %(limite)s FOR UPDATE SKIP LOCKED
             )
             """,
-            {"robo": robo, "agora": agora, "filiais": linha[0]["filiais"], "abandonada": agora - timedelta(minutes=MINUTOS_ABANDONADA), "limite": POR_VEZ}, acao="lancando", ator=robo,
+            {"robo": robo, "agora": agora, "filiais": linha[0]["filiais"], "abandonada": agora - timedelta(minutes=MINUTOS_ABANDONADA), "limite": POR_VEZ, "fixo": fixo}, acao="lancando", ator=robo,
         )
         centro_da_filial = {filial: centro for centro, filial in por_centro.items()}
         return [
             {
                 "id": l["id"], "centro": centro_da_filial.get(l["filial"], ""), "filial": l["filial"], "cliente": l["cliente"], "documento": l["documento"], "nome": l["nome"], "tipo": l["tipo"],
-                "data_entrega": l["data_entrega"].isoformat(), "prazo_data": l["prazo"].strftime("%Y-%m-%d") if l["prazo"] else "", "prazo_hora": l["prazo"].strftime("%H:%M") if l["prazo"] else "",
+                "dias_fixos": l["dias_fixos"], "data_entrega": _data(l["data_entrega"]), "prazo_data": l["prazo"].strftime("%Y-%m-%d") if l["prazo"] else "", "prazo_hora": l["prazo"].strftime("%H:%M") if l["prazo"] else "",
             }
-            for l in sorted(linhas, key=lambda l: l["id"])
+            for l in sorted(linhas, key=lambda l: (l["tipo"] == "fixo", l["id"]))
         ]
 
     def resultado(self, identificador: int, robo: str, *, status: str, mensagem: str = "", protocolo: str = "") -> bool:
@@ -352,7 +362,11 @@ def _centro(codigo: Any) -> str:
 
 def _no_prazo(linha: Mapping[str, Any]) -> bool:
     local = datetime.now(FUSO_LOCAL).replace(tzinfo=None)
-    return linha["data_entrega"] >= local.date() and (linha["prazo"] is None or linha["prazo"] > local)
+    return (linha["data_entrega"] is None or linha["data_entrega"] >= local.date()) and (linha["prazo"] is None or linha["prazo"] > local)
+
+
+def _data(valor: date | None) -> str:
+    return valor.isoformat() if valor else ""
 
 
 def _quando(valor: datetime | None) -> str:
@@ -362,7 +376,7 @@ def _quando(valor: datetime | None) -> str:
 def _excecao(linha: Mapping[str, Any]) -> dict[str, Any]:
     return {
         "id": linha["id"], "filial": linha["filial"], "operacao": FILIAL_LABELS.get(linha["filial"], linha["filial"]), "cliente": linha["cliente"], "nome": linha["nome"],
-        "tipo": linha["tipo"], "data_entrega": linha["data_entrega"].isoformat(), "prazo": linha["prazo"].strftime("%Y-%m-%dT%H:%M") if linha["prazo"] else "",
+        "tipo": linha["tipo"], "dias_fixos": [DIAS_FIXOS.get(d, d) for d in linha["dias_fixos"]], "data_entrega": _data(linha["data_entrega"]), "prazo": linha["prazo"].strftime("%Y-%m-%dT%H:%M") if linha["prazo"] else "",
         "por": linha["por"], "status": linha["status"], "mensagem": linha["mensagem"], "protocolo": linha["protocolo"], "criado_em": _quando(linha["criado_em"]), "fim_em": _quando(linha["fim_em"]),
         "pode_repetir": linha["status"] in REPETIVEIS and _no_prazo(linha), "pode_cancelar": linha["status"] == "fila",
     }
