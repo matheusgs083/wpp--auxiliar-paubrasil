@@ -1,4 +1,4 @@
-    // Monitoramento: aviso de problema ou devolução para o grupo da rota (imagem + texto prontos).
+    // Monitoramento: aviso de problema ou devolução para o grupo da rota (imagem pronta + legenda curta).
     // Quem envia é a pessoa. O painel registra o aviso para a equipe não mandar repetido.
     const MON_AVISO_CHAMAR = "monitoramento-aviso-chamar";
     const MON_AVISO_TITULO = { problema: "Problema na entrega", devolucao: "Devolução" };
@@ -24,6 +24,7 @@
       try {
         const dados = await req(monUrl(`mapas/${filial}/${mapa}/clientes/${cliente}/aviso`));
         a.ficha = dados.ficha;
+        a.medidas = dados.medidas || {};
         a.motivos = dados.motivos;
       } catch (error) {
         a.erro = error.message || "Não foi possível buscar o cliente.";
@@ -71,9 +72,9 @@
     }
 
     function monAvisoPe(a) {
-      if (!monAvisoPronto(a)) return `<p class="mon-sem mb-0">${a.motivo ? "Escreva o detalhe para montar a mensagem." : "Escolha o motivo para montar a mensagem."}</p>`;
+      if (!monAvisoPronto(a)) return `<p class="mon-sem mb-0">${a.motivo ? "Escreva o detalhe para montar a imagem." : "Escolha o motivo para montar a imagem."}</p>`;
       const celular = Boolean(navigator.canShare && navigator.maxTouchPoints > 0 && navigator.canShare({ files: [new File([""], "a.png", { type: "image/png" })] }));
-      return `<div class="mon-acoes"><button class="btn btn-primary" type="button" data-mon-aviso-enviar="texto"><i class="bi bi-clipboard me-1" aria-hidden="true"></i>Copiar texto</button><button class="btn btn-outline-secondary" type="button" data-mon-aviso-enviar="imagem"><i class="bi bi-image me-1" aria-hidden="true"></i>Copiar imagem</button>${celular ? '<button class="btn btn-success" type="button" data-mon-aviso-enviar="compartilhar"><i class="bi bi-whatsapp me-1" aria-hidden="true"></i>Enviar os dois no WhatsApp</button>' : ""}</div>
+      return `<div class="mon-acoes"><button class="btn btn-primary" type="button" data-mon-aviso-enviar="imagem"><i class="bi bi-image me-1" aria-hidden="true"></i>Copiar imagem</button><button class="btn btn-outline-secondary" type="button" data-mon-aviso-enviar="texto"><i class="bi bi-clipboard me-1" aria-hidden="true"></i>Copiar legenda</button>${celular ? '<button class="btn btn-success" type="button" data-mon-aviso-enviar="compartilhar"><i class="bi bi-whatsapp me-1" aria-hidden="true"></i>Enviar no WhatsApp</button>' : ""}</div>
         <p class="mon-aviso-ok" id="monAvisoOk" role="status" aria-live="polite"></p>`;
     }
 
@@ -86,20 +87,26 @@
         motorista: monMotorista(a.m), motivo: a.motivo === "Outro" ? "" : a.motivo, detalhe: a.detalhe.trim(), notas: notas.map(n => n.nota),
         valor: notas.length ? notas.reduce((s, n) => s + n.total, 0) : null, data: agora.toLocaleDateString("pt-BR"), hora: agora.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" }),
         proprietario: f.razao_social, vendedor: [f.vendedor, f.setor ? `setor ${f.setor}` : ""].filter(Boolean).join(", "), gerente: f.gerente, endereco: f.endereco, telefones: f.telefones.map(t => t.numero),
+        ...monAvisoMedidas(a, notas),
         repetida: Number(f.dias_com_devolucao || 0), chegada: a.c.bees?.chegada ? monQuando(a.c.bees.chegada) : "",
         chamar: [f.gerente, ...monAvisoChamar().split(",")].map(n => n.replace(/^[@\s]+|\s+$/g, "")).filter((n, i, l) => n && l.indexOf(n) === i)
       };
     }
 
-    // O texto leva tudo o que a imagem mostra: é por ele que a busca do WhatsApp acha o aviso depois.
+    // Soma das notas escolhidas. Produto fora do cadastro (01.11) deixa a conta incompleta, e a imagem diz isso.
+    function monAvisoMedidas(a, notas) {
+      const lista = notas.map(n => a.medidas?.[n.nota]);
+      const achadas = lista.filter(Boolean);
+      if (!achadas.length) return { hl: null, kg: null, parcial: false };
+      const somar = campo => achadas.reduce((s, m) => s + m[campo], 0);
+      return { hl: somar("hl"), kg: somar("kg"), parcial: achadas.length < lista.length || achadas.some(m => m.parcial) };
+    }
+
+    function monAvisoNumero(valor, casas) { return valor.toLocaleString("pt-BR", { minimumFractionDigits: casas, maximumFractionDigits: casas }); }
+
+    // Tudo está na imagem. A legenda só leva o que ela não faz: chamar as pessoas e ser achada na busca pelo NB.
     function monAvisoTexto(d) {
-      const linhas = [
-        ["NB", d.nb], ["Cliente", d.nome], ["Motivo", [d.motivo, d.detalhe].filter(Boolean).join(". ")], ["Valor", d.valor === null ? "" : monDinheiro(d.valor)],
-        [d.notas.length === 1 ? "Nota" : "Notas", d.notas.join(", ")], ["Data", `${d.data} ${d.hora}`], ["Mapa", d.mapa], ["Motorista", d.motorista], ["Chegada", d.chegada],
-        ["Proprietário", d.proprietario !== d.nome ? d.proprietario : ""], ["Vendedor", d.vendedor], ["Gerente", d.gerente],
-        [d.telefones.length > 1 ? "Telefones" : "Telefone", d.telefones.join(" / ") || "sem telefone no cadastro"], ["Endereço", d.endereco]
-      ].filter(([, valor]) => valor).map(([nome, valor]) => `${nome}: ${valor}`);
-      return [`*${d.titulo.toUpperCase()}*`, ...linhas, d.repetida ? monAvisoRepetida(d.repetida) : "", d.chamar.length ? `\n${d.chamar.map(n => `@${n}`).join(" ")}` : ""].filter(Boolean).join("\n");
+      return [`*${d.titulo}*: NB ${d.nb}, ${d.nome}`, d.chamar.map(n => `@${n}`).join(" ")].filter(Boolean).join("\n");
     }
 
     function monAvisoRepetida(n) { return `Atenção: já devolveu em ${n} ${n === 1 ? "dia" : "dias"} nos últimos 30.`; }
@@ -124,9 +131,15 @@
       const nome = quebrar(d.nome, "800 38px", L - 2 * M);
       const motivo = quebrar([d.motivo, d.detalhe].filter(Boolean).join(". "), "700 29px", L - 2 * M);
       const aviso = d.repetida ? monAvisoRepetida(d.repetida) : "";
-      const topo = 74, blocoNome = 34 + nome.length * 44 + 40, blocoMotivo = 28 + motivo.length * 38 + 14, blocoCampos = campos.reduce((s, [, l]) => s + l.length * 34 + 14, 24);
+      const parcial = d.parcial ? " (parcial)" : "";
+      const numeros = [
+        d.valor === null ? null : ["Valor", monDinheiro(d.valor)],
+        d.hl === null ? null : [`Volume${parcial}`, `${monAvisoNumero(d.hl, d.hl > 0 && d.hl < 0.1 ? 3 : 2)} HL`],
+        d.kg === null ? null : [`Peso${parcial}`, `${monAvisoNumero(d.kg, d.kg < 100 ? 1 : 0)} kg`]
+      ].filter(Boolean);
+      const topo = 74, blocoNome = 34 + nome.length * 44 + 52, blocoNumeros = numeros.length ? 104 : 0, blocoMotivo = 28 + motivo.length * 38 + 14, blocoCampos = campos.reduce((s, [, l]) => s + l.length * 34 + 14, 24);
       tela.width = L;
-      tela.height = topo + blocoNome + blocoMotivo + blocoCampos + (aviso ? 62 : 14);
+      tela.height = topo + blocoNome + blocoNumeros + blocoMotivo + blocoCampos + (aviso ? 62 : 14);
       const escrever = (t, x, y, estilo, tinta, direita) => { c.font = `${estilo} ${fonte}`; c.fillStyle = tinta; c.textAlign = direita ? "right" : "left"; c.fillText(t, x, y); };
       c.fillStyle = "#ffffff"; c.fillRect(0, 0, L, tela.height);
       c.fillStyle = cor; c.fillRect(0, 0, L, topo);
@@ -135,8 +148,14 @@
       let y = topo + 34;
       nome.forEach(l => { y += 34; escrever(l, M, y, "800 38px", "#1a1a1a"); y += 10; });
       escrever(`NB ${d.nb}`, M, y + 28, "700 27px", "#4a4f5c");
-      if (d.valor !== null) escrever(monDinheiro(d.valor), L - M, y + 28, "800 34px", "#1a1a1a", true);
       y = topo + blocoNome;
+      numeros.forEach(([n, v], i) => {
+        const x = M + i * ((L - 2 * M) / 3);
+        if (i) { c.fillStyle = "#d9deea"; c.fillRect(x - 20, y + 8, 2, 66); }
+        escrever(n, x, y + 28, "600 22px", "#4a4f5c");
+        escrever(v, x, y + 68, "800 36px", "#1a1a1a");
+      });
+      y += blocoNumeros;
       c.fillStyle = d.devolucao ? "#fdecec" : "#eef1f8"; c.fillRect(0, y, L, blocoMotivo);
       motivo.forEach((l, i) => escrever(l, M, y + 50 + i * 38, "700 29px", cor));
       y += blocoMotivo + 24;
@@ -176,7 +195,7 @@
           dizer("Aviso enviado para o aplicativo escolhido.");
         } else if (jeito === "texto") {
           await navigator.clipboard.writeText(texto);
-          dizer("Texto copiado. Cole no grupo.");
+          dizer("Legenda copiada. Cole junto da imagem.");
         } else {
           await navigator.clipboard.write([new ClipboardItem({ "image/png": imagem })]);
           dizer("Imagem copiada. Cole no grupo.");

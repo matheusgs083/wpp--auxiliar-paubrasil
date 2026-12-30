@@ -99,9 +99,9 @@
         </div>`).join("");
     }
 
-    function abrirFichaCliente(filial, cliente) {
+    function abrirFichaCliente(filial, cliente, mapa = "") {
       clientesUi.atual = { filial, cliente };
-      abrirFichaBlocos(filial, cliente);
+      abrirFichaBlocos(filial, cliente, mapa);
     }
 
     function clientesUrlPdf(cliente, boleto) {

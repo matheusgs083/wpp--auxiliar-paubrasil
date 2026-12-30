@@ -50,6 +50,9 @@ ANDAMENTO = {"nao_saiu": 0, "na_rua": 1, "falta_fechar": 2, "parado": 3}
 class MonitoramentoIndisponivel(RuntimeError):
     """O banco de relatórios não respondeu; diferente de não haver rota aberta."""
 
+# {NB: {"nome": ...}} a partir do payload, para as leituras gravadas antes da coluna existir.
+_SQL_NOMES = "(SELECT COALESCE(jsonb_object_agg(k, jsonb_build_object('nome', COALESCE(v->>'nome', ''))), '{{}}'::jsonb) FROM jsonb_each(CASE WHEN jsonb_typeof(payload->'clientes') = 'object' THEN payload->'clientes' ELSE '{{}}'::jsonb END) AS e(k, v))"
+
 
 class MonitoramentoService:
     def __init__(self, *, database_url: str, schema: str = "reports", raw_sql: Any = None, compras: Any = None, connect_timeout_seconds: float = 3.0) -> None:
@@ -259,6 +262,19 @@ class MonitoramentoService:
             nota["bees"] = {k: original[k] for k in ("status", "motivo", "forma", "recebido", "tipo")}
         return relacao
 
+    def pedidos_do_cliente(self, filial: str, mapa: str, cliente: str, *, rota: Mapping[str, Any] | None = None, hoje: date | None = None) -> list[dict[str, Any]]:
+        """Notas do cliente neste mapa, cada uma com os seus produtos."""
+        por_nota: dict[tuple[str, str], list[Mapping[str, Any]]] = {}
+        for linha in linhas_do_bees(rota) or self.linhas_do_mapa(filial, mapa, hoje=hoje):
+            if normalize_numeric_code(_campo(linha, "Cliente")) == cliente:
+                por_nota.setdefault((normalize_numeric_code(_campo(linha, "Nota")), _campo(linha, "Serie")), []).append(linha)
+        itens = {chave: [{k: i[k] for k in ("produto", "descricao", "unidade", "qtde", "total")} for i in montar_relacao(grupo)["itens"]] for chave, grupo in por_nota.items()}
+        return [
+            {"nota": n["nota"], "serie": n["serie"], "total": n["total"], "bees": n.get("bees"), "itens": itens.get((n["nota"], n["serie"]), [])}
+            for n in self.relacao_do_mapa(filial, mapa, rota=rota, hoje=hoje)["notas"]
+            if n["cliente"] == cliente
+        ]
+
     def clientes_em_rota(self, filiais: set[str] | None, *, hoje: date | None = None) -> dict[str, dict[str, str]]:
         """``{filial: {NB: mapa}}`` dos mapas abertos que saíram (na rua ou voltaram sem fechar)."""
         hoje = hoje or date.today()
@@ -424,6 +440,16 @@ class MonitoramentoService:
                 ).format(self._t("bees_rotas"))
             )
             cur.execute(
+                "SELECT count(*) FROM information_schema.columns WHERE table_schema = %s AND table_name = 'bees_rotas' AND column_name IN ('resumo', 'nomes')",
+                (self.schema,),
+            )
+            if cur.fetchone()[0] < 2:
+                # A lista de rotas não precisa dos clientes: lendo só estas colunas, o banco nem abre o payload.
+                cur.execute(
+                    sql.SQL("ALTER TABLE {} ADD COLUMN IF NOT EXISTS resumo JSONB GENERATED ALWAYS AS (payload - 'clientes') STORED, ADD COLUMN IF NOT EXISTS nomes JSONB").format(self._t("bees_rotas"))
+                )
+                cur.execute(sql.SQL(f"UPDATE {{}} SET nomes = {_SQL_NOMES} WHERE nomes IS NULL").format(self._t("bees_rotas")))
+            cur.execute(
                 sql.SQL("CREATE TABLE IF NOT EXISTS {} (filial VARCHAR(10) PRIMARY KEY, lido_em TIMESTAMPTZ NOT NULL, rotas INTEGER NOT NULL DEFAULT 0)").format(self._t("bees_leituras"))
             )
         conn.commit()
@@ -442,12 +468,12 @@ class MonitoramentoService:
                         cur.execute(
                             sql.SQL(
                                 """
-                                INSERT INTO {t} AS b (filial, mapa, data, payload, lido_em) VALUES (%s, %s, %s, %s, %s)
-                                ON CONFLICT (filial, mapa, data) DO UPDATE SET payload = EXCLUDED.payload, lido_em = EXCLUDED.lido_em
+                                INSERT INTO {t} AS b (filial, mapa, data, payload, nomes, lido_em) VALUES (%s, %s, %s, %s, %s, %s)
+                                ON CONFLICT (filial, mapa, data) DO UPDATE SET payload = EXCLUDED.payload, nomes = EXCLUDED.nomes, lido_em = EXCLUDED.lido_em
                                 WHERE b.lido_em <= EXCLUDED.lido_em
                                 """
                             ).format(t=self._t("bees_rotas")),
-                            (filial, rota["mapa"], dia, json.dumps(rota, ensure_ascii=False), lido_em),
+                            (filial, rota["mapa"], dia, json.dumps(rota, ensure_ascii=False), json.dumps({nb: {"nome": c.get("nome") or ""} for nb, c in (rota.get("clientes") or {}).items()}, ensure_ascii=False), lido_em),
                         )
                     cur.execute(
                         sql.SQL(
@@ -468,9 +494,9 @@ class MonitoramentoService:
         Clientes e notas só vêm com ``mapa``: somados, passam de dezenas de MB. ``so_nb`` traz
         apenas os códigos e nomes dos clientes.
         """
-        conteudo = "payload" if mapa else "payload - 'clientes'"
+        conteudo = "payload" if mapa else "resumo"
         if so_nb:
-            conteudo += " || jsonb_build_object('clientes', (SELECT jsonb_object_agg(k, jsonb_build_object('nome', v->>'nome')) FROM jsonb_each(payload->'clientes') AS e(k, v)))"
+            conteudo += " || jsonb_build_object('clientes', nomes)"
         agora = agora or datetime.now(FUSO_LOCAL)
         try:
             with self._connect() as conn:
@@ -635,8 +661,9 @@ def montar_relacao(linhas: Iterable[Mapping[str, Any]]) -> dict[str, Any]:
             continue
         resumo["itens"] += 1
         unidade = _campo(linha, "Unidade").lower()
-        item = itens.setdefault((produto, cliente, unidade), {"produto": produto, "descricao": _campo(linha, "Descricao"), "cliente": cliente, "nome": nome, "unidade": unidade, "qtde": 0.0, "lancamentos": 0, "notas": []})
+        item = itens.setdefault((produto, cliente, unidade), {"produto": produto, "descricao": _campo(linha, "Descricao"), "cliente": cliente, "nome": nome, "unidade": unidade, "qtde": 0.0, "total": 0.0, "lancamentos": 0, "notas": []})
         item["qtde"] = round(item["qtde"] + _decimal(_campo(linha, "Qtde")), 3)
+        item["total"] = round(item["total"] + _decimal(_campo(linha, "Total")), 2)
         item["lancamentos"] += 1
         if nota not in item["notas"]:
             item["notas"].append(nota)

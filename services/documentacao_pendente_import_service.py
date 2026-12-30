@@ -126,6 +126,17 @@ class DocumentacaoPendenteRow:
         }
 
 
+def _arquivo_unico(source_path: Path) -> Path:
+    """O worker entrega a pasta do job; a tela, o arquivo. A 03.17.02 sai num CSV so, com todas as operacoes."""
+    path = source_path.expanduser().resolve()
+    if not path.is_dir():
+        return path
+    arquivos = sorted(item for item in path.iterdir() if item.suffix.lower() in EXPECTED_EXTENSION_SET)
+    if len(arquivos) != 1:
+        raise ValueError(f"Esperava 1 CSV da 03.17.02 e recebi {len(arquivos)}.")
+    return arquivos[0]
+
+
 class DocumentacaoPendenteImportService:
     def __init__(self, database_url: str, schema: str, connect_timeout_seconds: float = 3.0) -> None:
         self.database_url = database_url.strip()
@@ -133,7 +144,7 @@ class DocumentacaoPendenteImportService:
         self.connect_timeout_seconds = max(float(connect_timeout_seconds), 1.0)
 
     def validate_source(self, source_path: Path) -> DocumentacaoPendenteValidationResult:
-        path = source_path.expanduser().resolve()
+        path = _arquivo_unico(source_path)
         errors: list[str] = []
         warnings_list: list[str] = []
         rows: list[DocumentacaoPendenteRow] = []
@@ -166,7 +177,7 @@ class DocumentacaoPendenteImportService:
     def summarize_source(self, source_path: Path) -> DocumentacaoPendenteImportSummary:
         validation = self.validate_source(source_path)
         validation.ensure_valid()
-        rows = _load_documentacao_rows(source_path.expanduser().resolve())
+        rows = _load_documentacao_rows(_arquivo_unico(source_path))
         return DocumentacaoPendenteImportSummary(
             source_path=str(source_path),
             rows=len(rows),
@@ -185,7 +196,7 @@ class DocumentacaoPendenteImportService:
         if not self.database_url:
             raise RuntimeError("REPORTS_DATABASE_URL nao configurada.")
 
-        path = source_path.expanduser().resolve()
+        path = _arquivo_unico(source_path)
         validation = self.validate_source(path)
         validation.ensure_valid()
         summary = self.summarize_source(path)

@@ -105,6 +105,8 @@ def cabecalho(cliente: ClienteAutorizado, fontes: Fontes, payload_cliente: dict[
         "endereco_completo": endereco,
         "coordenadas": coordenadas,
         "mapa_url": f"https://www.google.com/maps/search/?api=1&query={quote_plus(consulta_mapa)}" if consulta_mapa else "",
+        # O mapa dentro da ficha: só a posição (ou o endereço) vai para o Google, nunca o nome do cliente.
+        "mapa_embutido": f"https://www.google.com/maps?q={quote_plus(consulta_mapa)}&z={17 if coordenadas else 15}&hl=pt-BR&output=embed" if consulta_mapa else "",
         "blocos": list(BLOCOS),
     }
 

@@ -424,6 +424,7 @@ def _register_admin_monitoramento_routes(app: FastAPI, *, deps: dict[str, Any]) 
                 dclientes=dclientes,
                 nomes_gerentes=getattr(gerentes, "nomes", None),
                 usuarios=getattr(acesso, "list_users", None),
+                medidas_produtos=getattr(deps.get("dprodutos_import_service"), "lookup_medidas", None),
             ),
             require_admin_panel_auth=deps["require_admin_panel_auth"],
             require_admin_panel_feature=deps["require_admin_panel_feature"],

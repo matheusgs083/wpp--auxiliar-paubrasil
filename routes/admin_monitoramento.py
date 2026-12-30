@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import re
 import time
+from collections import Counter
 from collections.abc import Callable
 from datetime import date, datetime, time as hora_do_dia, timedelta, timezone
 from secrets import compare_digest
@@ -147,10 +148,12 @@ def create_admin_monitoramento_router(
     def detalhe(filial: str, mapa: str, context: dict[str, Any] = Depends(contexto)) -> dict[str, Any]:
         codigo, numero, rota, relacao = abrir_mapa(context, filial, mapa)
         visitas = {nb: {k: v for k, v in visita.items() if k not in ("notas", "telefone", "proprietario", "vendedor")} for nb, visita in (rota.get("clientes") or {}).items()}
+        # Quantos produtos diferentes a nota tem (o mesmo produto em duas linhas conta uma vez).
+        produtos = Counter((item["cliente"], nota) for item in relacao["itens"] for nota in item["notas"])
         clientes: dict[str, dict[str, Any]] = {}
         for nota in relacao["notas"]:
             cliente = clientes.setdefault(nota["cliente"], {"cliente": nota["cliente"], "nome": nota["nome"], "notas": [], "bees": visitas.get(nota["cliente"])})
-            cliente["notas"].append({**{k: nota[k] for k in ("nota", "serie", "emissao", "total")}, "bees": nota.get("bees")})
+            cliente["notas"].append({**{k: nota[k] for k in ("nota", "serie", "emissao", "total")}, "itens": produtos[(nota["cliente"], nota["nota"])], "bees": nota.get("bees")})
         # Cliente que só aparece no BEES (nota ainda fora da última importação do Promax).
         for nb, visita in visitas.items():
             clientes.setdefault(nb, {"cliente": nb, "nome": visita.get("nome", ""), "notas": [], "bees": visita})
@@ -225,6 +228,22 @@ def create_admin_monitoramento_router(
         codigo = exigir_filial(context, filial)
         return {"ok": True, "clientes": tentar(lambda: service.clientes_em_rota({codigo}, hoje=hoje())).get(codigo, {})}
 
+    @router.get("/api/admin/monitoramento/clientes/{filial}/{cliente}/pedidos")
+    def pedidos_do_cliente(filial: str, cliente: str, mapa: str = Query(default="", max_length=20), context: dict[str, Any] = Depends(contexto)) -> dict[str, Any]:
+        """O que está com o cliente na rota. Sem ``mapa``, procura em que rota aberta ele está."""
+        codigo, nb = exigir_filial(context, filial), normalize_numeric_code(cliente)
+        numero = normalize_numeric_code(mapa) or tentar(lambda: service.clientes_em_rota({codigo}, hoje=hoje())).get(codigo, {}).get(nb, "")
+        if not numero:
+            return {"ok": True, "mapa": "", "motorista": "", "visita": None, "notas": [], "medidas": {}}
+        rota = service.bees({codigo}, mapa=numero)["rotas"].get((codigo, numero)) or {}
+        visita = (rota.get("clientes") or {}).get(nb)
+        return {
+            "ok": True, "mapa": numero, "motorista": rota.get("motorista", ""),
+            "visita": {k: visita.get(k) for k in ("status_texto", "tom", "chegada", "previsao", "minutos", "dentro_do_raio")} if visita else None,
+            "notas": tentar(lambda: service.pedidos_do_cliente(codigo, numero, nb, rota=rota, hoje=hoje())),
+            "medidas": avisos.medidas(codigo, numero, nb, hoje=hoje(), rota=rota) if avisos else {},
+        }
+
     # ------------------------------------------------------ avisos para o grupo
     def alvo_do_aviso(context: dict[str, Any], filial: str, mapa: str, cliente: str) -> tuple[str, str, str]:
         codigo, numero, nb = exigir_filial(context, filial), normalize_numeric_code(mapa), normalize_numeric_code(cliente)
@@ -239,7 +258,8 @@ def create_admin_monitoramento_router(
         codigo, numero, nb = alvo_do_aviso(context, filial, mapa, cliente)
         rota = service.bees({codigo}, mapa=numero)["rotas"].get((codigo, numero)) or {}
         visita = (rota.get("clientes") or {}).get(nb)
-        return {"ok": True, "ficha": tentar(lambda: avisos.ficha(codigo, nb, hoje=hoje(), visita=visita)), "motivos": MOTIVOS}
+        ficha = tentar(lambda: avisos.ficha(codigo, nb, hoje=hoje(), visita=visita))
+        return {"ok": True, "ficha": ficha, "medidas": avisos.medidas(codigo, numero, nb, hoje=hoje(), rota=rota), "motivos": MOTIVOS}
 
     @router.post("/api/admin/monitoramento/mapas/{filial}/{mapa}/clientes/{cliente}/aviso", status_code=201)
     def registrar_aviso(request: Request, filial: str, mapa: str, cliente: str, novo: NovoAviso, context: dict[str, Any] = Depends(contexto)) -> dict[str, Any]:

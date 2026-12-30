@@ -12,7 +12,7 @@ from fastapi.testclient import TestClient
 from bot_api.routes.admin_monitoramento import create_admin_monitoramento_router
 from bot_api.services.bees_rotas import hora_local, normalizar_rota
 from bot_api.services.clientes_escopo import telefones_contato
-from bot_api.services.monitoramento_avisos import MOTIVOS, AvisosService
+from bot_api.services.monitoramento_avisos import MOTIVOS, AvisosService, medir
 from bot_api.services.monitoramento_service import (
     MonitoramentoIndisponivel,
     MonitoramentoService,
@@ -270,6 +270,11 @@ class FakeService:
     def linhas_do_mapa(self, filial: str, mapa: str, *, hoje: date) -> list[dict[str, str]]:
         return [_linha(Cliente="17645", Nome="ARENA")]
 
+    def clientes_em_rota(self, filiais: Any, *, hoje: date) -> dict[str, dict[str, str]]:
+        return {}
+
+    pedidos_do_cliente = MonitoramentoService.pedidos_do_cliente
+
     def boletos_do_mapa(self, filial: str, notas: Any) -> dict[str, Any]:
         return {"1": [{"cliente": "17645", "nosso_numero": "55", "vencimento": "", "valor": 1.0}]}
 
@@ -292,6 +297,32 @@ class FakePayip:
         return [{"payment_id": "p", "nota_fiscal": "1", "cliente_codigo": "17645", "pago": False, "so_pix": False}]
 
 
+class MedidasTest(unittest.TestCase):
+    CADASTRO = {"503": {"hl": 0.12, "kg": 10.0, "por_caixa": 12}, "9": {"hl": 0.0, "kg": 0.0, "por_caixa": 0}}
+
+    def test_caixa_e_avulso(self) -> None:
+        itens = [{"produto": "503", "unidade": "cx", "qtde": 2}, {"produto": "503", "unidade": "un", "qtde": 6}]
+        self.assertEqual(medir(itens, self.CADASTRO), {"hl": 0.3, "kg": 25.0, "parcial": False})
+
+    def test_sem_cadastro_ou_sem_peso_fica_parcial(self) -> None:
+        for item in ({"produto": "77", "unidade": "cx", "qtde": 1}, {"produto": "9", "unidade": "cx", "qtde": 1}, {"produto": "9", "unidade": "un", "qtde": 1}):
+            self.assertTrue(medir([item], self.CADASTRO)["parcial"])
+
+    def test_separa_por_nota_e_so_do_cliente(self) -> None:
+        linha = {"Status": "E", "Cliente": "17645", "Nome": "A", "Nota": "1", "Serie": "3", "Produto": "503", "Unidade": "cx", "Qtde": "2,000", "Total": "10,00"}
+        base = type("Base", (), {"linhas_do_mapa": lambda *_a, **_k: [linha, {**linha, "Nota": "2", "Qtde": "1,000"}, {**linha, "Cliente": "8", "Nota": "3"}]})()
+        avisos = AvisosService(monitoramento=base, dclientes=None, medidas_produtos=lambda _codigos: self.CADASTRO)
+        medidas = avisos.medidas("3", "99103", "17645", hoje=HOJE)
+        self.assertEqual({n: m["kg"] for n, m in medidas.items()}, {"1": 20.0, "2": 10.0})
+
+    def test_cadastro_fora_do_ar_nao_impede_o_aviso(self) -> None:
+        def cair(_codigos: set[str]) -> dict[str, Any]:
+            raise RuntimeError
+
+        base = type("Base", (), {"linhas_do_mapa": lambda *_a, **_k: [{"Status": "E", "Cliente": "1", "Nota": "1", "Produto": "503", "Qtde": "1", "Total": "1"}]})()
+        self.assertEqual(AvisosService(monitoramento=base, dclientes=None, medidas_produtos=cair).medidas("3", "9", "1", hoje=HOJE), {})
+
+
 class FakeAvisos:
     def __init__(self) -> None:
         self.feitos: list[dict[str, Any]] = []
@@ -301,6 +332,9 @@ class FakeAvisos:
 
     def ficha(self, filial: str, cliente: str, *, hoje: date, visita: Any) -> dict[str, Any]:
         return {"cliente": cliente}
+
+    def medidas(self, *_args: Any, **_kwargs: Any) -> dict[str, Any]:
+        return {"1": {"hl": 1.0, "kg": 2.0, "parcial": False}}
 
     def registrar(self, **dados: Any) -> dict[str, Any]:
         if dados["motivo"] not in MOTIVOS[dados["tipo"]]:
@@ -390,6 +424,14 @@ class RotasHttpTest(unittest.TestCase):
         self.assertEqual(app.post(url, json={"tipo": "devolucao", "motivo": "inventado"}).status_code, 422)
         fora = url.replace("/3/", "/4/")
         self.assertEqual((app.get(fora).status_code, app.post(fora, json={"tipo": "problema", "motivo": "Outro"}).status_code), (403, 403))
+
+    def test_pedidos_do_cliente_na_rota(self) -> None:
+        app = _app(PATOS)
+        corpo = app.get(f"{BASE}/clientes/3/17645/pedidos?mapa=99103").json()
+        self.assertEqual((corpo["mapa"], [(n["nota"], n["itens"][0]["produto"], n["itens"][0]["total"]) for n in corpo["notas"]]), ("99103", [("1", "503", 10.0)]))
+        self.assertEqual(app.get(f"{BASE}/mapas/3/99103").json()["clientes"][0]["notas"][0]["itens"], 1)
+        self.assertEqual(app.get(f"{BASE}/clientes/3/17645/pedidos").json()["mapa"], "")
+        self.assertEqual(app.get(f"{BASE}/clientes/4/17645/pedidos?mapa=99103").status_code, 403)
 
     def test_agenda_do_bees_so_para_administrador(self) -> None:
         class Controle:

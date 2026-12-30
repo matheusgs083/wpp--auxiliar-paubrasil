@@ -3026,10 +3026,13 @@ def create_admin_promax_router(
                     raise HTTPException(status_code=400, detail=f"Arquivo CSV vazio: {item.filename}.")
                 (temp_root / item.filename).write_bytes(csv_bytes)
 
-            result = documentacao_pendente_import_service.import_source(
-                temp_root,
-                reference_date=payload.reference_date,
-            )
+            try:
+                result = documentacao_pendente_import_service.import_source(
+                    temp_root,
+                    reference_date=payload.reference_date,
+                )
+            except ValueError as exc:
+                raise HTTPException(status_code=422, detail=str(exc)) from exc
 
         service.append_job_log(
             job_id=payload.job_id,

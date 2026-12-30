@@ -137,6 +137,7 @@ def create_admin_panel_router(
         "font-src 'self' https://cdn.jsdelivr.net https://fonts.gstatic.com; "
         "img-src 'self' data: blob:; "
         "connect-src 'self'; "
+        "frame-src 'self' https://www.google.com https://maps.google.com; "
         "frame-ancestors 'none'; "
         "base-uri 'self'; "
         "form-action 'self'"

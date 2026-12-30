@@ -639,6 +639,20 @@ class DProdutosImportService:
             )
         return result
 
+    def lookup_medidas(self, codigos: set[str] | list[str] | tuple[str, ...]) -> dict[str, dict[str, float]]:
+        """Por produto da 01.11: hectolitros e peso bruto (kg) da caixa e unidades por caixa."""
+        normalized = sorted({normalize_numeric_code(code) for code in codigos if str(code or "").strip()})
+        if not normalized:
+            return {}
+        with self._connect() as conn, conn.cursor() as cur:
+            cur.execute(f"SELECT codigo, fator_hecto, peso_bruto, payload FROM {self.schema}.dprodutos_latest WHERE codigo = ANY(%s)", (normalized,))
+            rows = cur.fetchall()
+        result: dict[str, dict[str, float]] = {}
+        for codigo, hecto, peso, payload in rows:
+            campos = {_paletizacao_header(key): value for key, value in dict(payload or {}).items()}
+            result[normalize_numeric_code(codigo)] = {"hl": float(hecto or 0), "kg": float(peso or 0), "por_caixa": _paletizacao_number(campos.get("fator"))}
+        return result
+
     def _connect(self) -> psycopg.Connection[Any]:
         return psycopg.connect(self.database_url, connect_timeout=self.connect_timeout_seconds)
 

@@ -8,7 +8,7 @@ compartilhar): o painel não posta sozinho no grupo.
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from datetime import date, timedelta
 from typing import Any
 
@@ -18,7 +18,7 @@ from psycopg import sql
 from bot_api.commercial_scope import normalize_numeric_code, split_scope_pair
 from bot_api.services.bees_rotas import FUSO_LOCAL
 from bot_api.services.clientes_escopo import telefones_contato
-from bot_api.services.monitoramento_service import MonitoramentoIndisponivel, MonitoramentoService
+from bot_api.services.monitoramento_service import MonitoramentoIndisponivel, MonitoramentoService, linhas_do_bees, montar_relacao
 
 logger = logging.getLogger(__name__)
 
@@ -60,11 +60,13 @@ class AvisosService:
         dclientes: Any,
         nomes_gerentes: Callable[[], Mapping[str, str]] | None = None,
         usuarios: Callable[[], list[dict[str, Any]]] | None = None,
+        medidas_produtos: Callable[[set[str]], Mapping[str, Mapping[str, float]]] | None = None,
     ) -> None:
         self.base = monitoramento
         self.dclientes = dclientes
         self.nomes_gerentes = nomes_gerentes
         self.usuarios = usuarios
+        self.medidas_produtos = medidas_produtos
         self._pronto = False
 
     def _conectar(self) -> psycopg.Connection[Any]:
@@ -154,6 +156,23 @@ class AvisosService:
             "dias_com_devolucao": self._dias_com_devolucao(filial, cliente, hoje),
         }
 
+    def medidas(self, filial: str, mapa: str, cliente: str, *, hoje: date, rota: Mapping[str, Any] | None = None) -> dict[str, dict[str, Any]]:
+        """``{nota: {"hl", "kg", "parcial"}}`` do cliente. Sem o cadastro de produtos, a mensagem sai sem as medidas."""
+        if self.medidas_produtos is None:
+            return {}
+        try:
+            linhas = linhas_do_bees(rota) or self.base.linhas_do_mapa(filial, mapa, hoje=hoje)
+            por_nota: dict[str, list[dict[str, Any]]] = {}
+            for linha in linhas:
+                por_nota.setdefault(normalize_numeric_code(str(linha.get("Nota") or "")), []).append(linha)
+            itens = {nota: [i for i in montar_relacao(grupo)["itens"] if i["cliente"] == cliente] for nota, grupo in por_nota.items()}
+            itens = {nota: lista for nota, lista in itens.items() if lista}
+            cadastro = self.medidas_produtos({i["produto"] for lista in itens.values() for i in lista}) if itens else {}
+        except Exception:
+            logger.exception("Peso e volume indisponíveis para o aviso.")
+            return {}
+        return {nota: medir(lista, cadastro) for nota, lista in itens.items()} if cadastro else {}
+
     def _endereco(self, filial: str, cliente: str) -> str:
         try:
             p = self.dclientes.get_payip_profile_by_registration(filial, cliente)
@@ -191,6 +210,27 @@ class AvisosService:
         except MonitoramentoIndisponivel:
             return None
         return int(linhas[0][0])
+
+
+def medir(itens: Iterable[Mapping[str, Any]], cadastro: Mapping[str, Mapping[str, float]]) -> dict[str, Any]:
+    """Quantidade em caixas x fator da 01.11, como na crítica e na Liga. Item avulso vira fração da caixa."""
+    hl = kg = 0.0
+    parcial = False
+    for item in itens:
+        produto = cadastro.get(item["produto"])
+        caixas = float(item["qtde"])
+        if produto and str(item["unidade"]).lower() == "un":
+            if produto["por_caixa"] <= 0:
+                produto = None
+            else:
+                caixas /= produto["por_caixa"]
+        if not produto:
+            parcial = True
+            continue
+        parcial = parcial or produto["kg"] <= 0
+        hl += caixas * produto["hl"]
+        kg += caixas * produto["kg"]
+    return {"hl": round(hl, 4), "kg": round(kg, 3), "parcial": parcial}
 
 
 def _escopo(valor: Any, filial: str) -> str:

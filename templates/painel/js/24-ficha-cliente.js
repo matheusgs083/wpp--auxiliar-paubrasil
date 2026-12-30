@@ -38,12 +38,12 @@
       return `<dl class="ficha-fatos">${pares.filter(([, valor]) => valor !== undefined).map(([rotulo, valor]) => `<div><dt>${escapeHtml(rotulo)}</dt><dd>${escapeHtml(String(valor === "" || valor === null ? "-" : valor))}</dd></div>`).join("")}</dl>`;
     }
 
-    async function abrirFichaBlocos(filial, cliente) {
+    async function abrirFichaBlocos(filial, cliente, mapa = "") {
       const painel = document.getElementById("fichaCliente");
       const corpo = document.getElementById("fichaClienteCorpo");
       if (!painel || !corpo) return;
       const sequencia = ++fichaUi.seq;
-      fichaUi.atual = { filial: String(filial), cliente: String(cliente) };
+      fichaUi.atual = { filial: String(filial), cliente: String(cliente), mapa: String(mapa || "") };
       fichaUi.blocos = {};
       fichaUi.abertos = [];
       corpo.innerHTML = '<div class="text-secondary py-3" role="status"><span class="spinner-border spinner-border-sm me-2" aria-hidden="true"></span>Abrindo o cliente...</div>';
@@ -52,7 +52,8 @@
         const resposta = await req(fichaUrl(filial, cliente, "cabecalho"));
         if (sequencia !== fichaUi.seq) return;
         fichaUi.cliente = resposta.cliente || {};
-        corpo.innerHTML = renderFichaCabecalho(fichaUi.cliente) + `<section class="ficha-resumo" aria-label="Resumo do cliente"><h3 class="h6 fw-bold">Resumo do cliente</h3><div id="fichaResumoDados" aria-live="polite">Carregando resumo...</div><nav class="ficha-atalhos" aria-label="Acessos rápidos"><button type="button" data-ficha-ir="titulos">Títulos</button><button type="button" data-ficha-ir="compras">Compras</button><button type="button" data-ficha-ir="notas">Notas</button><button type="button" data-ficha-ir="devolucoes">Devoluções</button></nav></section><div class="ficha-blocos">${FICHA_BLOCOS.map(renderFichaBlocoCasca).join("")}</div>`;
+        corpo.innerHTML = renderFichaCabecalho(fichaUi.cliente) + renderFichaRotaCasca() + renderFichaMapa(fichaUi.cliente) + `<section class="ficha-resumo" aria-label="Resumo do cliente"><h3 class="h6 fw-bold">Resumo do cliente</h3><div id="fichaResumoDados" aria-live="polite">Carregando resumo...</div><nav class="ficha-atalhos" aria-label="Acessos rápidos"><button type="button" data-ficha-ir="titulos">Títulos</button><button type="button" data-ficha-ir="compras">Compras</button><button type="button" data-ficha-ir="notas">Notas</button><button type="button" data-ficha-ir="devolucoes">Devoluções</button></nav></section><div class="ficha-blocos">${FICHA_BLOCOS.map(renderFichaBlocoCasca).join("")}</div>`;
+        carregarFichaRota(sequencia);
         FICHA_BLOCOS.filter(item => item.id !== "notas").forEach(item => carregarFichaBloco(item.id, sequencia));
       } catch (error) {
         if (sequencia !== fichaUi.seq) return;
@@ -75,16 +76,63 @@
       const mensagem = `${saudacao}\n\nAqui é da Pau Brasil Bebidas. Estou entrando em contato para conversarmos. Fico à disposição!`;
       const titulo = document.getElementById("fichaClienteTitulo");
       if (titulo) titulo.textContent = nome;
-      const acoes = [
-        c.mapa_url ? `<a class="btn btn-outline-secondary btn-sm" href="${escapeHtml(c.mapa_url)}" target="_blank" rel="noopener" aria-label="Abrir endereço de ${escapeHtml(nome)} no mapa"><i class="bi bi-geo-alt me-1" aria-hidden="true"></i>Mapa</a>` : ""
-      ].join("");
       const fatos = [["Filial", c.filial], ["Setor / RN", clientesChave(c.setor)], ["GV", clientesChave(c.gv)], ["Cidade", c.cidade], ["Visita", diasVisitaTexto(c.dia_visita)], ["Status", c.status]];
       return `<header class="ficha-cabecalho">
           <div class="ficha-cabecalho-nome"><span class="mono">NB ${escapeHtml(c.cliente || "")}</span><h2 class="h5 fw-bold mb-0">${escapeHtml(nome)}</h2>${c.razao_social && c.razao_social !== nome ? `<div class="small text-secondary">${escapeHtml(c.razao_social)}</div>` : ""}</div>
           ${fichaFatos(fatos)}
           ${fichaTelefones(c, mensagem)}
-          ${acoes ? `<div class="ficha-acoes">${acoes}</div>` : ""}
         </header>`;
+    }
+
+    function renderFichaMapa(c) {
+      const onde = c.endereco_completo ? `<p class="ficha-endereco">${escapeHtml(c.endereco_completo)}</p>` : "";
+      if (!c.mapa_embutido) return `<section class="ficha-resumo" aria-label="Localização"><h3 class="h6 fw-bold mb-0">Localização</h3>${onde}<p class="small text-secondary mb-0">Este cliente está sem coordenada (01.20.12) e sem endereço no cadastro.</p></section>`;
+      return `<section class="ficha-resumo" aria-label="Localização"><div class="ficha-secao-topo"><h3 class="h6 fw-bold mb-0">Localização</h3><a class="btn btn-outline-secondary btn-sm" href="${escapeHtml(c.mapa_url)}" target="_blank" rel="noopener"><i class="bi bi-box-arrow-up-right me-1" aria-hidden="true"></i>Abrir no Google Maps</a></div>
+          ${onde}${c.coordenadas ? "" : '<p class="ficha-alerta mb-0">Sem coordenada na 01.20.12: o ponto abaixo é aproximado, pelo endereço.</p>'}
+          <iframe class="ficha-mapa" src="${escapeHtml(c.mapa_embutido)}" title="Mapa com a localização do cliente" loading="lazy" referrerpolicy="no-referrer" allowfullscreen></iframe></section>`;
+    }
+
+    // Pedidos que estão com o cliente na rota aberta. Só para quem tem a aba Monitoramento.
+    function renderFichaRotaCasca() {
+      if (!(state.panel && state.panel.canMonitoramento)) return "";
+      return '<section class="ficha-resumo" aria-label="Na rota hoje"><h3 class="h6 fw-bold mb-0">Na rota hoje</h3><div id="fichaRota" aria-live="polite"><span class="spinner-border spinner-border-sm me-1" aria-hidden="true"></span>Buscando os pedidos...</div></section>';
+    }
+
+    async function carregarFichaRota(sequencia) {
+      if (!document.getElementById("fichaRota")) return;
+      const { filial, cliente, mapa } = fichaUi.atual;
+      let html;
+      try {
+        const consulta = mapa ? `?${new URLSearchParams({ mapa })}` : "";
+        html = renderFichaRota(await req(`${CONFIG.endpoints.monitoramento}/clientes/${encodeURIComponent(filial)}/${encodeURIComponent(cliente)}/pedidos${consulta}`));
+      } catch (error) {
+        html = `<span class="text-secondary">${escapeHtml(error.message || "Não foi possível buscar os pedidos.")}</span> <button class="btn btn-outline-secondary btn-sm ms-1" type="button" data-ficha-repetir="rota">Tentar de novo</button>`;
+      }
+      const alvo = document.getElementById("fichaRota");
+      if (alvo && sequencia === fichaUi.seq) alvo.innerHTML = html;
+    }
+
+    // Produtos de uma nota: na ficha e na lista de clientes do Monitoramento.
+    function notaProdutos(n) {
+      if (!n.itens.length) return '<p class="small text-secondary mb-2">O relatório não trouxe os produtos desta nota.</p>';
+      return `<ul class="nota-produtos">${n.itens.map(i => `<li><b>${escapeHtml(`${monQtde(i.qtde)} ${i.unidade || ""}`.trim())}</b><span>${escapeHtml(i.descricao || "Produto sem descrição")}<small>Código ${escapeHtml(i.produto)}</small></span><span>${monDinheiro(i.total)}</span></li>`).join("")}</ul>`;
+    }
+
+    function renderFichaRota(d) {
+      if (!d.mapa) return '<span class="text-secondary">Não está em nenhuma rota na rua agora.</span>';
+      const v = d.visita;
+      const quando = !v ? "" : v.chegada ? `Chegou ${monQuando(v.chegada)}` : v.previsao ? `Previsto ${monQuando(v.previsao)}` : "";
+      const raio = v?.dentro_do_raio === true ? clientesTag("Dentro do raio", "ok", "bi-geo-alt") : v?.dentro_do_raio === false ? clientesTag("Fora do raio", "err", "bi-geo-alt") : "";
+      const notas = d.notas || [];
+      const medidas = Object.values(d.medidas || {});
+      const somar = campo => medidas.reduce((s, m) => s + m[campo], 0);
+      const parcial = medidas.length < notas.length || medidas.some(m => m.parcial) ? " (parcial)" : "";
+      const totais = [["Total", monDinheiro(notas.reduce((s, n) => s + Number(n.total || 0), 0))], [notas.length === 1 ? "Nota" : "Notas", String(notas.length)]];
+      if (medidas.length) totais.push([`Volume${parcial}`, `${fichaNumero(somar("hl"), 2)} HL`], [`Peso${parcial}`, `${fichaNumero(somar("kg"), 0)} kg`]);
+      return `<p class="ficha-rota-quem"><b>Mapa ${escapeHtml(d.mapa)}</b>${d.motorista ? `, ${escapeHtml(d.motorista)}` : ""}</p>
+        ${v ? `<div class="ficha-rota-visita">${clientesTag(v.status_texto || "Sem status", v.tom || "neutral")}${quando ? `<span>${escapeHtml(quando)}</span>` : ""}${raio}</div>` : ""}
+        ${notas.length ? fichaFatos(totais) : '<p class="text-secondary mb-0 mt-2">As notas deste cliente ainda não chegaram do BEES nem do Promax.</p>'}
+        ${notas.map(n => `<details class="ficha-pedido" ${notas.length <= 3 ? "open" : ""}><summary><span>Nota ${escapeHtml(n.nota)}</span><b>${monDinheiro(n.total)}</b></summary>${n.bees?.motivo ? `<div class="pb-2">${clientesTag(n.bees.motivo, "err")}</div>` : ""}${notaProdutos(n)}</details>`).join("")}`;
     }
 
     function renderFichaBlocoCasca(item) {
@@ -360,7 +408,8 @@
         const repetir = event.target.closest("[data-ficha-repetir]");
         if (repetir) {
           const id = repetir.dataset.fichaRepetir;
-          if (id === "cabecalho" && fichaUi.atual) abrirFichaBlocos(fichaUi.atual.filial, fichaUi.atual.cliente);
+          if (id === "cabecalho" && fichaUi.atual) abrirFichaBlocos(fichaUi.atual.filial, fichaUi.atual.cliente, fichaUi.atual.mapa);
+          else if (id === "rota") carregarFichaRota(fichaUi.seq);
           else if (FICHA_BLOCOS.some(item => item.id === id)) carregarFichaBloco(id, fichaUi.seq);
           return;
         }
