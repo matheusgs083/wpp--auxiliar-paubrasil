@@ -36,6 +36,7 @@ from bot_api.services.rota_financeira_giro import FILTRO_GIRO, SITUACOES_GIRO
 
 SITUACOES = ("todos", "vencidos", "ate_dois_dias", "hoje", "amanha", "dois_dias", "com_boleto", "sem_boleto", *SITUACOES_GIRO)
 LIMITE_PAGINA = 50
+_PREFIXO_RESUMO = "resumo_"
 
 # Faixa de prioridade de cada cliente (menor = mais urgente).
 FAIXA_VENCIDO, FAIXA_HOJE, FAIXA_AMANHA, FAIXA_DOIS_DIAS, FAIXA_A_VENCER, FAIXA_SEM_TITULO = 1, 2, 3, 4, 5, 6
@@ -102,9 +103,16 @@ class RotaFinanceiraQueryService:
             ctes_giro, params_giro = giro
             base = sql.Composed([base, ctes_giro])
             params = [*params, *params_giro]
-        consulta_pagina = sql.SQL(
+        # Página e resumo saem da mesma leitura: antes a base inteira era montada duas vezes.
+        consulta = sql.SQL(
             """
-            {base}
+            {base},
+            resumo AS (
+{resumo}
+            )
+            SELECT resumo.*, p.*
+            FROM resumo
+            LEFT JOIN LATERAL (
             SELECT f.*, COUNT(*) OVER () AS total_linhas
             FROM joined f
             WHERE {situacao}
@@ -116,40 +124,45 @@ class RotaFinanceiraQueryService:
                 f.filial,
                 f.cod_pdv
             LIMIT %s OFFSET %s
+            ) p ON TRUE
             """
-        ).format(base=base, situacao=sql.SQL(_FILTRO_SITUACAO[situacao]), vencido=sql.Literal(FAIXA_VENCIDO))
-        consulta_resumo = sql.SQL(
+        )
+        resumo_sql = sql.SQL(
             """
-            {base}
             SELECT
-                COUNT(*)::int AS clientes,
-                COUNT(*) FILTER (WHERE titulos > 0)::int AS clientes_pendencia,
-                COALESCE(SUM(titulos), 0)::int AS titulos,
-                COALESCE(SUM(total_pendente), 0) AS total_pendente,
-                COALESCE(SUM(total_vencido), 0) AS total_vencido,
-                COUNT(*) FILTER (WHERE faixa = {vencido})::int AS clientes_vencidos,
-                COUNT(*) FILTER (WHERE faixa = {hoje})::int AS vence_hoje,
-                COUNT(*) FILTER (WHERE faixa = {amanha})::int AS vence_amanha,
-                COUNT(*) FILTER (WHERE faixa = {dois_dias})::int AS vence_dois_dias,
-                COUNT(*) FILTER (WHERE titulos > 0 AND boletos > 0)::int AS clientes_com_boleto,
-                COUNT(*) FILTER (WHERE titulos > 0 AND boletos = 0)::int AS clientes_sem_boleto,
-                COALESCE(SUM(boletos), 0)::int AS boletos,
-                COALESCE(SUM(GREATEST(titulos - boletos, 0)) FILTER (WHERE titulos > 0), 0)::int AS titulos_sem_boleto
+                COUNT(*)::int AS resumo_clientes,
+                COUNT(*) FILTER (WHERE titulos > 0)::int AS resumo_clientes_pendencia,
+                COALESCE(SUM(titulos), 0)::int AS resumo_titulos,
+                COALESCE(SUM(total_pendente), 0) AS resumo_total_pendente,
+                COALESCE(SUM(total_vencido), 0) AS resumo_total_vencido,
+                COUNT(*) FILTER (WHERE faixa = {vencido})::int AS resumo_clientes_vencidos,
+                COUNT(*) FILTER (WHERE faixa = {hoje})::int AS resumo_vence_hoje,
+                COUNT(*) FILTER (WHERE faixa = {amanha})::int AS resumo_vence_amanha,
+                COUNT(*) FILTER (WHERE faixa = {dois_dias})::int AS resumo_vence_dois_dias,
+                COUNT(*) FILTER (WHERE titulos > 0 AND boletos > 0)::int AS resumo_clientes_com_boleto,
+                COUNT(*) FILTER (WHERE titulos > 0 AND boletos = 0)::int AS resumo_clientes_sem_boleto,
+                COALESCE(SUM(boletos), 0)::int AS resumo_boletos,
+                COALESCE(SUM(GREATEST(titulos - boletos, 0)) FILTER (WHERE titulos > 0), 0)::int AS resumo_titulos_sem_boleto
             FROM joined
             """
         ).format(
-            base=base, vencido=sql.Literal(FAIXA_VENCIDO), hoje=sql.Literal(FAIXA_HOJE),
+            vencido=sql.Literal(FAIXA_VENCIDO), hoje=sql.Literal(FAIXA_HOJE),
             amanha=sql.Literal(FAIXA_AMANHA), dois_dias=sql.Literal(FAIXA_DOIS_DIAS),
         )
+        consulta = consulta.format(base=base, resumo=resumo_sql, situacao=sql.SQL(_FILTRO_SITUACAO[situacao]), vencido=sql.Literal(FAIXA_VENCIDO))
 
         limite = max(1, min(int(limite), LIMITE_PAGINA))
         offset = max(0, min(int(offset), 10_000))
         with self._connect() as conn:
             with conn.cursor(row_factory=dict_row) as cur:
-                cur.execute(consulta_pagina, [*params, limite, offset])
-                linhas = cur.fetchall()
-                cur.execute(consulta_resumo, params)
-                resumo = cur.fetchone() or {}
+                # Logo após uma importação o banco ainda não conhece o lote novo, estima 1 linha e
+                # cruza as tabelas cliente a cliente. Vale só para esta transação.
+                cur.execute("SET LOCAL enable_nestloop = off")
+                cur.execute("SET LOCAL jit = off")  # compilar a consulta custava mais que rodar
+                cur.execute(consulta, [*params, limite, offset])
+                registros = cur.fetchall()
+        resumo = {chave[len(_PREFIXO_RESUMO):]: valor for chave, valor in (registros[0] if registros else {}).items() if chave.startswith(_PREFIXO_RESUMO)}
+        linhas = [linha for linha in registros if linha["total_linhas"] is not None]
         total = int(linhas[0]["total_linhas"]) if linhas else 0
         return RotaFinanceiraPagina(
             clientes=[_linha(row) for row in linhas],
@@ -269,7 +282,7 @@ class RotaFinanceiraQueryService:
             boletos AS (
                 {boletos}
             ),
-            joined AS (
+            joined AS MATERIALIZED (
                 SELECT
                     r.*,
                     COALESCE(t.titulos, 0) AS titulos,

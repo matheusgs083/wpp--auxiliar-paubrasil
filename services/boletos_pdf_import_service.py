@@ -19,7 +19,7 @@ from pypdf.generic import ContentStream
 import pypdfium2 as pdfium
 
 from bot_api.commercial_scope import normalize_numeric_code
-from bot_api.services.import_publication import activate_import_batch, prune_import_batches
+from bot_api.services.import_publication import activate_import_batch, atualizar_estatisticas, prune_import_batches
 
 try:
     import pytesseract
@@ -218,6 +218,7 @@ class BoletosPdfImportService:
             activate_import_batch(conn, self.schema, self.dataset_name, batch_id)
             self._create_latest_view(conn)
             prune_import_batches(conn, self.schema, self.dataset_name, keep_last=3)
+            atualizar_estatisticas(conn, self.schema, "boletos_snapshot")
             conn.commit()
 
         imported = len(resolved_rows)

@@ -22,6 +22,7 @@ try:
     )
     from services.import_publication import (
         activate_import_batch,
+        atualizar_estatisticas,
         ensure_dataset_state_table,
         prune_import_batches,
         resolve_effective_import_batch_id,
@@ -36,6 +37,7 @@ except ModuleNotFoundError:
     )
     from bot_api.services.import_publication import (
         activate_import_batch,
+        atualizar_estatisticas,
         ensure_dataset_state_table,
         prune_import_batches,
         resolve_effective_import_batch_id,
@@ -137,6 +139,7 @@ class InadimplenciaImportService:
             activate_import_batch(conn, self.schema, "inadimplencia", batch_id)
             self._create_latest_view(conn)
             prune_import_batches(conn, self.schema, "inadimplencia", keep_last=3)
+            atualizar_estatisticas(conn, self.schema, "inadimplencia_snapshot")
             conn.commit()
 
         result = summary.to_dict()

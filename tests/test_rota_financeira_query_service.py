@@ -17,14 +17,12 @@ class _Cursor:
     def __exit__(self, *_args: Any) -> None:
         return None
 
-    def execute(self, query: Any, params: list[Any]) -> None:
-        self.registro.append((query.as_string(None), list(params)))
+    def execute(self, query: Any, params: list[Any] | None = None) -> None:
+        texto = query if isinstance(query, str) else query.as_string(None)
+        self.registro.append((texto, list(params or [])))
 
     def fetchall(self) -> list[dict[str, Any]]:
         return []
-
-    def fetchone(self) -> dict[str, Any]:
-        return {"clientes": 0}
 
 
 class ServicoSemBanco(RotaFinanceiraQueryService):
@@ -49,7 +47,7 @@ class RotaFinanceiraSqlTest(unittest.TestCase):
     def consulta(self, **kwargs: Any) -> tuple[str, list[Any]]:
         servico = ServicoSemBanco()
         servico.listar(dia="SEG", **{"allowed_sectors": ["3_107"], **kwargs})
-        return servico.registro[0]
+        return next(item for item in servico.registro if not item[0].startswith("SET LOCAL"))
 
     def test_vencidos_vem_primeiro_com_maior_atraso(self) -> None:
         texto, _params = self.consulta()
@@ -60,12 +58,17 @@ class RotaFinanceiraSqlTest(unittest.TestCase):
         self.assertIn("CASE WHEN f.faixa = 1 THEN f.menor_dias END ASC", ordem)
 
     def test_resumo_conta_cada_filtro_de_situacao(self) -> None:
+        resumo, _params = self.consulta()
+        for campo in ("vence_amanha", "vence_dois_dias", "clientes_com_boleto", "clientes_sem_boleto"):
+            self.assertIn(f"AS resumo_{campo}", resumo)
+        self.assertIn("COUNT(*) FILTER (WHERE faixa = 3)::int AS resumo_vence_amanha", resumo)
+
+    def test_pagina_e_resumo_saem_de_uma_consulta_so(self) -> None:
         servico = ServicoSemBanco()
         servico.listar(dia="SEG", allowed_sectors=["3_107"])
-        resumo = servico.registro[1][0]
-        for campo in ("vence_amanha", "vence_dois_dias", "clientes_com_boleto", "clientes_sem_boleto"):
-            self.assertIn(f"AS {campo}", resumo)
-        self.assertIn("COUNT(*) FILTER (WHERE faixa = 3)::int AS vence_amanha", resumo)
+        textos = [texto for texto, _params in servico.registro]
+        self.assertEqual(textos[:-1], ["SET LOCAL enable_nestloop = off", "SET LOCAL jit = off"])
+        self.assertEqual(textos[-1].count("joined AS MATERIALIZED"), 1)
 
     def test_filtro_vencem_ate_dois_dias_junta_hoje_amanha_e_depois(self) -> None:
         texto, _params = self.consulta(situacao="ate_dois_dias")

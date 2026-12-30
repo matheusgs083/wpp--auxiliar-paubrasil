@@ -1146,9 +1146,25 @@
       return active ? active.id : "operationsTab";
     }
 
-    async function syncVisibleTabData({ silent = true, force = false } = {}) {
+    // Na abertura, a troca de aba e o syncAll pedem a mesma aba ao mesmo tempo: os dois usam uma carga só.
+    // Uma atualização pedida mais tarde lê de novo, para não devolver dado de antes dela.
+    const JANELA_CARGA_DE_ABA_MS = 3000;
+    const cargasDeAba = new Map();
+
+    function syncVisibleTabData(opcoes = {}) {
+      const aba = currentActiveTabId();
+      const emCurso = cargasDeAba.get(aba);
+      if (emCurso && Date.now() - emCurso.inicio < JANELA_CARGA_DE_ABA_MS) return emCurso.promessa;
+      const carga = { inicio: Date.now() };
+      cargasDeAba.set(aba, carga);
+      carga.promessa = carregarAba(aba, opcoes).finally(() => {
+        if (cargasDeAba.get(aba) === carga) cargasDeAba.delete(aba);
+      });
+      return carga.promessa;
+    }
+
+    async function carregarAba(activeTabId, { silent = true, force = false } = {}) {
       if (!hasPanelAuth()) return false;
-      const activeTabId = currentActiveTabId();
       if (!force && state.lazyTabs && state.lazyTabs[activeTabId]) {
         if (activeTabId === "payipTab") startPayipGeneratedPolling();
         if (activeTabId === "criticaTab") syncGerarCritica({ silent: true });

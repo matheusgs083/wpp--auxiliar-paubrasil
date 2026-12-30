@@ -163,6 +163,17 @@ def resolve_effective_import_batch_id(
     return latest_batch_id
 
 
+def atualizar_estatisticas(conn: psycopg.Connection[Any], schema: str, *tabelas: str) -> None:
+    """Conta ao Postgres sobre o lote novo, na mesma transacao que o publica.
+
+    Sem isto ele estima 1 linha para o lote e cruza as tabelas registro a registro ate o
+    autovacuum passar.
+    """
+    with conn.cursor() as cur:
+        for tabela in tabelas:
+            cur.execute(sql.SQL("ANALYZE {}.{}").format(sql.Identifier(schema), sql.Identifier(tabela)))
+
+
 def prune_import_batches(
     conn: psycopg.Connection[Any],
     schema: str,
