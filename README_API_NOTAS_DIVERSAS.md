@@ -1,3 +1,5 @@
+ockd
+
 # API externa · Nota Fiscal Diversas
 
 Solicita a emissão de uma Nota Fiscal Diversas (rotina 03.02.02 / PW02072C)
@@ -22,12 +24,12 @@ PROMAX_NOTAS_API_KEYS=erp=<token com 32+ caracteres>
 
 Travas (opcionais, valores padrão entre parênteses):
 
-| Variável | Efeito |
-|---|---|
-| `PROMAX_NOTAS_POR_HORA` (30) | Pedidos novos por sistema na última hora; acima disso `429` |
-| `PROMAX_NOTAS_POR_DIA` (200, máx. 499) | Pedidos novos por sistema nas últimas 24 h; acima disso `429` |
+| Variável                                      | Efeito                                                                                                                          |
+| ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| `PROMAX_NOTAS_POR_HORA` (30)                 | Pedidos novos por sistema na última hora; acima disso `429`                                                                  |
+| `PROMAX_NOTAS_POR_DIA` (200, máx. 499)      | Pedidos novos por sistema nas últimas 24 h; acima disso `429`                                                                |
 | `PROMAX_NOTAS_JANELA_DUPLICADO_MINUTOS` (10) | Mesmo conteúdo com outra chave nesse intervalo recebe `409`; `placa` e `referencia` contam como conteúdo. `0` desliga |
-| `PROMAX_NOTAS_VALIDADE_MINUTOS` (120) | Pedido que ficar mais que isso na fila é recusado pelo robô sem abrir o Promax |
+| `PROMAX_NOTAS_VALIDADE_MINUTOS` (120)        | Pedido que ficar mais que isso na fila é recusado pelo robô sem abrir o Promax                                                |
 
 No PC do worker, o `promax-web-driver` precisa ter o comando
 `nota-fiscal-diversas` (já incluído) e o worker residente precisa ser
@@ -62,20 +64,20 @@ Para uma mercadoria só, continua valendo o formato antigo, no lugar de
 `itens`: `"item": "104195", "quantidade": "20,00"`. Os dois formatos
 descrevem a mesma nota (mesma impressão digital para a idempotência).
 
-| Campo | Regra |
-|---|---|
-| `unidade` | 7 dígitos, uma das unidades habilitadas (0640001, 0640002, 2210003, 2210004, 3480005, 3610006, 3610007, 3610008) |
-| `operacao` | 1 a 4 dígitos |
-| `finalidade_emissao` | somente `"1"` (Normal) |
-| `cliente` | 1 a 9 dígitos |
-| `perfil_vendas` | 1 a 3 dígitos (ex.: `05` Segmentada); `5` vira `05` |
-| `itens` | lista de 1 a 30 mercadorias, cada uma com só `item` e `quantidade`; o mesmo `item` não pode repetir (some as quantidades). Não use junto com `item`/`quantidade` |
-| `item` | 1 a 7 dígitos (em cada linha de `itens`, ou sozinho no formato de uma mercadoria) |
-| `placa` | opcional; `ABC1234` ou Mercosul `ABC1D23` (hífen/espaço ignorados). Só identifica a carga: ainda não é digitada no Promax |
-| `referencia` | opcional; até 80 caracteres (ex.: `Patos nº 84 · remessa 12 v1`). Aparece na aba Emitir Notas; ainda não vai para a nota |
-| `quantidade` | maior que zero, até 2 casas (`20`, `20,5`, `"20.50"`), sem separador de milhar |
-| `impressora` | 1 a 4 dígitos |
-| `confirmacao` | literal `"EMITIR"` |
+| Campo                  | Regra                                                                                                                                                                         |
+| ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `unidade`            | 7 dígitos, uma das unidades habilitadas (0640001, 0640002, 2210003, 2210004, 3480005, 3610006, 3610007, 3610008)                                                             |
+| `operacao`           | 1 a 4 dígitos                                                                                                                                                                |
+| `finalidade_emissao` | somente `"1"` (Normal)                                                                                                                                                      |
+| `cliente`            | 1 a 9 dígitos                                                                                                                                                                |
+| `perfil_vendas`      | 1 a 3 dígitos (ex.: `05` Segmentada); `5` vira `05`                                                                                                                    |
+| `itens`              | lista de 1 a 30 mercadorias, cada uma com só `item` e `quantidade`; o mesmo `item` não pode repetir (some as quantidades). Não use junto com `item`/`quantidade` |
+| `item`               | 1 a 7 dígitos (em cada linha de `itens`, ou sozinho no formato de uma mercadoria)                                                                                          |
+| `placa`              | opcional; `ABC1234` ou Mercosul `ABC1D23` (hífen/espaço ignorados). Só identifica a carga: ainda não é digitada no Promax                                            |
+| `referencia`         | opcional; até 80 caracteres (ex.: `Patos nº 84 · remessa 12 v1`). Aparece na aba Emitir Notas; ainda não vai para a nota                                                |
+| `quantidade`         | maior que zero, até 2 casas (`20`, `20,5`, `"20.50"`), sem separador de milhar                                                                                         |
+| `impressora`         | 1 a 4 dígitos                                                                                                                                                                |
+| `confirmacao`        | literal `"EMITIR"`                                                                                                                                                          |
 
 Campos extras são recusados. Corpo máximo: 4 KB.
 
@@ -84,17 +86,17 @@ por nota (ex.: o id do pedido no sistema de origem).
 
 Respostas:
 
-| Código | Quando |
-|---|---|
-| `202` | Pedido criado. Corpo traz `job_id`, `status: "aguardando"` e `consulta` (URL do GET). |
-| `200` | Reenvio idêntico com a mesma `Idempotency-Key`: devolve o mesmo `job_id` com `reenvio: true`. Nenhuma nota nova. |
-| `400` | Falta `Idempotency-Key`, chave inválida ou JSON inválido. |
-| `401` | Bearer ausente ou inválido. |
+| Código | Quando                                                                                                                                                            |
+| ------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `202` | Pedido criado. Corpo traz `job_id`, `status: "aguardando"` e `consulta` (URL do GET).                                                                       |
+| `200` | Reenvio idêntico com a mesma `Idempotency-Key`: devolve o mesmo `job_id` com `reenvio: true`. Nenhuma nota nova.                                           |
+| `400` | Falta `Idempotency-Key`, chave inválida ou JSON inválido.                                                                                                     |
+| `401` | Bearer ausente ou inválido.                                                                                                                                      |
 | `409` | Mesma `Idempotency-Key` com conteúdo diferente, ou mesmo conteúdo com outra chave dentro da janela de duplicidade (o `detail` traz o `job_id` existente). |
-| `413` | Corpo acima de 4 KB. |
-| `422` | Campo inválido; `detail` lista `campo` e `erro` (o valor enviado não volta). |
-| `429` | Limite por hora ou por dia atingido; respeite o `Retry-After`. |
-| `503` | API sem chave configurada ou banco/fila indisponível; tente de novo (`Retry-After`). |
+| `413` | Corpo acima de 4 KB.                                                                                                                                              |
+| `422` | Campo inválido; `detail` lista `campo` e `erro` (o valor enviado não volta).                                                                              |
+| `429` | Limite por hora ou por dia atingido; respeite o `Retry-After`.                                                                                                  |
+| `503` | API sem chave configurada ou banco/fila indisponível; tente de novo (`Retry-After`).                                                                           |
 
 ## Consultar
 
@@ -138,7 +140,6 @@ Sugestão de polling: a cada 10–15 s até `emitida`, `falha` ou `cancelada`.
   estoque", respondido pelo próprio fluxo) ou valor total zerado bloqueia a
   emissão: o pedido termina em `falha` com o aviso em `mensagem`, sem nota e
   sem revisão.
-
 - Não há retentativa automática. Nem a fila, nem o worker, nem o botão
   "Reenfileirar" do painel reenviam uma emissão fiscal.
 - `revisao_humana: true` quando a opção 50 (emitir) foi enviada ao Promax sem

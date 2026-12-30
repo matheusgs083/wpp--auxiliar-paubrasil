@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import re
 import time
 from collections.abc import Callable
@@ -25,6 +26,8 @@ from bot_api.services.monitoramento_service import (
     juntar_bees,
 )
 from bot_api.services.panel_escopo import exigir_filial, filiais_liberadas
+
+logger = logging.getLogger(__name__)
 
 FEATURE = "monitoramento"
 CACHE_PAYIP_SEGUNDOS = 120
@@ -294,6 +297,7 @@ def create_admin_monitoramento_router(
         try:
             return bees_controle.estado() if bees_controle else None
         except MonitoramentoIndisponivel:
+            logger.exception("Controle da leitura do BEES indisponível.")
             return None  # a lista de rotas não depende do robô
 
     def exigir_controle() -> Any:

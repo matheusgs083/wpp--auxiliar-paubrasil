@@ -9,6 +9,7 @@ A quantidade é a carregada: o Promax só mostra a devolução depois do fechame
 from __future__ import annotations
 
 import json
+import logging
 from collections import Counter
 from collections.abc import Iterable, Mapping
 from datetime import date, datetime, timedelta
@@ -24,6 +25,8 @@ from bot_api.services.compras_030237_service import ROTINA, TABELA_GIRO, _texto_
 from bot_api.services.filial_labels import FILIAL_LABELS, codigo_da_operacao
 from bot_api.services.liga_entrega_motivos import MOTIVOS_DEVOLUCAO
 from bot_api.services.liga_entrega_operational_maps_service import ROUTINE_031120, LigaEntregaOperationalMapsService as Portaria
+
+logger = logging.getLogger(__name__)
 
 DIAS_PARADO = 7
 DIAS_DEVOLUCAO = (15, 30)
@@ -55,6 +58,7 @@ class MonitoramentoService:
         self.compras = compras
         self.connect_timeout_seconds = max(float(connect_timeout_seconds or 3), 1.0)
         self._cache: tuple[Any, list[dict[str, Any]]] | None = None
+        self._fontes: tuple[Any, list[str]] | None = None
         self._lock = Lock()
         self._bees_pronto = False
 
@@ -124,23 +128,19 @@ class MonitoramentoService:
         """Itens das notas do mapa na última 03.02.37 (competência atual e anterior)."""
         filial, mapa = normalize_numeric_code(filial), normalize_numeric_code(mapa)
         competencias = _competencias(hoje or date.today())
+        fontes = self._fontes_030237(competencias)
+        if not fontes:
+            return []
         consulta = sql.SQL(
             """
-            WITH arquivos AS (
-                SELECT DISTINCT ON (competencia, filename) competencia, filename, source_key
-                FROM {tabela}
-                WHERE routine = '030237' AND period = 'atual' AND competencia = ANY(%s)
-                ORDER BY competencia, filename, imported_at DESC, source_key DESC
-            )
-            SELECT r.payload
-            FROM {tabela} r JOIN arquivos a ON a.source_key = r.source_key AND a.competencia = r.competencia
-            WHERE r.routine = '030237' AND r.period = 'atual' AND r.competencia = ANY(%s)
+            SELECT r.payload FROM {} r
+            WHERE r.routine = '030237' AND r.period = 'atual' AND r.competencia = ANY(%s) AND r.source_key = ANY(%s)
               AND NULLIF(ltrim(trim(COALESCE(r.payload->>'Filial', '')), '0'), '') = %s
               AND NULLIF(ltrim(regexp_replace(COALESCE(r.payload->>'Mapa', ''), '[^0-9]', '', 'g'), '0'), '') = %s
             ORDER BY r.source_key, r.row_number
             """
-        ).format(tabela=self._t("liga_entrega_raw_rows"))
-        linhas = [dict(linha[0]) for linha in self._consultar(consulta, (competencias, competencias, filial, mapa)) if isinstance(linha[0], dict)]
+        ).format(self._t("liga_entrega_raw_rows"))
+        linhas = [dict(linha[0]) for linha in self._consultar(consulta, (competencias, fontes, filial, mapa)) if isinstance(linha[0], dict)]
         # A importação da 03.02.37 troca letras acentuadas; o nome certo vem do cadastro.
         quebrados = {normalize_numeric_code(_campo(linha, "Cliente")) for linha in linhas if "\ufffd" in _campo(linha, "Nome")}
         nomes = self._cadastro([(filial, cliente) for cliente in sorted(quebrados)])
@@ -149,6 +149,51 @@ class MonitoramentoService:
             if nome:
                 linha["Nome"] = nome
         return linhas
+
+    def _fontes_030237(self, competencias: list[str]) -> list[str]:
+        """Versão atual de cada arquivo da 03.02.37.
+
+        O banco guarda todos os reenvios do mês; achar o último de cada arquivo percorre
+        centenas de milhares de linhas. Só refaz quando chega importação nova.
+        """
+        marcas = tuple(self.raw_sql.latest_import_marker(routines=(ROTINA,), competencia=c) for c in competencias) if self.raw_sql else (None,)
+        chave = None if any(marca is None for marca in marcas) else (tuple(competencias), marcas)
+        with self._lock:
+            if chave and self._fontes and self._fontes[0] == chave:
+                return self._fontes[1]
+        linhas = self._consultar(
+            sql.SQL(
+                """
+                SELECT DISTINCT ON (competencia, filename) source_key FROM {}
+                WHERE routine = '030237' AND period = 'atual' AND competencia = ANY(%s)
+                ORDER BY competencia, filename, imported_at DESC, source_key DESC
+                """
+            ).format(self._t("liga_entrega_raw_rows")),
+            (competencias,),
+        )
+        fontes = sorted({str(linha[0]) for linha in linhas})
+        with self._lock:
+            if chave:
+                self._fontes = (chave, fontes)
+        return fontes
+
+    def _clientes_dos_mapas(self, chaves: list[tuple[str, str]], competencias: list[str]) -> list[tuple[str, str, str]]:
+        fontes = self._fontes_030237(competencias) if chaves else []
+        if not fontes:
+            return []
+        pares = sql.SQL(", ").join(sql.SQL("(%s::text, %s::text)") for _ in chaves)
+        consulta = sql.SQL(
+            """
+            WITH chaves (filial, mapa) AS (VALUES {pares})
+            SELECT DISTINCT k.filial, k.mapa, {cliente}
+            FROM chaves k JOIN {tabela} r
+              ON k.filial = NULLIF(ltrim(trim(COALESCE(r.payload->>'Filial', '')), '0'), '')
+             AND k.mapa = NULLIF(ltrim(regexp_replace(COALESCE(r.payload->>'Mapa', ''), '[^0-9]', '', 'g'), '0'), '')
+            WHERE r.routine = '030237' AND r.period = 'atual' AND r.competencia = ANY(%s) AND r.source_key = ANY(%s)
+              AND upper(trim(COALESCE(r.payload->>'Status', ''))) <> 'C'
+            """
+        ).format(pares=pares, tabela=self._t("liga_entrega_raw_rows"), cliente=sql.SQL("NULLIF(ltrim(regexp_replace(COALESCE(r.payload->>'Cliente', ''), '[^0-9]', '', 'g'), '0'), '')"))
+        return [(str(f), str(m), str(c)) for f, m, c in self._consultar(consulta, (*(v for par in chaves for v in par), competencias, fontes)) if c]
 
     def relacao_do_mapa(self, filial: str, mapa: str, *, rota: Mapping[str, Any] | None = None, hoje: date | None = None) -> dict[str, Any]:
         """Notas e produtos do mapa: do BEES quando ele já trouxe as notas; senão, da 03.02.37."""
@@ -177,10 +222,8 @@ class MonitoramentoService:
                 chaves.append(chave)
             for cliente in clientes or ():
                 saida.setdefault(chave[0], {})[cliente] = chave[1]
-        for competencia in _competencias(hoje) if chaves else ():
-            for (filial, mapa), clientes in self.raw_sql.fetch_030237_map_clients(competencia=competencia, keys=chaves).items():
-                for cliente in clientes:
-                    saida.setdefault(filial, {})[cliente] = mapa
+        for filial, mapa, cliente in self._clientes_dos_mapas(chaves, _competencias(hoje)):
+            saida.setdefault(filial, {})[cliente] = mapa
         return saida
 
     # -------------------------------------------------------- devoluções seguidas
@@ -391,6 +434,7 @@ class MonitoramentoService:
                     cur.execute(sql.SQL("SELECT filial, lido_em FROM {}").format(self._t("bees_leituras")))
                     leituras = {str(f): l for f, l in cur.fetchall() if filiais is None or str(f) in filiais}
         except (psycopg.Error, MonitoramentoIndisponivel):
+            logger.exception("Leituras do BEES indisponíveis; a tela segue só com o Promax.")
             return {"rotas": {}, "leituras": {}, "falha": True}
         return {
             "rotas": rotas,

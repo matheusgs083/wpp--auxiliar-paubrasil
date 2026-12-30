@@ -407,10 +407,11 @@ def _register_admin_monitoramento_routes(app: FastAPI, *, deps: dict[str, Any]) 
     dclientes = deps["dclientes_query_service"]
     gerentes = deps.get("gerentes_vendas_service")
     acesso = deps.get("access_control")
-    # Mesmo banco de relatórios do dClientes e da Liga.
+    settings = deps["settings"]
+    # Precisa do acesso com escrita: o do dClientes é só de leitura e a aba grava BEES e avisos.
     service = MonitoramentoService(
-        database_url=getattr(dclientes, "database_url", ""),
-        schema=getattr(dclientes, "schema", "reports"),
+        database_url=settings.reports_database_url,
+        schema=settings.reports_db_schema,
         raw_sql=deps.get("liga_entrega_raw_sql_import_service"),
         compras=deps.get("compras_030237_service"),
     )

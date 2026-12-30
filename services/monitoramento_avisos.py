@@ -135,8 +135,9 @@ class AvisosService:
         """Dados do cliente para a mensagem: cadastro do Promax completado com a visita do BEES."""
         visita = visita or {}
         try:
-            registros = self.dclientes.search_by_registration(filial, cliente, limit=1)
+            registros = self.dclientes.search_by_registration(filial, cliente)
         except Exception as exc:
+            logger.exception("Falha ao buscar o cadastro do cliente para o aviso.")
             raise MonitoramentoIndisponivel("Cadastro de clientes indisponível agora.") from exc
         registro = registros[0] if registros else None
         setor = _escopo(getattr(registro, "vendedor", ""), filial)

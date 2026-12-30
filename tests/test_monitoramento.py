@@ -4,6 +4,7 @@ import unittest
 from datetime import date, datetime, timedelta, timezone
 from types import SimpleNamespace
 from typing import Any
+from unittest.mock import patch
 
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
@@ -206,7 +207,7 @@ class NotasDoBeesTest(unittest.TestCase):
         self.assertEqual(self.rota["clientes"]["17645"]["notas"][0]["motivo"], "")
 
     def test_ficha_junta_telefone_e_vendedor_do_bees(self) -> None:
-        dclientes = SimpleNamespace(search_by_registration=lambda *a, **k: [SimpleNamespace(nome_fantasia="ARENA", telefone="83 99999-0000")], get_payip_profile_by_registration=lambda *a: None)
+        dclientes = SimpleNamespace(search_by_registration=lambda filial, cod_pdv, allowed_sectors=None, allowed_gv_vdes=None: [SimpleNamespace(nome_fantasia="ARENA", telefone="83 99999-0000")], get_payip_profile_by_registration=lambda *a: None)
         ficha = AvisosService(monitoramento=MonitoramentoService(database_url=""), dclientes=dclientes).ficha("3", "17645", hoje=HOJE, visita=self.rota["clientes"]["17645"])
         self.assertEqual((ficha["vendedor"], ficha["razao_social"], len(ficha["telefones"])), ("Raimundo", "Ana Lima", 2))
 
@@ -389,10 +390,31 @@ class RotasHttpTest(unittest.TestCase):
         self.assertTrue(app.post("/api/internal/bees/vez", json={"worker": "pc"}, headers={"x-promax-worker-token": "segredo"}).json()["ler"])
 
 
+class RegistroDaAbaTest(unittest.TestCase):
+    def test_usa_o_banco_com_escrita_e_nao_o_de_consulta(self) -> None:
+        from bot_api.routes import admin_registry
+
+        criados: list[MonitoramentoService] = []
+        original = MonitoramentoService.__init__
+
+        def espiar(service: MonitoramentoService, **k: Any) -> None:
+            original(service, **k)
+            criados.append(service)
+
+        deps = {
+            "settings": SimpleNamespace(reports_database_url="escrita", reports_db_schema="reports", promax_worker_token="t"),
+            "dclientes_query_service": SimpleNamespace(database_url="leitura", schema="reports"),
+            **{k: (lambda *a, **b: None) for k in ("require_admin_panel_auth", "require_admin_panel_feature", "record_security_event")},
+        }
+        with patch.object(MonitoramentoService, "__init__", espiar), patch.object(admin_registry, "_payip_cobrancas", lambda d: None), patch.object(admin_registry, "_payip_documentos", lambda d: None):
+            admin_registry._register_admin_monitoramento_routes(FastAPI(), deps=deps)
+        self.assertEqual(criados[0].database_url, "escrita")
+
+
 class FichaDoAvisoTest(unittest.TestCase):
     def test_gerente_vendedor_e_telefones_do_cadastro(self) -> None:
         registro = SimpleNamespace(nome_fantasia="GRANJA", razao_social="RAYSSA", telefone="83 99811-6012 | 83 98888-0000", vendedor="3_402", gv="3_1")
-        dclientes = SimpleNamespace(search_by_registration=lambda *a, **k: [registro], get_payip_profile_by_registration=lambda *a: SimpleNamespace(endereco="R SOLON", numero="40", bairro="", cidade="PATOS"))
+        dclientes = SimpleNamespace(search_by_registration=lambda filial, cod_pdv, allowed_sectors=None, allowed_gv_vdes=None: [registro], get_payip_profile_by_registration=lambda *a: SimpleNamespace(endereco="R SOLON", numero="40", bairro="", cidade="PATOS"))
         usuarios = [{"name": "Outro", "roles": ["vendedor"], "sectors": ["4_402"]}, {"name": "Raimundo", "roles": ["vendedor"], "sectors": ["3_402"]}]
         servico = AvisosService(monitoramento=MonitoramentoService(database_url=""), dclientes=dclientes, nomes_gerentes=lambda: {"3_1": "Jonathan"}, usuarios=lambda: usuarios)
         ficha = servico.ficha("3", "12095", hoje=HOJE)

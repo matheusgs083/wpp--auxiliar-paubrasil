@@ -172,10 +172,13 @@
       alvo.innerHTML = grupos.map(([id, titulo]) => {
         const lista = mapas.filter(m => m.situacao === id);
         if (!lista.length) return "";
-        const rotas = lista.map(renderMonRota).join("");
         // Os dois últimos grupos não têm carro na rua: ficam recolhidos para não esconder o que importa.
-        if (id === "nao_saiu" || id === "parado") return `<details class="mon-grupo" data-grupo-mon="${id}" ${abertos.has(id) || busca ? "open" : ""}><summary>${titulo} <span>${lista.length}</span></summary>${rotas}</details>`;
-        return `<section class="mon-grupo"><h3>${titulo} <span>${lista.length}</span></h3>${rotas}</section>`;
+        // Recolhido, o grupo nem é desenhado: os mapas parados passam de 300 e pesavam a página.
+        if (id === "nao_saiu" || id === "parado") {
+          const aberto = abertos.has(id) || Boolean(busca);
+          return `<details class="mon-grupo" data-grupo-mon="${id}" ${aberto ? "open" : ""}><summary>${titulo} <span>${lista.length}</span></summary>${aberto ? lista.map(renderMonRota).join("") : ""}</details>`;
+        }
+        return `<section class="mon-grupo"><h3>${titulo} <span>${lista.length}</span></h3>${lista.map(renderMonRota).join("")}</section>`;
       }).join("");
     }
 
@@ -572,6 +575,10 @@
       });
       setupMonitoramentoAvisos();
       monEl("monAgendaForm").addEventListener("submit", monSalvarAgenda);
+      monEl("monRotasLista").addEventListener("toggle", event => {
+        const grupo = event.target;
+        if (grupo.open && grupo.dataset.grupoMon && !grupo.querySelector(".mon-rota")) renderMonRotas();
+      }, true);
       monEl("monRotasFilial").addEventListener("change", renderMonRotas);
       monEl("monRotasBusca").addEventListener("input", renderMonRotas);
       monEl("monMapa").addEventListener("change", event => { if (event.target.value) monCarregarRelacao(event.target.value); });
