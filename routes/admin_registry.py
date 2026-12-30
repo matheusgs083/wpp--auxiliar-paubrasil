@@ -33,6 +33,7 @@ from bot_api.routes.admin_diaristas import create_admin_diaristas_router
 from bot_api.routes.admin_colaboradores import create_admin_colaboradores_router
 from bot_api.routes.admin_pedidos import create_admin_pedidos_router
 from bot_api.routes.admin_pedidos_liberacoes import create_admin_pedidos_liberacoes_router
+from bot_api.routes.admin_monitoramento import create_admin_monitoramento_router
 from bot_api.routes.admin_rota_financeira import create_admin_rota_financeira_router
 from bot_api.routes.admin_estoque import create_admin_estoque_router
 from bot_api.routes.admin_promax import create_admin_promax_router
@@ -84,6 +85,7 @@ def build_admin_route_registrars(deps: dict[str, Any]) -> tuple[RouteRegistrar, 
         lambda app: _register_admin_pedidos_routes(app, deps=deps),
         lambda app: _register_admin_clientes_routes(app, deps=deps),
         lambda app: _register_admin_rota_financeira_routes(app, deps=deps),
+        lambda app: _register_admin_monitoramento_routes(app, deps=deps),
         lambda app: _register_admin_estoque_routes(app, deps=deps),
         lambda app: _register_admin_usage_routes(app, deps=deps),
         lambda app: _register_admin_broadcast_routes(app, deps=deps),
@@ -393,6 +395,42 @@ def _register_admin_rota_financeira_routes(app: FastAPI, *, deps: dict[str, Any]
             giro_vasilhame_service=deps.get("giro_vasilhame_service"),
             record_security_event=deps["record_security_event"],
             record_admin_panel_action=deps.get("record_admin_panel_action"),
+        )
+    )
+
+
+def _register_admin_monitoramento_routes(app: FastAPI, *, deps: dict[str, Any]) -> None:
+    from bot_api.services.bees_controle import BeesControleService
+    from bot_api.services.monitoramento_avisos import AvisosService
+    from bot_api.services.monitoramento_service import MonitoramentoService
+
+    dclientes = deps["dclientes_query_service"]
+    gerentes = deps.get("gerentes_vendas_service")
+    acesso = deps.get("access_control")
+    # Mesmo banco de relatórios do dClientes e da Liga.
+    service = MonitoramentoService(
+        database_url=getattr(dclientes, "database_url", ""),
+        schema=getattr(dclientes, "schema", "reports"),
+        raw_sql=deps.get("liga_entrega_raw_sql_import_service"),
+        compras=deps.get("compras_030237_service"),
+    )
+    app.include_router(
+        create_admin_monitoramento_router(
+            service=service,
+            bees_controle=BeesControleService(monitoramento=service),
+            avisos=AvisosService(
+                monitoramento=service,
+                dclientes=dclientes,
+                nomes_gerentes=getattr(gerentes, "nomes", None),
+                usuarios=getattr(acesso, "list_users", None),
+            ),
+            require_admin_panel_auth=deps["require_admin_panel_auth"],
+            require_admin_panel_feature=deps["require_admin_panel_feature"],
+            record_security_event=deps["record_security_event"],
+            record_admin_panel_action=deps.get("record_admin_panel_action"),
+            payip_cobrancas_service=_payip_cobrancas(deps),
+            payip_documentos_service=_payip_documentos(deps),
+            worker_token=deps["settings"].promax_worker_token,
         )
     )
 

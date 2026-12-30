@@ -1,0 +1,84 @@
+      <div class="tab-pane fade" id="monitoramentoPane" role="tabpanel" aria-labelledby="monitoramentoTab" tabindex="0">
+        <section class="panel-card p-3 mon">
+          <div class="mon-topo">
+            <div>
+              <h2 class="h5 fw-bold mb-1">Monitoramento</h2>
+              <div class="form-text m-0">Mapas que ainda não tiveram o fechamento financeiro.</div>
+            </div>
+            <div class="mon-atualizado" id="monAtualizado" role="status" aria-live="polite"></div>
+          </div>
+          <div id="monBeesErro"></div>
+          <div class="pedido-subtabs mon-subabas" role="tablist" aria-label="Telas do monitoramento">
+            <button class="pedido-subtab is-active" type="button" role="tab" id="monRotasTab" data-mon-aba="rotas" aria-selected="true" aria-controls="monRotas"><i class="bi bi-truck me-1" aria-hidden="true"></i>Rotas</button>
+            <button class="pedido-subtab" type="button" role="tab" id="monRelacaoTab" data-mon-aba="relacao" aria-selected="false" aria-controls="monRelacao"><i class="bi bi-list-check me-1" aria-hidden="true"></i>Relação de produtos</button>
+            <button class="pedido-subtab" type="button" role="tab" id="monDevolucoesTab" data-mon-aba="devolucoes" aria-selected="false" aria-controls="monDevolucoes"><i class="bi bi-arrow-return-left me-1" aria-hidden="true"></i>Devoluções seguidas</button>
+            <button class="pedido-subtab" type="button" role="tab" id="monClientesTab" data-mon-aba="clientes" aria-selected="false" aria-controls="monClientes"><i class="bi bi-person-vcard me-1" aria-hidden="true"></i>Clientes</button>
+          </div>
+
+          <div id="monRotas" role="tabpanel" aria-labelledby="monRotasTab">
+            <div class="mon-filtros">
+              <div><label class="form-label small fw-semibold mb-1" for="monRotasFilial">Operação</label><select class="form-select" id="monRotasFilial" data-mon-filial="todas"></select></div>
+              <div class="mon-cresce"><label class="form-label small fw-semibold mb-1" for="monRotasBusca">Buscar rota</label><input class="form-control" id="monRotasBusca" type="search" placeholder="Mapa, motorista ou placa" autocomplete="off"></div>
+            </div>
+            <div id="monRotasAviso"></div>
+            <div id="monRotasLista" aria-live="polite"></div>
+          </div>
+
+          <div id="monRelacao" role="tabpanel" aria-labelledby="monRelacaoTab" hidden>
+            <div class="mon-filtros">
+              <div class="mon-cresce"><label class="form-label small fw-semibold mb-1" for="monMapa">Mapa aberto</label><select class="form-select" id="monMapa"></select></div>
+              <div class="mon-seg" role="group" aria-label="Ver por">
+                <button type="button" data-mon-por="produto" aria-pressed="true">Por produto</button>
+                <button type="button" data-mon-por="cliente" aria-pressed="false">Por cliente</button>
+              </div>
+            </div>
+            <div class="mon-dupla" id="monDupla">
+              <div class="mon-lista">
+                <input class="form-control mb-2" id="monItemBusca" type="search" autocomplete="off" aria-label="Buscar na lista" placeholder="Código ou nome do produto">
+                <div class="mon-rol" id="monItens"></div>
+              </div>
+              <div class="mon-folha">
+                <button class="btn btn-outline-secondary btn-sm mon-voltar" id="monVoltar" type="button"><i class="bi bi-chevron-left" aria-hidden="true"></i> Voltar à lista</button>
+                <div id="monFolha" aria-live="polite"></div>
+              </div>
+            </div>
+          </div>
+
+          <div id="monDevolucoes" role="tabpanel" aria-labelledby="monDevolucoesTab" hidden>
+            <div class="mon-filtros">
+              <div><label class="form-label small fw-semibold mb-1" for="monDevFilial">Operação</label><select class="form-select" id="monDevFilial" data-mon-filial="todas"></select></div>
+              <div class="mon-seg" role="group" aria-label="Período">
+                <button type="button" data-mon-dias="15" aria-pressed="false">15 dias</button>
+                <button type="button" data-mon-dias="30" aria-pressed="true">30 dias</button>
+              </div>
+            </div>
+            <div id="monDevLista" aria-live="polite"></div>
+          </div>
+
+          <div id="monClientes" role="tabpanel" aria-labelledby="monClientesTab" hidden>
+            <form class="mon-filtros" id="monClientesForm" role="search" autocomplete="off">
+              <div><label class="form-label small fw-semibold mb-1" for="monClientesFilial">Operação</label><select class="form-select" id="monClientesFilial" data-mon-filial="uma"></select></div>
+              <div class="mon-cresce"><label class="form-label small fw-semibold mb-1" for="monClientesBusca">Cliente</label><div class="input-group"><input class="form-control" id="monClientesBusca" type="search" minlength="2" maxlength="120" placeholder="NB, nome ou CPF/CNPJ"><button class="btn btn-primary" type="submit"><i class="bi bi-search me-1" aria-hidden="true"></i>Buscar</button></div></div>
+            </form>
+            <div id="monClientesLista" aria-live="polite"><p class="form-text">Digite o NB ou parte do nome do cliente.</p></div>
+          </div>
+        </section>
+        <dialog class="mon-aviso mon-agenda" id="monAgenda" aria-labelledby="monAgendaTitulo">
+          <header class="mon-aviso-cab"><div><h3 id="monAgendaTitulo">Leitura do BEES</h3><small>Roda no PC do worker, fora da fila do Promax.</small></div><button class="btn-close" type="button" data-mon-agenda-fechar aria-label="Fechar"></button></header>
+          <form class="mon-aviso-corpo" id="monAgendaForm">
+            <label class="form-check form-switch mb-3"><input class="form-check-input" type="checkbox" id="monAgendaLigado"> Ler sozinho durante o dia</label>
+            <div class="row g-3">
+              <div class="col-12 col-sm-4"><label class="form-label small fw-semibold mb-1" for="monAgendaMinutos">A cada (minutos)</label><input class="form-control" id="monAgendaMinutos" type="number" min="3" max="120" required></div>
+              <div class="col-6 col-sm-4"><label class="form-label small fw-semibold mb-1" for="monAgendaInicio">Das</label><input class="form-control" id="monAgendaInicio" type="time" required></div>
+              <div class="col-6 col-sm-4"><label class="form-label small fw-semibold mb-1" for="monAgendaFim">Até</label><input class="form-control" id="monAgendaFim" type="time" required></div>
+            </div>
+            <p class="text-danger fw-semibold mt-3 mb-0" id="monAgendaErro" role="alert"></p>
+            <button class="btn btn-primary mt-3" type="submit">Salvar agenda</button>
+          </form>
+        </dialog>
+        <dialog class="mon-aviso" id="monAviso" aria-labelledby="monAvisoTitulo">
+          <header class="mon-aviso-cab"><div><h3 id="monAvisoTitulo"></h3><small id="monAvisoSub"></small></div><button class="btn-close" type="button" data-mon-aviso-fechar aria-label="Fechar"></button></header>
+          <div class="mon-aviso-corpo" id="monAvisoCorpo"></div>
+        </dialog>
+        <div class="mon-recado" id="monRecado" role="status" aria-live="polite"></div>
+      </div>

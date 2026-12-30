@@ -25,6 +25,8 @@ COLUNAS_HISTORICO = {
         "Nota", "Serie", "Status", "Cliente", "Nome", "Produto", "Unidade", "Qtde", "Total", "Mapa", "Nr Tit. Bco",
         # Devoluções (status D) da ficha do cliente: motivo e nota de origem.
         "Mot. Cancelamento", "NF Referencia", "Data NF Referencia",
+        # Monitoramento: a chave identifica a NF-e; o pedido liga a nota ao que foi digitado.
+        "Chave de Acesso NF-e", "Nr. Pedido",
     ),
 }
 

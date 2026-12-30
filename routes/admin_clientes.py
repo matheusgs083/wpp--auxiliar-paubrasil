@@ -11,7 +11,7 @@ from typing import Any
 from fastapi import APIRouter, Header, HTTPException, Query, Request, Response
 
 from bot_api.commercial_scope import normalize_numeric_code
-from bot_api.services.clientes_escopo import EscopoClientes, escopo_do_contexto, telefone_discagem, telefone_whatsapp
+from bot_api.services.clientes_escopo import EscopoClientes, escopo_do_contexto, telefone_discagem, telefone_whatsapp, telefones_contato
 from bot_api.services.clientes_fontes import (
     _cadastro_completo,
     _carregar_boletos,
@@ -24,11 +24,14 @@ from bot_api.services.clientes_fontes import (
     _so_digitos,
     situacao_vencimento,
 )
+from bot_api.services.panel_escopo import filiais_liberadas, tem_permissao
 from bot_api.services.ficha_cliente_blocos import BLOCOS, ClienteAutorizado, Fontes, cabecalho, montar_bloco
 
 FEATURE_CLIENTES = "cliente"
 # A Rota Financeira abre o detalhe e o PDF do boleto por estes mesmos endpoints.
 FEATURE_ROTA_FINANCEIRA = "rota_financeira"
+# O Monitoramento pesquisa e abre a ficha dos clientes das operações do usuário.
+FEATURE_MONITORAMENTO = "monitoramento"
 LIMITE_RESULTADOS = 10
 FILTROS_VALIDOS = ("pendencia", "vencidos", "boleto", "comodato")
 MENSAGEM_FORA_DA_CARTEIRA = "Cliente não encontrado na carteira autorizada para este usuário."
@@ -87,6 +90,9 @@ def create_admin_clientes_router(
             # A aba Clientes permite consultar qualquer carteira, inclusive a ficha.
             return context, EscopoClientes(irrestrito=True)
         except HTTPException:
+            escopo = _escopo_monitoramento(context)
+            if escopo is not None:
+                return context, escopo
             if not aceita_rota_financeira:
                 raise
             require_admin_panel_feature(context, FEATURE_ROTA_FINANCEIRA)
@@ -386,6 +392,16 @@ def _passa_filtros(item: Mapping[str, Any], filtros: Sequence[str]) -> bool:
     return True
 
 
+def _escopo_monitoramento(context: Mapping[str, Any]) -> EscopoClientes | None:
+    """Operações de quem tem o Monitoramento; ``None`` quando a pessoa não tem a aba."""
+    if not tem_permissao(context, FEATURE_MONITORAMENTO):
+        return None
+    liberadas = filiais_liberadas(context)
+    if liberadas is None:
+        return EscopoClientes(irrestrito=True)
+    return EscopoClientes(irrestrito=False, filiais=tuple(sorted(liberadas))) if liberadas else None
+
+
 def _filtros(valor: str | None) -> list[str]:
     pedidos = [item.strip().lower() for item in str(valor or "").split(",") if item.strip()]
     return [item for item in FILTROS_VALIDOS if item in pedidos]
@@ -404,6 +420,7 @@ def _cliente_payload(row: Any) -> dict[str, Any]:
         "telefone": telefone,
         "telefone_whatsapp": telefone_whatsapp(telefone),
         "telefone_discagem": telefone_discagem(telefone),
+        "telefones": telefones_contato(telefone),
         "dia_visita": str(row.dia_visita or ""),
         "setor": str(row.vendedor or ""),
         "gv": str(getattr(row, "gv", "") or ""),

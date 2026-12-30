@@ -60,6 +60,15 @@
       }
     }
 
+    // Todos os telefones do cadastro, cada um com o seu botão; WhatsApp só em celular.
+    function fichaTelefones(c, mensagem = "") {
+      const telefones = c.telefones || [];
+      if (!telefones.length) return '<div class="small text-secondary">Sem telefone no cadastro.</div>';
+      const nome = c.nome || c.razao_social || "Cliente";
+      const texto = mensagem ? `?text=${encodeURIComponent(mensagem)}` : "";
+      return `<ul class="ficha-telefones">${telefones.map(t => `<li><span>${escapeHtml(t.numero)}</span>${t.whatsapp ? `<a class="btn btn-success btn-sm" href="https://wa.me/${encodeURIComponent(t.whatsapp)}${texto}" target="_blank" rel="noopener" aria-label="WhatsApp de ${escapeHtml(nome)} no ${escapeHtml(t.numero)}"><i class="bi bi-whatsapp me-1" aria-hidden="true"></i>WhatsApp</a>` : ""}<a class="btn btn-outline-secondary btn-sm" href="tel:${encodeURIComponent(t.discagem)}" aria-label="Ligar para ${escapeHtml(nome)} no ${escapeHtml(t.numero)}"><i class="bi bi-telephone me-1" aria-hidden="true"></i>Ligar</a></li>`).join("")}</ul>`;
+    }
+
     function renderFichaCabecalho(c) {
       const nome = c.nome || c.razao_social || "Cliente";
       const saudacao = nome !== "Cliente" ? `Olá, ${nome}! Tudo bem?` : "Olá! Tudo bem?";
@@ -67,14 +76,13 @@
       const titulo = document.getElementById("fichaClienteTitulo");
       if (titulo) titulo.textContent = nome;
       const acoes = [
-        c.telefone_whatsapp ? `<a class="btn btn-success btn-sm" href="https://wa.me/${encodeURIComponent(c.telefone_whatsapp)}?text=${encodeURIComponent(mensagem)}" target="_blank" rel="noopener" aria-label="WhatsApp de ${escapeHtml(nome)}"><i class="bi bi-whatsapp me-1" aria-hidden="true"></i>WhatsApp</a>` : "",
-        c.telefone_discagem ? `<a class="btn btn-outline-secondary btn-sm" href="tel:${encodeURIComponent(c.telefone_discagem)}" aria-label="Ligar para ${escapeHtml(nome)}"><i class="bi bi-telephone me-1" aria-hidden="true"></i>Ligar</a>` : "",
         c.mapa_url ? `<a class="btn btn-outline-secondary btn-sm" href="${escapeHtml(c.mapa_url)}" target="_blank" rel="noopener" aria-label="Abrir endereço de ${escapeHtml(nome)} no mapa"><i class="bi bi-geo-alt me-1" aria-hidden="true"></i>Mapa</a>` : ""
       ].join("");
-      const fatos = [["Filial", c.filial], ["Setor / RN", clientesChave(c.setor)], ["GV", clientesChave(c.gv)], ["Cidade", c.cidade], ["Visita", diasVisitaTexto(c.dia_visita)], ["Status", c.status], ["Telefone", c.telefone]];
+      const fatos = [["Filial", c.filial], ["Setor / RN", clientesChave(c.setor)], ["GV", clientesChave(c.gv)], ["Cidade", c.cidade], ["Visita", diasVisitaTexto(c.dia_visita)], ["Status", c.status]];
       return `<header class="ficha-cabecalho">
           <div class="ficha-cabecalho-nome"><span class="mono">NB ${escapeHtml(c.cliente || "")}</span><h2 class="h5 fw-bold mb-0">${escapeHtml(nome)}</h2>${c.razao_social && c.razao_social !== nome ? `<div class="small text-secondary">${escapeHtml(c.razao_social)}</div>` : ""}</div>
           ${fichaFatos(fatos)}
+          ${fichaTelefones(c, mensagem)}
           ${acoes ? `<div class="ficha-acoes">${acoes}</div>` : ""}
         </header>`;
     }
@@ -226,7 +234,7 @@
       notas(d) {
         const notas = d.notas_fiscais || [];
         if (!notas.length) return clientesVazio("Nenhuma nota encontrada na base importada.");
-        return `<div data-ficha-filtros>${fichaFiltrosNotas("notas")}<div class="ficha-lista">${notas.map(n => `<details class="ficha-item ficha-nota" data-ficha-nota="${escapeHtml(String(n.nota || ""))}" data-data="${escapeHtml(String(n.data || ""))}"><summary class="ficha-nota-resumo"><span><strong>NF ${escapeHtml(n.nota)}${n.serie ? ` · Série ${escapeHtml(n.serie)}` : ""}</strong><small>${escapeHtml(fichaDataBr(n.data))} · ${escapeHtml(fichaNumero(n.itens))} itens · ${((n.operacoes || []).length ? n.operacoes.map(op => escapeHtml(op.nome || `Operação ${op.codigo}`)).join(" / ") : "Operação não informada")}</small></span><strong>${escapeHtml(formatMoneyText(n.total))}</strong></summary>${(n.produtos || []).length ? `<ul class="ficha-linhas">${n.produtos.map(p => `<li><span>${escapeHtml(p.descricao || `Produto ${p.produto}`)}<small class="d-block text-secondary">Quantidade: ${escapeHtml(fichaNumero(p.qtde, 2))} ${escapeHtml(p.unidade || "")}</small></span><strong aria-label="Valor total do item">${escapeHtml(formatMoneyText(p.total))}</strong></li>`).join("")}</ul>` : '<div class="small text-secondary">Produtos indisponíveis.</div>'}</details>`).join("")}</div><p class="small text-secondary mt-2">Notas filtradas pela data de emissão. Valores dos produtos conforme a coluna Total da importação. PDF e XML não estão disponíveis nesta base.</p></div>`;
+        return `<div data-ficha-filtros>${fichaFiltrosNotas("notas")}<div class="ficha-lista">${notas.map(n => `<details class="ficha-item ficha-nota" data-ficha-nota="${escapeHtml(String(n.nota || ""))}" data-data="${escapeHtml(String(n.data || ""))}"><summary class="ficha-nota-resumo"><span><strong>NF ${escapeHtml(n.nota)}${n.serie ? ` · Série ${escapeHtml(n.serie)}` : ""}</strong>${n.situacao === "em_rota" ? ` ${clientesTag("Em rota", "warn", "bi-truck")}` : ""}<small>${escapeHtml(fichaDataBr(n.data))} · ${escapeHtml(fichaNumero(n.itens))} itens · ${((n.operacoes || []).length ? n.operacoes.map(op => escapeHtml(op.nome || `Operação ${op.codigo}`)).join(" / ") : "Operação não informada")}</small></span><strong>${escapeHtml(formatMoneyText(n.total))}</strong></summary>${(n.produtos || []).length ? `<ul class="ficha-linhas">${n.produtos.map(p => `<li><span>${escapeHtml(p.descricao || `Produto ${p.produto}`)}<small class="d-block text-secondary">Quantidade: ${escapeHtml(fichaNumero(p.qtde, 2))} ${escapeHtml(p.unidade || "")}</small></span><strong aria-label="Valor total do item">${escapeHtml(formatMoneyText(p.total))}</strong></li>`).join("")}</ul>` : '<div class="small text-secondary">Produtos indisponíveis.</div>'}</details>`).join("")}</div><p class="small text-secondary mt-2">Notas filtradas pela data de emissão. Valores dos produtos conforme a coluna Total da importação. PDF e XML não estão disponíveis nesta base.</p></div>`;
       },
       vasilhames(d, bloco) {
         if (bloco.estado === "vazio") return clientesVazio("O cliente não tem garrafeiras em comodato.");

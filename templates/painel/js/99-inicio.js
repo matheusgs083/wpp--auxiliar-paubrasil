@@ -4,6 +4,7 @@
     setupClientesPanel();
     setupRotaFinanceiraPanel();
     setupFichaCliente();
+    setupMonitoramento();
     setupGerarCriticaPanel();
     setupCriticaCarteira();
     setupEstoquePanel();

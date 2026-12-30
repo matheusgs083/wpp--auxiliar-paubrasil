@@ -102,6 +102,7 @@
           busca: "/api/admin/clientes",
           ficha: "/api/admin/clientes"
         },
+        monitoramento: "/api/admin/monitoramento",
         gerarCritica: "/api/admin/critica/geracao",
         criticaCarteira: { opcoes: "/api/admin/critica/carteira/opcoes", pdf: "/api/admin/critica/carteira/pdf" },
         rotaFinanceira: {
@@ -273,6 +274,7 @@
       { id: "estoque_atualizar", depende: "estoque", grupo: "operacao", label: "Estoque: atualizar", icon: "bi-cloud-arrow-up", description: "Importa a grade do Cora das operações do usuário." },
       { id: "armazem", grupo: "operacao", label: "Armazem", icon: "bi-box-seam", description: "Consultas basicas de cliente e estoque." },
       { id: "entrega", grupo: "operacao", label: "Entrega", icon: "bi-truck", description: "Liga Entrega, rotas e indicadores." },
+      { id: "monitoramento", grupo: "operacao", label: "Monitoramento", icon: "bi-broadcast", description: "Rotas abertas, relação de produtos, devoluções seguidas e clientes das operações do usuário." },
       { id: "liga_regras", depende: "entrega", grupo: "operacao", label: "Entrega: regras e remuneração", icon: "bi-cash-stack", description: "Vê a remuneração e altera regras, prêmios e valores da Liga, nas operações do usuário." },
       { id: "entrega_valores", depende: "entrega", grupo: "operacao", label: "Entrega: valores e metas", icon: "bi-currency-dollar", description: "Valores e metas de diaristas e valores da alimentação." },
       { id: "colaboradores", depende: "entrega", grupo: "operacao", label: "Entrega: colaboradores", icon: "bi-people", description: "Cadastro de motoristas e ajudantes (com CPF) das operações do usuário." },
@@ -385,6 +387,7 @@
         canViewUsage: true,
         canManagePromax: false,
         canEntrega: true,
+        canMonitoramento: true,
         canAlimentacao: true
       },
       accessUsers: [], accessEditing: null, panelUsers: [], panelUserEditingId: "", panelUserFilter: "", panelUserTemporaryCredentials: null, lastSyncAt: null,
@@ -1144,6 +1147,7 @@
       "/estoque": "estoqueTab",
       "/armazem": "armazemTab",
       "/entrega": "entregaTab",
+      "/monitoramento": "monitoramentoTab",
       "/critica": "criticaTab",
       "/gerar-critica": "gerarCriticaTab",
       "/recolhas": "recolhasTab",
@@ -1165,6 +1169,7 @@
       estoqueTab: "/estoque",
       armazemTab: "/armazem",
       entregaTab: "/entrega",
+      monitoramentoTab: "/monitoramento",
       criticaTab: "/critica",
       gerarCriticaTab: "/gerar-critica",
       recolhasTab: "/recolhas",

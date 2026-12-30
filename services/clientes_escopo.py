@@ -118,6 +118,20 @@ def telefone_whatsapp(telefone: str) -> str:
     return f"55{escolhido}" if escolhido else ""
 
 
+def telefones_contato(telefone: str) -> list[dict[str, str]]:
+    """Todos os números do cadastro, na ordem em que vieram. Só celular leva WhatsApp."""
+    contatos = []
+    for numero in _telefones(telefone):
+        celular = len(numero) == 11 and numero[2] == "9"
+        corte = 7 if len(numero) == 11 else 6
+        contatos.append({
+            "numero": f"({numero[:2]}) {numero[2:corte]}-{numero[corte:]}",
+            "discagem": numero,
+            "whatsapp": f"55{numero}" if celular else "",
+        })
+    return contatos
+
+
 def telefone_discagem(telefone: str) -> str:
     """Primeiro número do cadastro, só dígitos, para o link tel:."""
     numeros = _telefones(telefone)

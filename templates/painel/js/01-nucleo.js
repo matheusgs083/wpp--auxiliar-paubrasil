@@ -1182,6 +1182,8 @@
       } else if (activeTabId === "entregaTab") {
         if (state.panel && state.panel.canManagePromax && !state.promax.catalog) tasks.push(syncPromax({ silent }));
         tasks.push(syncLigaEntregaReports({ silent, force }));
+      } else if (activeTabId === "monitoramentoTab") {
+        if (state.panel && state.panel.canMonitoramento) tasks.push(syncMonitoramento({ silent }));
       } else if (activeTabId === "promaxTab") {
         if (state.panel && state.panel.canManagePromax) tasks.push(syncPromax({ silent }));
       } else if (activeTabId === "pedidosTab") {
@@ -1402,6 +1404,7 @@
         canEntrega: payload && Object.prototype.hasOwnProperty.call(payload, "can_entrega")
           ? Boolean(payload.can_entrega)
           : Boolean(payload && payload.is_admin),
+        canMonitoramento: Boolean(payload && payload.can_monitoramento),
         canAlimentacao: payload && Object.prototype.hasOwnProperty.call(payload, "can_alimentacao")
           ? Boolean(payload.can_alimentacao)
           : Boolean(payload && payload.is_admin),
@@ -1513,6 +1516,7 @@
       if (importar030237Card) importar030237Card.style.display = state.panel && state.panel.isAdmin ? "" : "none";
       setPanelTabVisible("armazemTab", Boolean(state.panel && state.panel.canArmazem));
       setPanelTabVisible("entregaTab", Boolean(state.panel && (state.panel.canEntrega || state.panel.canAlimentacao)));
+      setPanelTabVisible("monitoramentoTab", Boolean(state.panel && state.panel.canMonitoramento));
       aplicarPermissaoAlimentacao();
       setPanelTabVisible("criticaTab", Boolean(state.panel && state.panel.canViewCritica));
       setPanelTabVisible("gerarCriticaTab", Boolean(state.panel && state.panel.canGerarCritica));

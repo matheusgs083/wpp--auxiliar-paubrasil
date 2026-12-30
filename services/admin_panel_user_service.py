@@ -21,6 +21,7 @@ PANEL_FEATURES: tuple[str, ...] = (
     "payip",
     "promax",
     "entrega",
+    "monitoramento",
     "alimentacao",
     "critica",
     "recolhas",

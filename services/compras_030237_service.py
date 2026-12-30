@@ -547,14 +547,16 @@ class Compras030237Service:
                        NULLIF({_texto_codigo('Operacao .')}, '0') AS operacao,
                        trim(COALESCE(payload->>'Descricao', '')) AS descricao,
                        trim(COALESCE(payload->>'Unidade', '')) AS unidade,
-                       {_texto_num('Qtde')} AS qtde, {_texto_num('Total')} AS total
+                       {_texto_num('Qtde')} AS qtde, {_texto_num('Total')} AS total,
+                       upper(trim(COALESCE(payload->>'Status', ''))) = 'E' AS em_aberto
                 FROM linhas WHERE upper(trim(COALESCE(payload->>'Status', ''))) IN ('A', 'E')
             )
             SELECT data, nota, serie, count(*), sum(qtde), sum(total),
                    array_agg(DISTINCT operacao) FILTER (WHERE operacao IS NOT NULL),
                    jsonb_agg(jsonb_build_object('produto', produto, 'descricao', descricao,
                        'unidade', unidade, 'qtde', qtde, 'total', total)
-                       ORDER BY produto, descricao)
+                       ORDER BY produto, descricao),
+                   bool_or(em_aberto)
             FROM notas WHERE data IS NOT NULL AND nota <> '0'
             GROUP BY data, nota, serie ORDER BY data DESC, nota DESC, serie
         """).format(giro=self._t(TABELA_GIRO), cargas=self._t("compras_030237_cargas"), raw=self._t("liga_entrega_raw_rows"))
@@ -574,8 +576,10 @@ class Compras030237Service:
                         nomes = {str(codigo): str(nome or "").strip() for codigo, nome in cur.fetchall()}
         return [{"data": d.isoformat(), "nota": str(n), "serie": str(s or ""),
                  "itens": int(i), "qtde": float(q or 0), "total": float(t or 0), "produtos": produtos,
+                 # Status E: o mapa ainda não foi fechado, então a entrega não está confirmada.
+                 "situacao": "em_rota" if resto and resto[0] else "entregue",
                  "operacoes": [{"codigo": codigo, "nome": nomes.get(codigo, "")} for codigo in (operacoes or [])]}
-                for d, n, s, i, q, t, operacoes, produtos in linhas]
+                for d, n, s, i, q, t, operacoes, produtos, *resto in linhas]
 
     def atualizado_em(self, filial: str) -> Any:
         with self._connect() as conn:
