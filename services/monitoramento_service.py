@@ -14,6 +14,7 @@ import unicodedata
 from collections import Counter
 from collections.abc import Iterable, Mapping
 from datetime import date, datetime, timedelta
+from itertools import combinations
 from threading import Lock
 from typing import Any
 
@@ -674,8 +675,11 @@ def escolher_cobranca(nota: Mapping[str, Any], payip: Iterable[Mapping[str, Any]
     """Regra da tela: Numus primeiro; o boleto do banco entra quando a Numus não tem boleto."""
     numus = [c for c in payip if not c.get("cliente_codigo") or normalize_numeric_code(str(c["cliente_codigo"])) == nota["cliente"]]
     abertas = [c for c in numus if not c.get("pago")]
-    if numus and not abertas:
-        return {"paga": True, "pago_em": str(numus[0].get("pago_em") or ""), "numus": [], "promax": []}
+    pagas = [c for c in numus if c.get("pago")]
+    # Paga a cobrança com o valor da nota, a nota está paga, mesmo que sobre outra em aberto no número dela.
+    quitou = next((c for c in pagas if _centavos(c.get("valor")) == _centavos(nota.get("total"))), pagas[0] if pagas and not abertas else None)
+    if quitou:
+        return {"paga": True, "pago_em": str(quitou.get("pago_em") or ""), "numus": [], "promax": []}
     tem_boleto = any(not c.get("so_pix") for c in abertas)
     do_cliente = [] if tem_boleto else [b for b in boletos if b.get("nosso_numero") and b.get("cliente") in ("", nota["cliente"])]
     campos = ("payment_id", "nota_fiscal", "vencimento", "valor", "so_pix")
@@ -769,3 +773,59 @@ def somar_unidades(itens: Iterable[Mapping[str, Any]]) -> str:
 def _quantidade(valor: float) -> str:
     texto = f"{valor:,.3f}".rstrip("0").rstrip(".")
     return texto.replace(",", "_").replace(".", ",").replace("_", ".")
+
+
+def _centavos(valor: Any) -> int | None:
+    if isinstance(valor, (int, float)):
+        return round(valor * 100)
+    texto = "".join(c for c in str(valor or "") if c.isdigit() or c in ",.")
+    if not texto:
+        return None
+    try:
+        return round(float(texto.replace(".", "").replace(",", ".") if "," in texto else texto) * 100)
+    except ValueError:
+        return None
+
+
+def _notas_da_soma(cobranca: Mapping[str, Any], nota: Mapping[str, Any], do_cliente: list[Mapping[str, Any]]) -> list[str]:
+    """Notas que somam exatamente o valor da cobrança. Vazio quando não há soma ou há mais de uma possível."""
+    valor, propria = _centavos(cobranca.get("valor")), _centavos(nota["total"]) or 0
+    outras = [(n["nota"], _centavos(n["total"]) or 0) for n in do_cliente if n["nota"] != nota["nota"] and (_centavos(n["total"]) or 0) > 0]
+    if valor is None or not propria or len(outras) > 12:
+        return []
+    achadas = [grupo for tamanho in range(1, len(outras) + 1) for grupo in combinations(outras, tamanho) if propria + sum(v for _, v in grupo) == valor]
+    return sorted([nota["nota"], *(n for n, _ in achadas[0])]) if len(achadas) == 1 else []
+
+
+def juntar_cobrancas(notas: Iterable[Mapping[str, Any]], payip: Mapping[str, Iterable[Mapping[str, Any]]], escolhidas: dict[tuple[str, str], dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:
+    """Separa o Pix que cobra várias notas do cliente de uma vez.
+
+    A Numus guarda essa cobrança no número de uma das notas, e ela parecia ter o valor errado. Aberta,
+    sai da nota e vira cobrança do cliente; paga, quita todas as notas que ela soma.
+    """
+    por_cliente: dict[str, list[Mapping[str, Any]]] = {}
+    for nota in notas:
+        por_cliente.setdefault(nota["cliente"], []).append(nota)
+    conjuntas: dict[str, list[dict[str, Any]]] = {}
+    for cliente, do_cliente in por_cliente.items():
+        for nota in do_cliente:
+            for cobranca in payip.get(nota["nota"], ()):
+                if cobranca.get("cliente_codigo") and normalize_numeric_code(str(cobranca["cliente_codigo"])) != cliente:
+                    continue
+                numeros = _notas_da_soma(cobranca, nota, do_cliente)
+                if not numeros:
+                    continue
+                if cobranca.get("pago"):
+                    for numero in numeros:
+                        escolhidas[(cliente, numero)] = {"paga": True, "pago_em": str(cobranca.get("pago_em") or ""), "numus": [], "promax": [], "junto": numeros}
+                else:
+                    conjuntas.setdefault(cliente, []).append({k: cobranca.get(k) for k in ("payment_id", "vencimento", "valor", "so_pix")} | {"notas": numeros})
+    for cliente, lista in conjuntas.items():
+        ids = {c["payment_id"] for c in lista}
+        for nota in {n["nota"] for n in por_cliente[cliente]}:
+            escolhida = escolhidas.get((cliente, nota))
+            if escolhida:
+                escolhida["numus"] = [c for c in escolhida["numus"] if c.get("payment_id") not in ids]
+        # Com alguma das notas já paga, cobrar a soma cobraria duas vezes.
+        conjuntas[cliente] = [c for c in lista if not any(escolhidas.get((cliente, n), {}).get("paga") for n in c["notas"])]
+    return {cliente: lista for cliente, lista in conjuntas.items() if lista}

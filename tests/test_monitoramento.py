@@ -19,6 +19,7 @@ from bot_api.services.monitoramento_service import (
     _resumo_devolucoes,
     agrupar_relacao,
     escolher_cobranca,
+    juntar_cobrancas,
     juntar_bees,
     ler_portaria,
     montar_relacao,
@@ -155,6 +156,39 @@ class CobrancaTest(unittest.TestCase):
     def test_cobranca_ou_boleto_de_outro_cliente_nao_aparece(self) -> None:
         r = escolher_cobranca(self.NOTA, [self._payip(cliente_codigo="99")], [{**self.BANCO[0], "cliente": "99"}])
         self.assertEqual((r["paga"], r["numus"], r["promax"]), (False, [], []))
+
+
+class CobrancaConjuntaTest(unittest.TestCase):
+    NOTAS = [{"cliente": "18641", "nota": "255810", "total": 107.8}, {"cliente": "18641", "nota": "255811", "total": 369.0}]
+
+    def _juntar(self, *conjunta: dict[str, Any], notas: Any = None) -> tuple[dict[tuple[str, str], dict[str, Any]], dict[str, Any]]:
+        notas = notas or self.NOTAS
+        payip = {"255810": [{"payment_id": "a", "valor": "107,80", "so_pix": True}, *conjunta], "255811": [{"payment_id": "b", "valor": "369,00", "so_pix": True}]}
+        escolhidas = {(n["cliente"], n["nota"]): escolher_cobranca(n, payip.get(n["nota"], []), []) for n in notas}
+        return escolhidas, juntar_cobrancas(notas, payip, escolhidas)
+
+    def test_pix_da_soma_sai_da_nota_e_vira_do_cliente(self) -> None:
+        escolhidas, conjuntas = self._juntar({"payment_id": "c", "valor": "476,80", "so_pix": True})
+        self.assertEqual([c["payment_id"] for c in escolhidas[("18641", "255810")]["numus"]], ["a"])
+        self.assertEqual([(c["payment_id"], c["notas"]) for c in conjuntas["18641"]], [("c", ["255810", "255811"])])
+
+    def test_soma_paga_quita_as_duas_notas(self) -> None:
+        escolhidas, conjuntas = self._juntar({"payment_id": "c", "valor": "476,80", "pago": True, "pago_em": "30/12/2026"})
+        self.assertEqual(([e["paga"] for e in escolhidas.values()], conjuntas), ([True, True], {}))
+
+    def test_valor_que_nao_e_soma_continua_na_nota(self) -> None:
+        escolhidas, conjuntas = self._juntar({"payment_id": "c", "valor": "500,00", "so_pix": True})
+        self.assertEqual((len(escolhidas[("18641", "255810")]["numus"]), conjuntas), (2, {}))
+
+    def test_nota_ja_paga_tira_o_pix_da_soma(self) -> None:
+        notas = [*self.NOTAS]
+        payip = {"255810": [{"payment_id": "a", "valor": "107,80", "pago": True}, {"payment_id": "c", "valor": "476,80"}], "255811": [{"payment_id": "b", "valor": "369,00"}]}
+        escolhidas = {(n["cliente"], n["nota"]): escolher_cobranca(n, payip[n["nota"]], []) for n in notas}
+        self.assertEqual((juntar_cobrancas(notas, payip, escolhidas), [e["paga"] for e in escolhidas.values()]), ({}, [True, False]))
+
+    def test_duas_somas_possiveis_nao_adivinha(self) -> None:
+        notas = [*self.NOTAS, {"cliente": "18641", "nota": "3", "total": 369.0}]
+        self.assertEqual(self._juntar({"payment_id": "c", "valor": "476,80"}, notas=notas)[1], {})
 
 
 class DevolucoesTest(unittest.TestCase):

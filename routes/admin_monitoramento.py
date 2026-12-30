@@ -24,6 +24,7 @@ from bot_api.services.monitoramento_service import (
     MonitoramentoIndisponivel,
     agrupar_relacao,
     escolher_cobranca,
+    juntar_cobrancas,
     juntar_bees,
 )
 from bot_api.services.panel_escopo import exigir_filial, filiais_liberadas
@@ -184,9 +185,12 @@ def create_admin_monitoramento_router(
             boletos = service.boletos_do_mapa(codigo, [n["nota"] for n in notas])
         except MonitoramentoIndisponivel:
             boletos, promax_falhou = {}, True
+        escolhidas = {(n["cliente"], n["nota"]): escolher_cobranca(n, numus.get(n["nota"], []), boletos.get(n["nota"], [])) for n in notas}
+        conjuntas = juntar_cobrancas(notas, numus, escolhidas)
         return {
             "ok": True,
-            "notas": {f"{n['cliente']}-{n['nota']}": escolher_cobranca(n, numus.get(n["nota"], []), boletos.get(n["nota"], [])) for n in notas},
+            "notas": {f"{cliente}-{nota}": cobranca for (cliente, nota), cobranca in escolhidas.items()},
+            "conjuntas": conjuntas,
             "aviso": aviso,
             "promax_falhou": promax_falhou,
             "lote_numus": payip_documentos_service is not None and bool(numus),

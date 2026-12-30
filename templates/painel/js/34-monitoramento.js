@@ -288,7 +288,7 @@
     }
 
     // ---- filtro dentro da rota
-    const MON_FILTROS = [["pendentes", "Pendentes"], ["problema", "Com problema"], ["concluidos", "Concluídos"], ["todos", "Todos"]];
+    const MON_FILTROS = [["pendentes", "Pendentes"], ["cobrar", "Falta pagar"], ["problema", "Com problema"], ["concluidos", "Concluídos"], ["todos", "Todos"]];
 
     function monGrupoCliente(c) {
       const v = c.bees;
@@ -296,12 +296,22 @@
       return v?.encerrada ? "concluidos" : "pendentes";
     }
 
+    // Quem ainda tem Pix ou boleto em aberto vencendo até hoje: é quem o monitoramento precisa lembrar.
+    function monFaltaPagar(chave, c) {
+      const { notas, conjuntas } = monUi.detalhes[chave]?.cobrancas || {};
+      if (conjuntas?.[c.cliente]?.some(p => (monDia(p.vencimento).dias ?? 0) <= 0)) return true;
+      return Boolean(notas) && c.notas.some(n => {
+        const q = Number(n.total) > 0 && notas[`${c.cliente}-${n.nota}`];
+        return q && !q.paga && [...q.numus, ...q.promax].some(p => (monDia(p.vencimento).dias ?? 0) <= 0);
+      });
+    }
+
     function monFiltro(chave, clientes) {
-      const conta = { pendentes: 0, problema: 0, concluidos: 0, todos: clientes.length };
+      const conta = { pendentes: 0, cobrar: clientes.filter(c => monFaltaPagar(chave, c)).length, problema: 0, concluidos: 0, todos: clientes.length };
       clientes.forEach(c => { conta[monGrupoCliente(c)] += 1; });
       // Sem visita do BEES não dá para saber quem já recebeu: só separa os avisados.
       const temBees = clientes.some(c => c.bees);
-      const opcoes = MON_FILTROS.filter(([id]) => temBees || id === "problema" || id === "todos");
+      const opcoes = MON_FILTROS.filter(([id]) => id === "cobrar" ? Boolean(monUi.detalhes[chave]?.cobrancas) : temBees || id === "problema" || id === "todos");
       const padrao = !temBees ? "todos" : conta.pendentes ? "pendentes" : conta.problema ? "problema" : "todos";
       const escolhido = monUi.filtros[chave];
       return { conta, opcoes, atual: opcoes.some(([id]) => id === escolhido) ? escolhido : padrao };
@@ -380,23 +390,25 @@
       const chave = monChave(m);
       const achados = new Set(monAchados().filter(a => monChave(a) === chave).map(a => a.cliente));
       // O cliente buscado aparece sempre, mesmo fora do filtro, e em primeiro.
-      const lista = [...clientes.filter(c => achados.has(c.cliente)), ...clientes.filter(c => !achados.has(c.cliente) && (atual === "todos" || monGrupoCliente(c) === atual))];
+      const lista = [...clientes.filter(c => achados.has(c.cliente)), ...clientes.filter(c => !achados.has(c.cliente) && (atual === "todos" || (atual === "cobrar" ? monFaltaPagar(chave, c) : monGrupoCliente(c) === atual)))];
       if (!lista.length) return monVazio("Nenhum cliente neste filtro.");
-      return `<div class="mon-clientes"><div class="mon-cliente mon-cliente-cab" aria-hidden="true"><span>Cliente</span><span>Visita</span><div class="mon-nota"><span>Nota</span><span class="mon-n">Valor</span><span>Pagamento</span></div><span></span></div>
+      return `<div class="mon-clientes"><div class="mon-cliente mon-cliente-cab" aria-hidden="true"><span>Cliente</span><div class="mon-nota"><span>Nota</span><span class="mon-n">Valor</span><span>Pagamento</span></div><span></span></div>
         ${lista.map(c => renderMonCliente(m, c, d, { achado: achados.has(c.cliente), filtro: atual })).join("")}</div>`;
     }
 
-    function renderMonVisita(c, filtro) {
+    function renderMonVisita(m, c, filtro) {
       const v = c.bees;
       const aviso = monAvisoEtiqueta(c.aviso);
       if (!v) return `<div class="mon-visita">${aviso}</div>`;
       const partes = [];
       if (v.chegada) partes.push(`Chegou ${monQuando(v.chegada)}`);
-      else if (v.previsao) partes.push(`Previsto ${monQuando(v.previsao)}`);
+      // O BEES manda previsão de antes de o carro sair (de madrugada): essa não ajuda ninguém.
+      else if (v.previsao && v.previsao.slice(0, 16) >= String(m.bees?.inicio || m.saida || "").slice(0, 16)) partes.push(`Previsto ${monQuando(v.previsao)}`);
       if (v.minutos !== null && v.chegada) partes.push(`${monQtde(v.minutos)} min no cliente`);
       // Dentro do filtro "Pendentes" ou "Concluídos" a etiqueta repetiria o que o filtro já diz.
-      const repetida = partes.length && ((filtro === "pendentes" && v.status_texto === "Pendente") || (filtro === "concluidos" && v.tom === "ok"));
+      const repetida = ((filtro === "pendentes" && v.status_texto === "Pendente") || (filtro === "concluidos" && v.tom === "ok"));
       const raio = v.dentro_do_raio === null ? "" : v.dentro_do_raio ? '<span class="mon-no-raio"><i class="bi bi-geo-alt" aria-hidden="true"></i>Dentro do raio</span>' : clientesTag("Fora do raio", "err", "bi-geo-alt");
+      if (repetida && !partes.length && !raio && !aviso) return "";
       return `<div class="mon-visita">${repetida ? "" : clientesTag(v.status_texto, v.tom)}${partes.length ? `<span>${escapeHtml(partes.join(", "))}</span>` : ""}${raio}${aviso}</div>`;
     }
 
@@ -407,10 +419,29 @@
         const aberta = monUi.notasAbertas.has(chaveNota);
         const quantos = Number(n.itens || 0);
         const ver = `<button type="button" class="mon-ver-produtos" data-mon-produtos="${escapeHtml(chaveNota)}" aria-expanded="${aberta}" >${quantos ? `${quantos} ${quantos === 1 ? "produto" : "produtos"}` : "Produtos"}<span class="visually-hidden"> da nota ${escapeHtml(n.nota)}</span><i class="bi bi-chevron-${aberta ? "up" : "down"}" aria-hidden="true"></i></button>`;
-        return `<div class="mon-nota"><span class="mon-nota-numero"><span><small class="mon-rot">Nota</small>${escapeHtml(n.nota)}</span>${ver}</span><span class="mon-n"><small class="mon-rot">Valor</small><b>${monDinheiro(n.total)}</b></span><div class="mon-cobranca">${monNotaBees(n.bees)}${renderMonCobranca(m, c, n, cobranca, d)}</div>${aberta ? `<div class="mon-produtos" aria-live="polite">${renderMonProdutos(chaveNota)}</div>` : ""}</div>`;
+        return `<div class="mon-nota"><span class="mon-nota-numero"><span><small class="mon-rot">Nota</small>${escapeHtml(n.nota)}</span>${ver}</span><span class="mon-n"><small class="mon-rot">Valor</small>${Number(n.total) > 0 ? `<b>${monDinheiro(n.total)}</b>` : `<span class="mon-sem">${monDinheiro(0)}</span>`}</span><div class="mon-cobranca">${renderMonCobranca(m, c, n, cobranca, d)}</div>${aberta ? `<div class="mon-produtos" aria-live="polite">${renderMonProdutos(chaveNota)}</div>` : ""}</div>`;
       }).join("") : `<div class="mon-nota"><span class="mon-sem">Nota ainda não importada do Promax</span></div>`;
+      const juntas = renderMonConjuntas(m, c, d);
       const avisar = `<button class="mon-bt mon-bt-avisar" type="button" data-mon-avisar="${escapeHtml(`${monChave(m)}/${c.cliente}`)}" aria-label="Avisar o grupo sobre ${escapeHtml(c.nome || c.cliente)}"><i class="bi bi-megaphone" aria-hidden="true"></i>Avisar</button>`;
-      return `<article class="mon-cliente ${achado ? "is-achado" : ""}"><div class="mon-cliente-quem"><button type="button" class="mon-link" data-mon-ficha="${escapeHtml(`${m.filial}/${c.cliente}/${m.mapa}`)}">${escapeHtml(c.nome || `NB ${c.cliente}`)}</button><small>NB ${escapeHtml(c.cliente)}</small></div>${renderMonVisita(c, filtro)}<div class="mon-notas">${notas}</div>${avisar}</article>`;
+      return `<article class="mon-cliente ${achado ? "is-achado" : ""}"><div class="mon-cliente-quem"><button type="button" class="mon-link" data-mon-ficha="${escapeHtml(`${m.filial}/${c.cliente}/${m.mapa}`)}">${escapeHtml(c.nome || `NB ${c.cliente}`)}</button><small>NB ${escapeHtml(c.cliente)}${c.bees?.ordem ? `, ${c.bees.ordem}ª parada` : ""}</small>${renderMonVisita(m, c, filtro)}</div><div class="mon-notas ${juntas ? "tem-junta" : ""}">${juntas}${notas}</div>${avisar}</article>`;
+    }
+
+    // Com mais de uma nota a cobrar, a primeira linha é o total do cliente e, se houver, o Pix que paga todas.
+    function renderMonConjuntas(m, c, d) {
+      const cobradas = c.notas.filter(n => Number(n.total) > 0);
+      if (cobradas.length < 2) return "";
+      const linhas = (d.cobrancas?.conjuntas?.[c.cliente] || []).map(p => {
+        const quais = p.notas.length === cobradas.length ? `das ${p.notas.length} notas` : `de ${p.notas.join(" + ")}`;
+        return monLinhaCobranca(`${monVence(p.vencimento)}<span class="mon-junto">Pix ${escapeHtml(quais)}</span>${p.notas.length === cobradas.length ? "" : `<b>${monDinheiro(monValorCobranca(p))}</b>`}`, monBotoesNumus(m, c, p, `de ${p.notas.join(" e ")}`));
+      }).join("");
+      return `<div class="mon-nota mon-nota-total"><span>Total de ${cobradas.length} notas</span><span class="mon-n"><b>${monDinheiro(cobradas.reduce((s, n) => s + Number(n.total), 0))}</b></span><div class="mon-cobranca">${linhas}</div></div>`;
+    }
+
+    function monBotoesNumus(m, c, p, qual) {
+      const url = escapeHtml(`${CONFIG.endpoints.clientes.ficha}/${encodeURIComponent(m.filial)}/${encodeURIComponent(c.cliente)}/payip/${encodeURIComponent(p.payment_id)}`);
+      const pdf = p.so_pix ? ["PDF", "PDF do Pix", "file-earmark-pdf"] : ["Boleto", "Boleto Numus", "upc-scan"];
+      const texto = escapeHtml(qual);
+      return `<button class="mon-bt mon-bt-pix" type="button" data-mon-pix="${url}" aria-label="Copiar Pix ${texto}"><i class="bi bi-qr-code" aria-hidden="true"></i>Copiar Pix</button><a class="mon-bt" href="${url}/pdf" target="_blank" rel="noopener" title="${pdf[1]}" aria-label="${pdf[1]} ${texto}"><i class="bi bi-${pdf[2]}" aria-hidden="true"></i>${pdf[0]}</a>`;
     }
 
     // Produtos da nota, buscados no primeiro clique. A resposta traz todas as notas do cliente.
@@ -443,23 +474,23 @@
       renderMonRotas();
     }
 
-    function monNotaBees(b) {
+    function monNotaBees(b, temCobranca) {
       if (!b) return "";
       const partes = [];
       if (b.tipo === "TROCA") partes.push(clientesTag("Troca", "neutral"));
       if (b.recebido && b.forma === "CASH") partes.push(clientesTag("Pago na entrega (BEES)", "ok", "bi-check2-circle"));
-      else if (b.forma === "BANK_SLIP") partes.push(clientesTag("Vai no boleto (BEES)", "info"));
+      else if (b.forma === "BANK_SLIP" && !temCobranca) partes.push(clientesTag("Vai no boleto (BEES)", "info"));
       if (b.motivo) partes.push(clientesTag(b.motivo, "err"));
-      return partes.length ? `<div class="mon-nota-bees">${partes.join("")}</div>` : "";
+      return partes.join("");
     }
 
-    // "29/12/2026" vira hoje, amanhã ou 29/12; o ano só aparece quando não é o atual.
+    // "29/12/2026" vira hoje, amanhã ou 29/12; o ano só aparece quando a data está longe.
     function monDia(texto) {
       const m = String(texto || "").match(/^(\d{2})\/(\d{2})\/(\d{4})/);
       if (!m) return { texto: String(texto || ""), dias: null };
       const hoje = new Date();
       const dias = Math.round((new Date(+m[3], +m[2] - 1, +m[1]) - new Date(hoje.getFullYear(), hoje.getMonth(), hoje.getDate())) / 864e5);
-      const nome = { "-1": "ontem", 0: "hoje", 1: "amanhã" }[dias] || (+m[3] === hoje.getFullYear() ? `${m[1]}/${m[2]}` : m[0]);
+      const nome = { "-1": "ontem", 0: "hoje", 1: "amanhã" }[dias] || (Math.abs(dias) < 180 ? `${m[1]}/${m[2]}` : m[0]);
       return { texto: nome, dias };
     }
 
@@ -480,27 +511,28 @@
     }
 
     function renderMonCobranca(m, c, n, cobranca, d) {
-      if (!cobranca) return d.erroCobrancas ? "" : monLinhaCobranca(`<span class="mon-sem">${d.cobrancas ? "Sem Pix ou boleto" : "Buscando Pix e boleto..."}</span>`);
-      if (cobranca.paga) return monLinhaCobranca(`<span class="mon-paga"><i class="bi bi-check-circle-fill" aria-hidden="true"></i>Paga${cobranca.pago_em ? ` ${escapeHtml(monDia(cobranca.pago_em).texto)}` : ""}</span>`);
+      const bees = monNotaBees(n.bees, Boolean(cobranca && (cobranca.paga || cobranca.numus.length || cobranca.promax.length)));
+      const nada = texto => monLinhaCobranca(bees || (texto ? `<span class="mon-sem">${texto}</span>` : ""));
+      if (!(Number(n.total) > 0)) return nada("Nada a cobrar");
+      if (!cobranca) return d.erroCobrancas ? nada("") : nada(d.cobrancas ? "Sem Pix ou boleto" : "Buscando...");
+      if (cobranca.paga) return monLinhaCobranca(`${bees}<span class="mon-paga"><i class="bi bi-check-circle-fill" aria-hidden="true"></i>Paga${cobranca.pago_em ? ` ${escapeHtml(monDia(cobranca.pago_em).texto)}` : ""}${cobranca.junto ? " no Pix das notas juntas" : ""}</span>`);
       const base = `${CONFIG.endpoints.clientes.ficha}/${encodeURIComponent(m.filial)}/${encodeURIComponent(c.cliente)}`;
       const varias = cobranca.numus.length + cobranca.promax.length > 1;
       const difere = p => { const valor = monValorCobranca(p); return valor !== null && Math.abs(valor - Number(n.total || 0)) >= 0.01; };
       const situacao = p => {
         const valor = monValorCobranca(p);
         const quanto = valor !== null && (varias || difere(p)) ? `<b>${monDinheiro(valor)}</b>` : "";
-        return `${monVence(p.vencimento)}${quanto}${difere(p) ? '<span class="mon-difere">diferente da nota</span>' : ""}`;
+        return `${bees}${monVence(p.vencimento)}${quanto}${difere(p) ? '<span class="mon-difere">diferente da nota</span>' : ""}`;
       };
       const nota = escapeHtml(n.nota);
       // A cobrança com o valor da nota vem primeiro, para não copiarem o Pix errado.
       const partes = [...cobranca.numus].sort((a, b) => difere(a) - difere(b)).map(p => {
-        const url = escapeHtml(`${base}/payip/${encodeURIComponent(p.payment_id)}`);
-        const pdf = p.so_pix ? ["PDF", "PDF do Pix", "file-earmark-pdf"] : ["Boleto", "Boleto Numus", "upc-scan"];
         const valor = monValorCobranca(p);
-        const qual = varias && valor !== null ? `, ${monDinheiro(valor)}` : "";
-        return monLinhaCobranca(situacao(p), `<button class="mon-bt mon-bt-pix" type="button" data-mon-pix="${url}" aria-label="Copiar Pix da nota ${nota}${qual}"><i class="bi bi-qr-code" aria-hidden="true"></i>Copiar Pix</button><a class="mon-bt" href="${url}/pdf" target="_blank" rel="noopener" title="${pdf[1]}" aria-label="${pdf[1]} da nota ${nota}${qual}"><i class="bi bi-${pdf[2]}" aria-hidden="true"></i>${pdf[0]}</a>`);
+        return monLinhaCobranca(situacao(p), monBotoesNumus(m, c, p, `da nota ${n.nota}${varias && valor !== null ? `, ${monDinheiro(valor)}` : ""}`));
       });
       cobranca.promax.forEach(p => partes.push(monLinhaCobranca(situacao(p), `<a class="mon-bt" href="${escapeHtml(`${base}/boletos/${encodeURIComponent(p.nosso_numero)}/pdf`)}" target="_blank" rel="noopener" title="Boleto Promax" aria-label="Boleto Promax da nota ${nota}"><i class="bi bi-upc-scan" aria-hidden="true"></i>Boleto Promax</a>`)));
-      return partes.join("") || monLinhaCobranca('<span class="mon-sem">Sem Pix ou boleto</span>');
+      const naSoma = (d.cobrancas?.conjuntas?.[c.cliente] || []).some(p => p.notas.includes(n.nota));
+      return partes.join("") || nada(naSoma ? "Só no Pix das notas juntas" : "Sem Pix ou boleto");
     }
 
     async function monCopiarPix(botao) {
