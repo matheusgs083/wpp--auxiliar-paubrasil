@@ -279,8 +279,9 @@
       monAvisosMarcarPeriodo();
     }
 
-    function monAvisosMarcarPeriodo() {
-      document.querySelectorAll("[data-mon-avisos-dias]").forEach(b => b.setAttribute("aria-pressed", String(monEl("monAvisosAte").value === monAvisosDia(0) && monEl("monAvisosDe").value === monAvisosDia(Number(b.dataset.monAvisosDias) - 1))));
+    function monAvisosMarcarPeriodo() { monMarcarPeriodo("[data-mon-avisos-dias]", "monAvisosDias", "monAvisosDe", "monAvisosAte"); }
+    function monMarcarPeriodo(botoes, dado, de, ate) {
+      document.querySelectorAll(botoes).forEach(b => b.setAttribute("aria-pressed", String(monEl(ate).value === monAvisosDia(0) && monEl(de).value === monAvisosDia(Number(b.dataset[dado]) - 1))));
     }
 
     // A operação escolhida ou, em "Todas" com um grupo, as operações do grupo.

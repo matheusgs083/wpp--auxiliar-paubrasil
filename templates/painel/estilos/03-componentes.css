@@ -618,6 +618,17 @@
     .mon-historico-topo { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem 1rem; margin-bottom: .6rem; }
     .mon-quando { white-space: nowrap; font-variant-numeric: tabular-nums; }
     .mon-aviso-motivo small { max-width: 60ch; }
+    .mon-exc-partes { margin: .8rem 0 0; }
+    #monGerFiltros { margin-top: .8rem; }
+    .mon-ger-kpis { margin-bottom: 1rem; }
+    .mon-ger-kpis .pedido-manager-kpi strong { font-size: 1.5rem; font-variant-numeric: tabular-nums; }
+    .mon-ger-kpis button[aria-pressed="true"] { border-color: var(--brand-600); box-shadow: inset 0 0 0 1px var(--brand-600); }
+    .mon-ger-graficos { margin-bottom: 1rem; }
+    @media (min-width: 992px) { .mon-ger-ranking { grid-column: span 2; } }
+    @media (max-width: 575.98px) { #monExcGerencial .mon-ger-ranking th, #monExcGerencial .mon-ger-ranking td { padding-inline: .15rem; font-size: 11px !important; letter-spacing: 0; text-transform: none; } }
+    .mon-ger-passos { display: grid; gap: .3rem; margin: 0; padding: .5rem 0; list-style: none; }
+    .mon-ger-passos li { display: grid; grid-template-columns: 110px minmax(0, 1fr); gap: .8rem; font-size: var(--fs-sm); }
+    .mon-ger-passos time { color: var(--ink-500); font-variant-numeric: tabular-nums; }
     #monExcRobo .alert { margin: .8rem 0; }
     #monExcForm { margin-top: .8rem; }
     .mon-exc-tabela td:first-child small { max-width: 38ch; }

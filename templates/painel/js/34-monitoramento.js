@@ -105,7 +105,7 @@
       if (monUi.aba === "relacao") monPrepararRelacao();
       if (monUi.aba === "devolucoes") monMostrarDevolucoes();
       if (monUi.aba === "avisos") monCarregarAvisos();
-      if (monUi.aba === "excecoes") monExcBuscar();
+      if (monUi.aba === "excecoes") { if (monExc.parte === "gerencial") monCarregarGerencial(); else monExcBuscar(); }
       // A operação da busca mudou junto: o resultado na tela seria de fora do grupo.
       if (monEl("monClientesFilial").value !== cliente && monEl("monClientesBusca").value.trim().length >= 2) monBuscarClientes();
     }
@@ -183,7 +183,7 @@
       }
     }
 
-    function monPodeExcecoes() { return Boolean(state.panel && state.panel.canMonitoramentoExcecoes); }
+    function monPodeExcecoes() { return Boolean(state.panel && (state.panel.canMonitoramentoExcecoes || state.panel.canMonitoramentoExcecoesGerencial)); }
     function monAbasVisiveis() { return MON_ABAS.filter(aba => aba !== "excecoes" || monPodeExcecoes()); }
 
     function monAbrirAba(aba) {
@@ -843,6 +843,8 @@
       else if (alvo.startsWith("devnotas:")) { monCarregarDevNotas(alvo.slice(9)); monMostrarDevolucoes(); }
       else if (alvo === "avisos") monCarregarAvisos();
       else if (alvo === "excecoes") monCarregarExcecoes();
+      else if (alvo === "gerencial") monCarregarGerencial();
+      else if (alvo.startsWith("historico:")) monGerHistorico(alvo.slice(10));
       else if (alvo === "clientes") monBuscarClientes();
       else if (alvo === "relacao") monPrepararRelacao();
       else if (alvo.startsWith("mapa:")) monCarregarMapa(alvo.slice(5));
@@ -892,6 +894,7 @@
       setupMonitoramentoAvisos();
       setupMonHistorico();
       setupMonExcecoes();
+      setupMonGerencial();
       monEl("monAgendaForm").addEventListener("submit", monSalvarAgenda);
       monEl("monRotasLista").addEventListener("toggle", event => {
         const grupo = event.target;

@@ -11,13 +11,9 @@ import logging
 import unicodedata
 from collections.abc import Callable, Iterable, Mapping
 from datetime import date, datetime, time, timedelta
-from io import BytesIO
 from typing import Any
 
 import psycopg
-from openpyxl import Workbook
-from openpyxl.styles import Font
-from openpyxl.utils import get_column_letter
 from psycopg import sql
 
 from bot_api.commercial_scope import normalize_numeric_code, split_scope_pair
@@ -25,6 +21,7 @@ from bot_api.services.bees_rotas import FUSO_LOCAL
 from bot_api.services.clientes_escopo import telefones_contato
 from bot_api.services.filial_labels import FILIAL_LABELS
 from bot_api.services.monitoramento_service import MonitoramentoIndisponivel, MonitoramentoService, linhas_do_bees, montar_relacao
+from bot_api.services.planilha_simples import DIA, DINHEIRO, HORA, lista_em_excel
 
 logger = logging.getLogger(__name__)
 
@@ -289,32 +286,15 @@ def _sem_acento(texto: str) -> str:
 
 
 def avisos_em_excel(itens: Iterable[Mapping[str, Any]]) -> bytes:
-    livro = Workbook()
-    folha = livro.active
-    folha.title = "Avisos"
-    colunas = (("Data", 12), ("Hora", 8), ("Operação", 16), ("Mapa", 10), ("NB", 10), ("Cliente", 34), ("Tipo", 12), ("Motivo", 32), ("Detalhe", 50), ("Notas", 24), ("Valor", 14), ("Quem avisou", 20))
-    folha.append([nome for nome, _ in colunas])
-    for indice, (_, largura) in enumerate(colunas, start=1):
-        folha.cell(row=1, column=indice).font = Font(bold=True)
-        folha.column_dimensions[get_column_letter(indice)].width = largura
+    colunas = (("Data", 12, DIA), ("Hora", 8, HORA), ("Operação", 16), ("Mapa", 10), ("NB", 10), ("Cliente", 34), ("Tipo", 12), ("Motivo", 32), ("Detalhe", 50), ("Notas", 24), ("Valor", 14, DINHEIRO), ("Quem avisou", 20))
+    linhas = []
     for item in itens:
         quando = datetime.fromisoformat(item["em"])
-        folha.append([
+        linhas.append((
             quando.date(), quando.time(), item["operacao"], item["mapa"], item["cliente"], item["nome"], ROTULO_TIPO.get(item["tipo"], item["tipo"]),
             item["motivo"], item["detalhe"], ", ".join(item["notas"]), item["valor"], item["por"],
-        ])
-        linha = folha.max_row
-        folha.cell(row=linha, column=1).number_format = "dd/mm/yyyy"
-        folha.cell(row=linha, column=2).number_format = "hh:mm"
-        folha.cell(row=linha, column=11).number_format = '"R$" #,##0.00'
-        for celula in folha[linha]:
-            if isinstance(celula.value, str):
-                celula.data_type = "s"  # detalhe que começa com "=" é texto, não fórmula
-    folha.freeze_panes = "A2"
-    folha.auto_filter.ref = folha.dimensions
-    saida = BytesIO()
-    livro.save(saida)
-    return saida.getvalue()
+        ))
+    return lista_em_excel("Avisos", colunas, linhas)
 
 
 def _aviso(linha: Any) -> dict[str, Any]:

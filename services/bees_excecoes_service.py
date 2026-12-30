@@ -25,6 +25,7 @@ MINUTOS_ABANDONADA = 10  # robô que sumiu no meio: outro retoma (ele confere no
 MINUTOS_ROBO_SUMIU = 3
 POR_VEZ = 10
 SEGUNDOS_CENTROS = 600
+LIMITE_GERENCIAL = 5000
 REPETIVEIS = ("recusada", "falhou")
 RESULTADOS = ("salva", "ja_existia", "recusada", "falhou", "conferir")
 
@@ -51,7 +52,7 @@ class BeesExcecoesService:
         return centros
 
     def _tabelas(self) -> dict[str, sql.Composed]:
-        return {"t": self.base._t("bees_excecoes"), "r": self.base._t("bees_excecoes_robos")}
+        return {"t": self.base._t("bees_excecoes"), "r": self.base._t("bees_excecoes_robos"), "e": self.base._t("bees_excecoes_eventos")}
 
     def _executar(self, consulta: str, parametros: Mapping[str, Any] | None = None) -> list[dict[str, Any]]:
         try:
@@ -99,10 +100,38 @@ class BeesExcecoesService:
             )
             """,
             "ALTER TABLE {r} ADD COLUMN IF NOT EXISTS nota TEXT NOT NULL DEFAULT ''",
+            "ALTER TABLE {t} ADD COLUMN IF NOT EXISTS protocolo TEXT NOT NULL DEFAULT ''",
+            """
+            CREATE TABLE IF NOT EXISTS {e} (
+                id BIGSERIAL PRIMARY KEY,
+                excecao_id BIGINT NOT NULL,
+                acao VARCHAR(12) NOT NULL,
+                por TEXT NOT NULL DEFAULT '',
+                detalhe TEXT NOT NULL DEFAULT '',
+                em TIMESTAMPTZ NOT NULL DEFAULT NOW()
+            )
+            """,
+            "CREATE INDEX IF NOT EXISTS bees_excecoes_eventos_idx ON {e} (excecao_id, id)",
+            # O que foi enviado antes de existir o histórico entra com o que se sabe: envio e resultado.
+            """
+            INSERT INTO {e} (excecao_id, acao, por, detalhe, em)
+            SELECT p.id, p.acao, p.por, p.detalhe, p.em FROM (
+                SELECT id, 'enviada' AS acao, por, '' AS detalhe, criado_em AS em FROM {t}
+                UNION ALL
+                SELECT id, status, robo, mensagem, fim_em FROM {t} WHERE fim_em IS NOT NULL
+            ) p WHERE NOT EXISTS (SELECT 1 FROM {e} j WHERE j.excecao_id = p.id) ORDER BY p.em
+            """,
         ):
             conn.execute(sql.SQL(comando).format(**self._tabelas()))
         conn.commit()
         self._pronto = True
+
+    def _mudar(self, mudanca: str, parametros: Mapping[str, Any], *, acao: str, ator: str) -> list[dict[str, Any]]:
+        """Muda a exceção e registra quem fez, no mesmo comando: um não fica sem o outro."""
+        return self._executar(
+            f"WITH m AS ({mudanca} RETURNING *), h AS (INSERT INTO {{e}} (excecao_id, acao, por, detalhe) SELECT id, %(acao)s, %(ator)s, mensagem FROM m) SELECT * FROM m",
+            {**parametros, "acao": acao, "ator": ator},
+        )
 
     # ---------------------------------------------------------------- clientes
     def buscar_clientes(self, filiais: Iterable[str], texto: str, *, limite: int) -> list[dict[str, str]]:
@@ -153,8 +182,9 @@ class BeesExcecoesService:
                     try:
                         cur.execute(
                             sql.SQL(
-                                "INSERT INTO {t} (filial, cliente, documento, nome, tipo, data_entrega, prazo, por) "
-                                "VALUES (%(filial)s, %(cliente)s, %(documento)s, %(nome)s, %(tipo)s, %(data)s, %(prazo)s, %(por)s) RETURNING *"
+                                "WITH m AS (INSERT INTO {t} (filial, cliente, documento, nome, tipo, data_entrega, prazo, por) "
+                                "VALUES (%(filial)s, %(cliente)s, %(documento)s, %(nome)s, %(tipo)s, %(data)s, %(prazo)s, %(por)s) RETURNING *), "
+                                "h AS (INSERT INTO {e} (excecao_id, acao, por) SELECT id, 'enviada', por FROM m) SELECT * FROM m"
                             ).format(**self._tabelas()),
                             linha,
                         )
@@ -177,18 +207,41 @@ class BeesExcecoesService:
             )
         ]
 
+    def do_periodo(self, filiais: Iterable[str] | None, *, desde: date, ate: date, tipo: str = "", por: str = "", busca: str = "", limite: int = LIMITE_GERENCIAL) -> list[dict[str, Any]]:
+        """Para o gerencial: o que foi enviado no período, do mais novo para o mais antigo."""
+        self._vencer()
+        linhas = self._executar(
+            """
+            SELECT t.*, (SELECT count(*) FROM {e} h WHERE h.excecao_id = t.id AND h.acao = 'repetida') AS tentativas FROM {t} t
+            WHERE criado_em >= %(desde)s AND criado_em < %(ate)s AND (%(filiais)s::text[] IS NULL OR filial = ANY(%(filiais)s))
+              AND (%(tipo)s = '' OR tipo = %(tipo)s) AND (%(por)s = '' OR por = %(por)s)
+            ORDER BY criado_em DESC, id DESC LIMIT %(limite)s
+            """,
+            {
+                "desde": datetime.combine(desde, time.min, FUSO_LOCAL), "ate": datetime.combine(ate + timedelta(days=1), time.min, FUSO_LOCAL),
+                "filiais": None if filiais is None else sorted(filiais), "tipo": tipo, "por": por, "limite": limite,
+            },
+        )
+        itens = [{**_excecao(l), "tentativas": l["tentativas"], "robo": l["robo"]} for l in linhas]
+        alvo = _normalize_search_text(busca)
+        return [i for i in itens if alvo in _normalize_search_text(" ".join((i["cliente"], i["nome"], i["por"], i["mensagem"], i["protocolo"])))] if alvo else itens
+
+    def historico(self, identificador: int) -> list[dict[str, str]]:
+        linhas = self._executar("SELECT acao, por, detalhe, em FROM {e} WHERE excecao_id = %(id)s ORDER BY em, id", {"id": identificador})
+        return [{"acao": l["acao"], "por": l["por"], "detalhe": l["detalhe"], "em": _quando(l["em"])} for l in linhas]
+
     def filial_de(self, identificador: int) -> str:
         linhas = self._executar("SELECT filial FROM {t} WHERE id = %(id)s", {"id": identificador})
         return linhas[0]["filial"] if linhas else ""
 
-    def cancelar(self, identificador: int) -> bool:
+    def cancelar(self, identificador: int, por: str) -> bool:
         """Só enquanto está na fila; depois disso quem desfaz é o BEES One."""
-        return bool(self._executar("UPDATE {t} SET status = 'cancelada', fim_em = NOW() WHERE id = %(id)s AND status = 'fila' RETURNING id", {"id": identificador}))
+        return bool(self._mudar("UPDATE {t} SET status = 'cancelada', fim_em = NOW() WHERE id = %(id)s AND status = 'fila'", {"id": identificador}, acao="cancelada", ator=por))
 
-    def repetir(self, identificador: int) -> bool:
-        return bool(self._executar(
-            "UPDATE {t} SET status = 'fila', mensagem = '', robo = '', inicio_em = NULL, fim_em = NULL WHERE id = %(id)s AND status = ANY(%(repetiveis)s) RETURNING id",
-            {"id": identificador, "repetiveis": list(REPETIVEIS)},
+    def repetir(self, identificador: int, por: str) -> bool:
+        return bool(self._mudar(
+            "UPDATE {t} SET status = 'fila', mensagem = '', robo = '', inicio_em = NULL, fim_em = NULL WHERE id = %(id)s AND status = ANY(%(repetiveis)s)",
+            {"id": identificador, "repetiveis": list(REPETIVEIS)}, acao="repetida", ator=por,
         ))
 
     def robo(self, *, agora: datetime | None = None) -> dict[str, Any]:
@@ -228,7 +281,7 @@ class BeesExcecoesService:
         if linha[0]["erro"]:
             return []
         self._vencer(agora=agora)
-        linhas = self._executar(
+        linhas = self._mudar(
             """
             UPDATE {t} SET status = 'enviando', robo = %(robo)s, inicio_em = %(agora)s
             WHERE id IN (
@@ -236,9 +289,8 @@ class BeesExcecoesService:
                 WHERE filial = ANY(%(filiais)s) AND (status = 'fila' OR (status = 'enviando' AND inicio_em < %(abandonada)s))
                 ORDER BY criado_em, id LIMIT %(limite)s FOR UPDATE SKIP LOCKED
             )
-            RETURNING *
             """,
-            {"robo": robo, "agora": agora, "filiais": linha[0]["filiais"], "abandonada": agora - timedelta(minutes=MINUTOS_ABANDONADA), "limite": POR_VEZ},
+            {"robo": robo, "agora": agora, "filiais": linha[0]["filiais"], "abandonada": agora - timedelta(minutes=MINUTOS_ABANDONADA), "limite": POR_VEZ}, acao="lancando", ator=robo,
         )
         centro_da_filial = {filial: centro for centro, filial in por_centro.items()}
         return [
@@ -249,26 +301,26 @@ class BeesExcecoesService:
             for l in sorted(linhas, key=lambda l: l["id"])
         ]
 
-    def resultado(self, identificador: int, robo: str, *, status: str, mensagem: str = "") -> bool:
+    def resultado(self, identificador: int, robo: str, *, status: str, mensagem: str = "", protocolo: str = "") -> bool:
         if status not in RESULTADOS:
             raise ValueError("Resultado desconhecido.")
-        return bool(self._executar(
-            "UPDATE {t} SET status = %(status)s, mensagem = %(mensagem)s, fim_em = NOW() WHERE id = %(id)s AND robo = %(robo)s AND status = 'enviando' RETURNING id",
-            {"id": identificador, "robo": robo, "status": status, "mensagem": mensagem[:400]},
+        return bool(self._mudar(
+            "UPDATE {t} SET status = %(status)s, mensagem = %(mensagem)s, protocolo = %(protocolo)s, fim_em = NOW() WHERE id = %(id)s AND robo = %(robo)s AND status = 'enviando'",
+            {"id": identificador, "robo": robo, "status": status, "mensagem": mensagem[:400], "protocolo": protocolo[:80]}, acao=status, ator=robo,
         ))
 
     def travar(self, robo: str, erro: str) -> None:
         """Senha recusada: insistir bloqueia a conta. O que estava com ele volta para a fila."""
         self._executar("UPDATE {r} SET erro = %(erro)s WHERE robo = %(robo)s", {"robo": robo, "erro": erro[:300] or "Acesso recusado."})
-        self._executar("UPDATE {t} SET status = 'fila', robo = '', inicio_em = NULL WHERE robo = %(robo)s AND status = 'enviando'", {"robo": robo})
+        self._mudar("UPDATE {t} SET status = 'fila', robo = '', inicio_em = NULL WHERE robo = %(robo)s AND status = 'enviando'", {"robo": robo}, acao="devolvida", ator=robo)
 
     def _vencer(self, *, agora: datetime | None = None) -> None:
         """Depois do prazo a exceção não serve mais: avisa em vez de lançar atrasada."""
         local = (agora or datetime.now(FUSO_LOCAL)).astimezone(FUSO_LOCAL).replace(tzinfo=None)
-        self._executar(
+        self._mudar(
             "UPDATE {t} SET status = 'falhou', fim_em = NOW(), mensagem = 'O prazo passou antes de o robô lançar. Envie de novo com outro prazo.' "
             "WHERE status = 'fila' AND (prazo <= %(agora)s OR data_entrega < %(hoje)s)",
-            {"agora": local, "hoje": local.date()},
+            {"agora": local, "hoje": local.date()}, acao="falhou", ator="",
         )
 
 
@@ -303,13 +355,14 @@ def _no_prazo(linha: Mapping[str, Any]) -> bool:
     return linha["data_entrega"] >= local.date() and (linha["prazo"] is None or linha["prazo"] > local)
 
 
-def _excecao(linha: Mapping[str, Any]) -> dict[str, Any]:
-    def quando(valor: datetime | None) -> str:
-        return valor.astimezone(FUSO_LOCAL).strftime("%Y-%m-%dT%H:%M") if valor else ""
+def _quando(valor: datetime | None) -> str:
+    return valor.astimezone(FUSO_LOCAL).strftime("%Y-%m-%dT%H:%M:%S") if valor else ""
 
+
+def _excecao(linha: Mapping[str, Any]) -> dict[str, Any]:
     return {
         "id": linha["id"], "filial": linha["filial"], "operacao": FILIAL_LABELS.get(linha["filial"], linha["filial"]), "cliente": linha["cliente"], "nome": linha["nome"],
         "tipo": linha["tipo"], "data_entrega": linha["data_entrega"].isoformat(), "prazo": linha["prazo"].strftime("%Y-%m-%dT%H:%M") if linha["prazo"] else "",
-        "por": linha["por"], "status": linha["status"], "mensagem": linha["mensagem"], "criado_em": quando(linha["criado_em"]), "fim_em": quando(linha["fim_em"]),
+        "por": linha["por"], "status": linha["status"], "mensagem": linha["mensagem"], "protocolo": linha["protocolo"], "criado_em": _quando(linha["criado_em"]), "fim_em": _quando(linha["fim_em"]),
         "pode_repetir": linha["status"] in REPETIVEIS and _no_prazo(linha), "pode_cancelar": linha["status"] == "fila",
     }

@@ -2,10 +2,12 @@ from __future__ import annotations
 
 import unittest
 from datetime import date, datetime, time
+from io import BytesIO
 from typing import Any
 
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
+from openpyxl import load_workbook
 
 from bot_api.routes.admin_bees_excecoes import create_admin_bees_excecoes_router
 from bot_api.services.bees_excecoes_service import ExcecaoRepetida, conferir_datas
@@ -15,6 +17,13 @@ AGORA = datetime(2026, 12, 30, 10, 0, tzinfo=FUSO_LOCAL)
 BASE = "/api/admin/monitoramento/excecoes"
 PATOS = {"is_admin": False, "username": "maria", "features": ("monitoramento", "monitoramento_excecoes"), "filiais": ("3", "1")}
 NOVA = {"clientes": [{"filial": "3", "cliente": "011633"}, {"filial": "3", "cliente": "11633"}], "data_entrega": "2026-12-31", "prazo_data": "2026-12-30", "prazo_hora": "17:00"}
+
+
+def _item(identificador: int, status: str, por: str, **muda: Any) -> dict[str, Any]:
+    return {
+        "id": identificador, "filial": "3", "operacao": "Patos", "cliente": "11633", "nome": "RC", "tipo": "inclusao", "data_entrega": "2026-12-31", "prazo": "2026-12-30T17:00", "por": por, "status": status,
+        "mensagem": "", "protocolo": "", "criado_em": "2026-12-30T09:00:00", "fim_em": "", "tentativas": 0, "robo": "PC", **muda,
+    }
 
 
 class FakeService:
@@ -46,8 +55,20 @@ class FakeService:
     def filial_de(self, identificador: int) -> str:
         return {1: "3", 2: "4"}.get(identificador, "")
 
-    def cancelar(self, identificador: int) -> bool:
+    def cancelar(self, identificador: int, por: str) -> bool:
+        self.cancelada_por = por
         return True
+
+    def historico(self, identificador: int) -> list[Any]:
+        return [{"acao": "enviada", "por": "maria", "detalhe": "", "em": "2026-12-30T09:00:00"}]
+
+    def do_periodo(self, filiais: Any, **filtros: Any) -> list[Any]:
+        self.pedido = (filiais, filtros)
+        return [
+            _item(1, "salva", "maria", fim_em="2026-12-30T09:02:00", protocolo="abc"), _item(2, "salva", "maria", fim_em="2026-12-30T11:00:00", tentativas=1),
+            _item(3, "recusada", "ana", mensagem="Já existe no BEES One para esta data, com prazo 30/12 às 12:00. Para mudar, edite.", fim_em="2026-12-30T09:01:00"),
+            _item(4, "falhou", "ana", mensagem="=1+1", cliente="9", fim_em="2026-12-30T09:01:00"),
+        ]
 
     def proximas(self, robo: str, centros: list[str], *, ligou: bool, nota: str) -> list[Any]:
         return [{"id": 1, "robo": robo, "centros": centros, "ligou": ligou}]
@@ -121,6 +142,31 @@ class RotasTest(unittest.TestCase):
         app = _app(service=servico)
         self.assertTrue(all(c["alcanca"] for c in app.get(f"{BASE}/clientes?busca=11633").json()["clientes"]))
         self.assertEqual(app.post(BASE, json=NOVA).status_code, 202)
+
+    def test_gerencial_tem_permissao_propria(self) -> None:
+        chefe = {**PATOS, "features": ("monitoramento", "monitoramento_excecoes_gerencial")}
+        self.assertEqual([_app(c).get(f"{BASE}{r}").status_code for c in (PATOS, chefe) for r in ("", "/gerencial", "/gerencial.xlsx", "/1/historico")], [200, 403, 403, 200, 403, 200, 200, 200])
+        self.assertEqual(_app(chefe).post(BASE, json=NOVA).status_code, 403)
+        self.assertEqual(_app(chefe).get(f"{BASE}/2/historico").status_code, 403)
+
+    def test_gerencial_resume_e_a_situacao_so_filtra_a_auditoria(self) -> None:
+        servico = FakeService()
+        app = _app({"is_admin": True, "username": "x"}, service=servico)
+        corpo = app.get(f"{BASE}/gerencial?desde=2026-12-29&ate=2026-12-30&situacao=falharam&filial=3").json()
+        r = corpo["resumo"]
+        self.assertEqual((r["total"], r["confirmadas"], r["falharam"], r["taxa"], r["clientes"], r["minutos"]), (4, 2, 2, 50, 2, 2.0))
+        self.assertEqual([(p["por"], p["enviadas"], p["confirmadas"]) for p in r["ranking"]], [("maria", 2, 2), ("ana", 2, 0)])
+        self.assertEqual([m["label"] for m in r["motivos"]], ["=1+1", "Já existia com outro prazo"])
+        self.assertEqual(([d["value"] for d in r["dias"]], r["repetidos"][0]["total"], corpo["total"], len(corpo["excecoes"])), ([0, 4], 3, 2, 2))
+        self.assertEqual(servico.pedido[0], {"3"})
+        for ruim in ("situacao=x", "desde=2026-12-31&ate=2026-12-30", "desde=2025-01-01&ate=2026-12-30"):
+            self.assertEqual(app.get(f"{BASE}/gerencial?{ruim}").status_code, 422)
+
+    def test_planilha_do_gerencial(self) -> None:
+        resposta = _app({"is_admin": True}).get(f"{BASE}/gerencial.xlsx?desde=2026-12-30&ate=2026-12-30")
+        folha = load_workbook(BytesIO(resposta.content)).active
+        self.assertEqual((folha.max_row, folha["J2"].value, folha["L2"].value, folha["O2"].value), (5, "No BEES", 2, "abc"))
+        self.assertEqual((folha["N5"].value, folha["N5"].data_type), ("=1+1", "s"))
 
     def test_robo_precisa_do_token(self) -> None:
         url, corpo = "/api/internal/bees/excecoes/proximas", {"worker": "PC", "centros": ["747530"], "ligou": True}

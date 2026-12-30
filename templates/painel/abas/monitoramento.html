@@ -88,6 +88,11 @@
           </div>
 
           <div id="monExcecoes" role="tabpanel" aria-labelledby="monExcecoesTab" hidden>
+            <div class="mon-seg mon-exc-partes" id="monExcPartes" role="group" aria-label="Partes das exceções" hidden>
+              <button type="button" data-mon-exc-parte="enviar" aria-pressed="true">Enviar</button>
+              <button type="button" data-mon-exc-parte="gerencial" aria-pressed="false">Gerencial</button>
+            </div>
+            <div id="monExcEnvio">
             <div id="monExcRobo" role="status"></div>
             <form class="mon-exc" id="monExcForm" autocomplete="off">
               <fieldset>
@@ -115,6 +120,25 @@
               <div class="mon-exc-pe"><p class="m-0" id="monExcStatus" role="status"></p><button class="btn btn-success" type="submit" id="monExcEnviar" disabled><i class="bi bi-send-check me-1" aria-hidden="true"></i>Enviar para o BEES</button></div>
             </form>
             <div id="monExcFila" aria-live="polite"></div>
+            </div>
+            <div id="monExcGerencial" hidden>
+              <div class="mon-filtros mon-filtros-avisos" id="monGerFiltros">
+                <div class="mon-seg" role="group" aria-label="Período">
+                  <button type="button" data-mon-ger-dias="1" aria-pressed="false">Hoje</button>
+                  <button type="button" data-mon-ger-dias="7" aria-pressed="true">7 dias</button>
+                  <button type="button" data-mon-ger-dias="30" aria-pressed="false">30 dias</button>
+                </div>
+                <div class="mon-data"><label class="form-label small fw-semibold mb-1" for="monGerDe">De</label><input class="form-control" id="monGerDe" type="date"></div>
+                <div class="mon-data"><label class="form-label small fw-semibold mb-1" for="monGerAte">Até</label><input class="form-control" id="monGerAte" type="date"></div>
+                <div data-mon-grupo-caixa hidden><label class="form-label small fw-semibold mb-1" for="monGerGrupo">Grupo</label><select class="form-select" id="monGerGrupo" data-mon-grupo></select></div>
+                <div><label class="form-label small fw-semibold mb-1" for="monGerFilial">Operação</label><select class="form-select" id="monGerFilial" data-mon-filial="todas"></select></div>
+                <div><label class="form-label small fw-semibold mb-1" for="monGerPor">Quem enviou</label><select class="form-select" id="monGerPor"><option value="">Todos</option></select></div>
+                <div><label class="form-label small fw-semibold mb-1" for="monGerSituacao">Situação</label><select class="form-select" id="monGerSituacao"><option value="">Todas</option><option value="confirmadas">Confirmadas no BEES</option><option value="falharam">Falharam</option><option value="conferir">Confira no BEES</option><option value="andamento">Em andamento</option><option value="canceladas">Canceladas</option></select></div>
+                <div><label class="form-label small fw-semibold mb-1" for="monGerTipo">Exceção</label><select class="form-select" id="monGerTipo"><option value="">Todas</option><option value="inclusao">Incluir entrega</option><option value="exclusao">Tirar entrega</option></select></div>
+                <div class="mon-cresce"><label class="form-label small fw-semibold mb-1" for="monGerBusca">Buscar</label><input class="form-control" id="monGerBusca" type="search" maxlength="80" placeholder="NB, cliente, quem enviou ou mensagem" autocomplete="off"></div>
+              </div>
+              <div id="monGerDados" aria-live="polite"></div>
+            </div>
           </div>
         </section>
         <dialog class="mon mon-aviso mon-agenda" id="monAgenda" aria-labelledby="monAgendaTitulo">

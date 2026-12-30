@@ -1,11 +1,22 @@
     // Exceções do BEES One: a pessoa escolhe os clientes e a data, a fila guarda e o robô lança.
-    const monExc = { tipo: "inclusao", clientes: [], maximo: 30, aguarda: null, busca: null, enviando: false };
+    const monExc = { parte: "", tipo: "inclusao", clientes: [], maximo: 30, aguarda: null, busca: null, enviando: false };
     const MON_EXC_STATUS = {
       fila: ["Na fila", "neutral"], enviando: ["Lançando", "info"], salva: ["No BEES", "ok"], ja_existia: ["Já estava no BEES", "ok"],
       recusada: ["Recusada", "err"], falhou: ["Falhou", "err"], conferir: ["Confira no BEES", "warn"], cancelada: ["Cancelada", "neutral"]
     };
 
     function monExcDia(iso) { return String(iso || "").slice(0, 10).split("-").reverse().slice(0, 2).join("/"); }
+    function monExcQuando(iso) { const q = monQuando(iso); return q.includes(" ") ? `em ${q.replace(" ", " às ")}` : `às ${q}`; }
+    // Quem só envia ou só acompanha não vê o seletor; quem faz os dois escolhe.
+    function monExcMostrarParte(parte = monExc.parte) {
+      const pode = { enviar: state.panel?.canMonitoramentoExcecoes, gerencial: state.panel?.canMonitoramentoExcecoesGerencial };
+      monExc.parte = pode[parte] ? parte : pode.enviar ? "enviar" : "gerencial";
+      monEl("monExcPartes").hidden = !(pode.enviar && pode.gerencial);
+      document.querySelectorAll("[data-mon-exc-parte]").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.monExcParte === monExc.parte)));
+      monEl("monExcEnvio").hidden = monExc.parte !== "enviar";
+      monEl("monExcGerencial").hidden = monExc.parte !== "gerencial";
+      return monExc.parte;
+    }
     function monExcAviso(texto, erro = false) {
       const alvo = monEl("monExcStatus");
       alvo.textContent = texto;
@@ -13,6 +24,7 @@
     }
 
     async function monCarregarExcecoes() {
+      if (monExcMostrarParte() === "gerencial") return monCarregarGerencial();
       const alvo = monEl("monExcFila");
       const vez = monVez("excecoes");
       if (!alvo.innerHTML) alvo.innerHTML = monCarregando("Buscando as exceções...");
@@ -24,7 +36,7 @@
         monEl("monExcRobo").innerHTML = monExcRobo(d.robo);
         alvo.innerHTML = renderMonExcFila(d.excecoes);
         // Enquanto houver algo na fila, a lista se atualiza sozinha.
-        if (d.excecoes.some(e => ["fila", "enviando"].includes(e.status))) monExc.aguarda = setTimeout(() => { if (monUi.aba === "excecoes" && !document.hidden && monEl("monExcecoes").offsetParent) monCarregarExcecoes(); }, 6000);
+        if (d.excecoes.some(e => ["fila", "enviando"].includes(e.status))) monExc.aguarda = setTimeout(() => { if (monUi.aba === "excecoes" && monExc.parte === "enviar" && !document.hidden && monEl("monExcecoes").offsetParent) monCarregarExcecoes(); }, 6000);
       } catch (error) {
         if (vez === monUi.seq.excecoes) alvo.innerHTML = monErro(error.message || "Não foi possível buscar as exceções.", "excecoes");
       }
@@ -47,7 +59,7 @@
         const [rotulo, tom] = MON_EXC_STATUS[e.status] || [e.status, "neutral"];
         const quem = `${e.nome || "cliente"} (NB ${e.cliente})`;
         return `<tr>
-          <td>${clientesTag(rotulo, tom)}${e.mensagem ? `<small>${escapeHtml(e.mensagem)}</small>` : ""}</td>
+          <td>${clientesTag(rotulo, tom)}<small>${escapeHtml(e.mensagem || (e.status === "salva" ? `Confirmada no BEES ${monExcQuando(e.fim_em)}` : ""))}</small></td>
           <td><b>${escapeHtml(e.nome || "Nome não encontrado")}</b><small>NB ${escapeHtml(e.cliente)}, ${escapeHtml(e.operacao)}</small></td>
           <td data-rotulo="Exceção">${e.tipo === "exclusao" ? "Tirar" : "Incluir"} entrega em ${escapeHtml(monExcDia(e.data_entrega))}</td>
           <td data-rotulo="Prazo do pedido">${e.prazo ? `${escapeHtml(monExcDia(e.prazo))} às ${escapeHtml(e.prazo.slice(11))}` : '<span class="mon-sem">Sem prazo</span>'}</td>
@@ -168,7 +180,8 @@
       monEl("monExcecoes").addEventListener("click", event => {
         const achar = seletor => event.target.closest(seletor);
         let el;
-        if ((el = achar("[data-mon-exc-por]"))) monExcEscolher(monExc.achados[Number(el.dataset.monExcPor)]);
+        if ((el = achar("[data-mon-exc-parte]"))) { monExcMostrarParte(el.dataset.monExcParte); monCarregarExcecoes(); }
+        else if ((el = achar("[data-mon-exc-por]"))) monExcEscolher(monExc.achados[Number(el.dataset.monExcPor)]);
         else if ((el = achar("[data-mon-exc-tirar]"))) { monExc.clientes = monExc.clientes.filter(c => monExcChave(c) !== el.dataset.monExcTirar); monExcMostrarClientes(); }
         else if ((el = achar("[data-mon-exc-acao]"))) monExcAcao(el);
         else if ((el = achar("[data-mon-exc-tipo]"))) {

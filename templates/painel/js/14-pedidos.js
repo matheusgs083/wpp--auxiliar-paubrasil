@@ -173,16 +173,16 @@
       target.innerHTML = items.length ? items.map(item => ver ? `<button class="pedido-manager-bar" type="button" data-gerencial-erro="${escapeHtml(item.label)}" title="Ver pedidos">${barra(item)}<i class="bi bi-arrow-right" aria-hidden="true"></i></button>` : `<div class="pedido-manager-bar">${barra(item)}</div>`).join("") : `<div class="text-secondary small">${escapeHtml(emptyText)}</div>`;
     }
 
-    function renderPedidoManagerLine(items = []) {
-      const target = document.getElementById("pedidoGerencialDiaChart");
+    function renderPedidoManagerLine(items = [], { alvo = "pedidoGerencialDiaChart", nome = "pedido(s)", titulo = "Pedidos por dia", vazio = "Não há pedidos no período." } = {}) {
+      const target = document.getElementById(alvo);
       if (!target) return;
-      if (!items.length) { target.innerHTML = '<div class="text-secondary small py-4">Não há pedidos no período.</div>'; return; }
+      if (!items.length) { target.innerHTML = '<div class="text-secondary small py-4"></div>'; target.firstChild.textContent = vazio; return; }
       const width = 540; const height = 172; const pad = { left: 30, right: 12, top: 15, bottom: 28 }; const max = Math.max(...items.map(item => Number(item.value || 0)), 1); const innerW = width - pad.left - pad.right; const innerH = height - pad.top - pad.bottom;
       const point = (item, index) => `${(pad.left + (items.length === 1 ? innerW / 2 : index * innerW / (items.length - 1))).toFixed(1)},${(pad.top + innerH - Number(item.value || 0) / max * innerH).toFixed(1)}`;
       const points = items.map(point).join(" "); const area = `${pad.left},${pad.top + innerH} ${points} ${pad.left + innerW},${pad.top + innerH}`;
       const labels = items.filter((_, index) => index === 0 || index === items.length - 1 || index === Math.floor((items.length - 1) / 2)).map((item, index, selected) => `<text x="${point(item, items.indexOf(item)).split(",")[0]}" y="${height - 7}" text-anchor="middle">${escapeHtml(formatDate(item.date).slice(0, 5))}</text>`).join("");
-      const dots = items.map((item, index) => { const [x, y] = point(item, index).split(","); return `<circle class="trend-dot" cx="${x}" cy="${y}" r="3.5"><title>${escapeHtml(formatDate(item.date))}: ${escapeHtml(String(item.value))} pedido(s)</title></circle>`; }).join("");
-      target.innerHTML = `<svg viewBox="0 0 ${width} ${height}" role="img" aria-label="Pedidos por dia"><defs><linearGradient id="pedidoTrendFill" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="#7c5cff"/><stop offset="1" stop-color="#7c5cff" stop-opacity="0"/></linearGradient></defs><line class="trend-grid" x1="${pad.left}" x2="${pad.left + innerW}" y1="${pad.top + innerH}" y2="${pad.top + innerH}"/><polygon class="trend-area" fill="url(#pedidoTrendFill)" points="${area}"/><polyline class="trend-line" points="${points}"/>${dots}${labels}</svg>`;
+      const dots = items.map((item, index) => { const [x, y] = point(item, index).split(","); return `<circle class="trend-dot" cx="${x}" cy="${y}" r="3.5"><title>${escapeHtml(formatDate(item.date))}: ${escapeHtml(String(item.value))} ${nome}</title></circle>`; }).join("");
+      target.innerHTML = `<svg viewBox="0 0 ${width} ${height}" role="img" aria-label="${titulo}"><defs><linearGradient id="${alvo}Fill" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="#7c5cff"/><stop offset="1" stop-color="#7c5cff" stop-opacity="0"/></linearGradient></defs><line class="trend-grid" x1="${pad.left}" x2="${pad.left + innerW}" y1="${pad.top + innerH}" y2="${pad.top + innerH}"/><polygon class="trend-area" fill="url(#${alvo}Fill)" points="${area}"/><polyline class="trend-line" points="${points}"/>${dots}${labels}</svg>`;
     }
 
     // Um dia só não forma tendência: mostra as horas em barras.
