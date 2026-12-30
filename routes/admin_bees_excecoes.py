@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import re
 from collections.abc import Callable
 from datetime import date, datetime, time as hora_do_dia
 from secrets import compare_digest
@@ -10,10 +9,8 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
 from bot_api.commercial_scope import normalize_numeric_code
-from bot_api.routes.admin_pedidos import _load_authorized_client
 from bot_api.services.bees_excecoes_service import ExcecaoRepetida, conferir_datas
 from bot_api.services.bees_rotas import FUSO_LOCAL
-from bot_api.services.clientes_escopo import EscopoClientes
 from bot_api.services.filial_labels import FILIAL_LABELS
 from bot_api.services.monitoramento_service import MonitoramentoIndisponivel
 from bot_api.services.panel_escopo import exigir_filial, exigir_permissao, filiais_liberadas
@@ -40,6 +37,7 @@ class PedidoRobo(BaseModel):
     worker: str = Field(min_length=1, max_length=120)
     centros: list[str] = Field(default_factory=list, max_length=100)
     ligou: bool = False
+    nota: str = Field(default="", max_length=600)
 
 
 class ResultadoRobo(BaseModel):
@@ -56,7 +54,6 @@ class RoboTravado(BaseModel):
 def create_admin_bees_excecoes_router(
     *,
     service: Any,
-    dclientes_query_service: Any,
     require_admin_panel_auth: Callable[..., dict[str, Any]],
     require_admin_panel_feature: Callable[[dict[str, Any] | None, str], None],
     record_security_event: Callable[..., None],
@@ -82,62 +79,46 @@ def create_admin_bees_excecoes_router(
         if record_admin_panel_action:
             record_admin_panel_action(request=request, context=context, module="monitoramento", action=acao, metadata=dados)
 
-    def filiais_do_envio(context: dict[str, Any]) -> list[str]:
-        """Operações da pessoa que a conta do BEES One alcança. Ninguém precisa escolher: vem do CDD."""
-        liberadas = filiais_liberadas(context)
-        return [f for f in _tentar(service.robo)["filiais"] if liberadas is None or f in liberadas]
+    def alcanca(filial: str, conta: list[str]) -> bool:
+        """Antes de o robô entrar pela primeira vez ninguém sabe o que a conta alcança: deixa ir para a fila."""
+        return not conta or filial in conta
 
     @router.get("/api/admin/monitoramento/excecoes/clientes")
-    def buscar_clientes(busca: str = Query(min_length=2, max_length=120), context: dict[str, Any] = Depends(contexto)) -> dict[str, Any]:
+    def buscar_clientes(busca: str = Query(min_length=2, max_length=120), filial: str = Query(default="", max_length=40, description="Uma ou mais, separadas por vírgula"), context: dict[str, Any] = Depends(contexto)) -> dict[str, Any]:
         """O mesmo NB pode existir em mais de uma operação: volta um resultado para cada."""
-        filiais, texto = filiais_do_envio(context), busca.strip()
-        if not filiais or len(texto) < 2:
+        liberadas = filiais_liberadas(context)
+        filiais = {exigir_filial(context, f) for f in filial.split(",") if f.strip()} or (set(FILIAL_LABELS) if liberadas is None else liberadas)
+        if not filiais or len(busca.strip()) < 2:
             return {"ok": True, "clientes": []}
-        setores = EscopoClientes(irrestrito=False, filiais=tuple(filiais)).allowed_sectors
-        digitos = re.sub(r"\D+", "", texto)
-        try:
-            if len(digitos) in (11, 14) and not re.search(r"[A-Za-zÀ-ÿ]", texto):
-                achados = dclientes_query_service.search_by_document(digitos, allowed_sectors=setores, limit=MAX_ACHADOS)
-            elif texto.isdigit():
-                achados = [c for f in filiais for c in dclientes_query_service.search_by_registration(f, texto, allowed_sectors=setores)]
-            else:
-                achados = dclientes_query_service.search_by_fantasia(texto, allowed_sectors=setores, limit=MAX_ACHADOS)
-        except ValueError as exc:
-            raise HTTPException(status_code=422, detail=str(exc)) from exc
-        except RuntimeError as exc:
-            raise HTTPException(status_code=503, detail="Cadastro de clientes indisponível no momento. Tente de novo em instantes.") from exc
-        clientes = []
-        for c in achados:
-            filial = normalize_numeric_code(str(c.filial))
-            if filial in filiais:
-                clientes.append({"filial": filial, "operacao": FILIAL_LABELS.get(filial, filial), "cliente": normalize_numeric_code(str(c.cod_pdv)), "nome": str(c.nome_fantasia or c.razao_social or ""), "cidade": str(c.cidade or "")})
-        return {"ok": True, "clientes": clientes[:MAX_ACHADOS]}
+        conta = _tentar(service.robo)["filiais"]
+        achados = _tentar(lambda: service.buscar_clientes(filiais, busca.strip(), limite=MAX_ACHADOS))
+        return {"ok": True, "clientes": [{**{k: c[k] for k in ("filial", "cliente", "nome", "cidade")}, "operacao": FILIAL_LABELS.get(c["filial"], c["filial"]), "alcanca": alcanca(c["filial"], conta)} for c in achados]}
 
     @router.get("/api/admin/monitoramento/excecoes")
     def listar(context: dict[str, Any] = Depends(contexto)) -> dict[str, Any]:
         robo = _tentar(service.robo)
-        liberadas = filiais_liberadas(context)
-        filiais = [FILIAL_LABELS.get(f, f) for f in robo["filiais"] if liberadas is None or f in liberadas]
-        return {"ok": True, "excecoes": _tentar(lambda: service.recentes(liberadas)), "robo": {"situacao": robo["situacao"], "erro": robo["erro"]}, "operacoes": filiais, "max_clientes": MAX_CLIENTES}
+        return {
+            "ok": True, "excecoes": _tentar(lambda: service.recentes(filiais_liberadas(context))), "max_clientes": MAX_CLIENTES,
+            "robo": {"situacao": robo["situacao"], "erro": robo["erro"], "nota": robo["nota"], "operacoes": [FILIAL_LABELS.get(f, f) for f in robo["filiais"]]},
+        }
 
     @router.post("/api/admin/monitoramento/excecoes", status_code=202)
     def criar(request: Request, nova: NovaExcecao, context: dict[str, Any] = Depends(contexto)) -> dict[str, Any]:
         pedidos = list(dict.fromkeys((exigir_filial(context, c.filial), normalize_numeric_code(c.cliente)) for c in nova.clientes))
-        filiais = sorted({filial for filial, _ in pedidos})
-        if not set(filiais) <= set(filiais_do_envio(context)):
-            raise HTTPException(status_code=409, detail="A conta do BEES One usada pelo robô não alcança a operação de um dos clientes.")
-        escopo = EscopoClientes(irrestrito=False, filiais=tuple(filiais))
+        conta = _tentar(service.robo)["filiais"]
+        fora = sorted({FILIAL_LABELS.get(f, f) for f, _ in pedidos if not alcanca(f, conta)})
+        if fora:
+            raise HTTPException(status_code=409, detail=f"A conta do BEES One usada pelo robô não tem acesso a {', '.join(fora)}. Nada foi enviado.")
         try:
             prazo = conferir_datas(nova.tipo, nova.data_entrega, nova.prazo_data, nova.prazo_hora, agora=agora())
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
-        clientes, sem_documento = [], []
-        for filial, nb in pedidos:
-            registro = _load_authorized_client(dclientes_query_service, filial=filial, cliente=nb, escopo=escopo)
-            documento = str(getattr(registro, "documento", "") or "")
-            if not documento:
-                sem_documento.append(nb)
-            clientes.append({"filial": filial, "cliente": nb, "documento": documento, "nome": str(registro.nome_fantasia or registro.razao_social or "")})
+        cadastro = _tentar(lambda: service.clientes(pedidos))
+        faltam = [nb for filial, nb in pedidos if (filial, nb) not in cadastro]
+        if faltam:
+            raise HTTPException(status_code=422, detail=f"Não achei no cadastro: NB {', '.join(faltam)}. Nada foi enviado.")
+        clientes = [cadastro[par] for par in pedidos]
+        sem_documento = [c["cliente"] for c in clientes if not c["documento"]]
         if sem_documento:
             # O mesmo NB existe em mais de uma operação: sem o CPF/CNPJ o robô poderia lançar no cliente errado.
             raise HTTPException(status_code=422, detail=f"Sem CPF ou CNPJ no cadastro: NB {', '.join(sem_documento)}. Nada foi enviado.")
@@ -145,7 +126,7 @@ def create_admin_bees_excecoes_router(
             criadas = _tentar(lambda: service.pedir(clientes, tipo=nova.tipo, data_entrega=nova.data_entrega, prazo=prazo, por=str(context.get("display_name") or context.get("username") or "painel")))
         except ExcecaoRepetida as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
-        record_security_event(request, channel="api", event_type="admin_bees_excecao", decision="allowed", reason=f"filial={','.join(filiais)};clientes={len(clientes)};tipo={nova.tipo};entrega={nova.data_entrega}")
+        record_security_event(request, channel="api", event_type="admin_bees_excecao", decision="allowed", reason=f"filial={','.join(sorted({f for f, _ in pedidos}))};clientes={len(clientes)};tipo={nova.tipo};entrega={nova.data_entrega}")
         registrar(request, context, "excecao_bees", clientes=[f"{filial}/{nb}" for filial, nb in pedidos], tipo=nova.tipo, data_entrega=nova.data_entrega.isoformat(), prazo=prazo.isoformat() if prazo else "")
         return {"ok": True, "excecoes": criadas}
 
@@ -174,7 +155,7 @@ def create_admin_bees_excecoes_router(
 
     @router.post("/api/internal/bees/excecoes/proximas")
     def proximas(pedido: PedidoRobo, _robo: None = Depends(exigir_robo)) -> dict[str, Any]:
-        return {"ok": True, "excecoes": _tentar(lambda: service.proximas(pedido.worker, pedido.centros, ligou=pedido.ligou))}
+        return {"ok": True, "excecoes": _tentar(lambda: service.proximas(pedido.worker, pedido.centros, ligou=pedido.ligou, nota=pedido.nota))}
 
     @router.post("/api/internal/bees/excecoes/travar")
     def travar(pedido: RoboTravado, _robo: None = Depends(exigir_robo)) -> dict[str, Any]:

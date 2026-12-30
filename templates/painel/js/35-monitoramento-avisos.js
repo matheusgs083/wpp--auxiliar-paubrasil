@@ -283,10 +283,15 @@
       document.querySelectorAll("[data-mon-avisos-dias]").forEach(b => b.setAttribute("aria-pressed", String(monEl("monAvisosAte").value === monAvisosDia(0) && monEl("monAvisosDe").value === monAvisosDia(Number(b.dataset.monAvisosDias) - 1))));
     }
 
+    // A operação escolhida ou, em "Todas" com um grupo, as operações do grupo.
+    function monFiliaisEscolhidas(id) {
+      const operacao = monEl(id);
+      return operacao.value || (monUi.grupo ? Array.from(operacao.options).map(o => o.value).filter(Boolean).join(",") : "");
+    }
+
     function monAvisosConsulta() {
       const params = new URLSearchParams();
-      const operacao = monEl("monAvisosFilial");
-      const filial = operacao.value || (monUi.grupo ? Array.from(operacao.options).map(o => o.value).filter(Boolean).join(",") : "");
+      const filial = monFiliaisEscolhidas("monAvisosFilial");
       Object.entries({ desde: monEl("monAvisosDe").value, ate: monEl("monAvisosAte").value, filial, tipo: monEl("monAvisosTipo").value, motivo: monEl("monAvisosMotivo").value, busca: monEl("monAvisosBusca").value.trim() })
         .forEach(([chave, valor]) => { if (valor) params.set(chave, valor); });
       return params;

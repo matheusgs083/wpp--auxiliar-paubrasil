@@ -92,8 +92,11 @@
             <form class="mon-exc" id="monExcForm" autocomplete="off">
               <fieldset>
                 <legend>Clientes</legend>
-                <label class="form-label small fw-semibold mb-1" for="monExcBusca">Adicionar cliente</label>
-                <input class="form-control mb-3" id="monExcBusca" type="search" maxlength="120" placeholder="NB, nome ou CNPJ">
+                <div class="mon-filtros">
+                  <div data-mon-grupo-caixa hidden><label class="form-label small fw-semibold mb-1" for="monExcGrupo">Grupo</label><select class="form-select" id="monExcGrupo" data-mon-grupo></select></div>
+                  <div><label class="form-label small fw-semibold mb-1" for="monExcFilial">Operação</label><select class="form-select" id="monExcFilial" data-mon-filial="todas"></select></div>
+                  <div class="mon-cresce"><label class="form-label small fw-semibold mb-1" for="monExcBusca">Adicionar cliente</label><input class="form-control" id="monExcBusca" type="search" maxlength="120" placeholder="NB, nome ou CNPJ"></div>
+                </div>
                 <div id="monExcAchados" aria-live="polite"></div>
                 <ul class="mon-exc-clientes" id="monExcClientes" aria-label="Clientes escolhidos"></ul>
               </fieldset>

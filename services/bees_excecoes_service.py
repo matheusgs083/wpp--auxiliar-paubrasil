@@ -15,7 +15,9 @@ import psycopg
 from psycopg import sql
 from psycopg.rows import dict_row
 
+from bot_api.commercial_scope import normalize_numeric_code
 from bot_api.services.bees_rotas import FUSO_LOCAL
+from bot_api.services.dclientes_query_service import _normalize_document, _normalize_search_text, _normalized_text_sql
 from bot_api.services.filial_labels import FILIAL_LABELS
 from bot_api.services.monitoramento_service import MonitoramentoIndisponivel
 
@@ -96,10 +98,45 @@ class BeesExcecoesService:
                 erro TEXT NOT NULL DEFAULT ''
             )
             """,
+            "ALTER TABLE {r} ADD COLUMN IF NOT EXISTS nota TEXT NOT NULL DEFAULT ''",
         ):
             conn.execute(sql.SQL(comando).format(**self._tabelas()))
         conn.commit()
         self._pronto = True
+
+    # ---------------------------------------------------------------- clientes
+    def buscar_clientes(self, filiais: Iterable[str], texto: str, *, limite: int) -> list[dict[str, str]]:
+        """NB exato, CPF/CNPJ ou parte do nome, numa consulta só (a busca da ficha traz pendências e demora mais)."""
+        digitos = "".join(c for c in texto if c.isdigit())
+        so_numeros = not any(c.isalpha() for c in texto)
+        parametros: dict[str, Any] = {"filiais": sorted(filiais), "limite": limite, "nome": f"%{_normalize_search_text(texto)}%", "nb": normalize_numeric_code(digitos), "documento": digitos}
+        if so_numeros and len(digitos) in (11, 14):
+            filtro = sql.SQL("REGEXP_REPLACE(COALESCE(documento, ''), '[^0-9]', '', 'g') = %(documento)s")
+        elif so_numeros and digitos:
+            filtro = sql.SQL("cod_pdv::text = %(nb)s")
+        else:
+            filtro = sql.SQL("({} LIKE %(nome)s OR {} LIKE %(nome)s)").format(_normalized_text_sql("nome_fantasia"), _normalized_text_sql("razao_social"))
+        return self._clientes(sql.SQL("filial::text = ANY(%(filiais)s) AND ") + filtro + sql.SQL(" ORDER BY nome_fantasia, filial LIMIT %(limite)s"), parametros)
+
+    def clientes(self, pares: Iterable[tuple[str, str]]) -> dict[tuple[str, str], dict[str, str]]:
+        pares = list(pares)
+        filtro = sql.SQL("filial::text = ANY(%(filiais)s) AND cod_pdv::text = ANY(%(nbs)s)")
+        achados = self._clientes(filtro, {"filiais": sorted({f for f, _ in pares}), "nbs": sorted({c for _, c in pares})})
+        return {(c["filial"], c["cliente"]): c for c in achados}
+
+    def _clientes(self, filtro: sql.Composable, parametros: Mapping[str, Any]) -> list[dict[str, str]]:
+        consulta = sql.SQL(
+            "SELECT filial::text, cod_pdv::text, COALESCE(NULLIF(nome_fantasia, ''), razao_social, ''), COALESCE(payload->>'Cidade', ''), COALESCE(NULLIF(documento, ''), payload->>'Documento', '') FROM {} WHERE "
+        ).format(self.base._t("dclientes_latest")) + filtro
+        try:
+            with self.base._connect() as conn:
+                linhas = conn.execute(consulta, parametros).fetchall()
+        except psycopg.Error as exc:
+            raise MonitoramentoIndisponivel("Cadastro de clientes indisponível no momento. Tente de novo em instantes.") from exc
+        return [
+            {"filial": normalize_numeric_code(f), "cliente": normalize_numeric_code(nb), "nome": str(nome).strip(), "cidade": str(cidade).strip(), "documento": _normalize_document(documento)}
+            for f, nb, nome, cidade, documento in linhas
+        ]
 
     # ------------------------------------------------------------------ painel
     def pedir(self, clientes: Iterable[Mapping[str, str]], *, tipo: str, data_entrega: date, prazo: datetime | None, por: str) -> list[dict[str, Any]]:
@@ -166,10 +203,11 @@ class BeesExcecoesService:
             "situacao": "ligado" if prontos else "com_erro" if vivos else "desligado",
             "filiais": sorted({f for l in base for f in l["filiais"]}),
             "erro": "" if prontos else next((l["erro"] for l in vivos), ""),
+            "nota": next((l["nota"] for l in prontos if l["nota"]), ""),
         }
 
     # -------------------------------------------------------------------- robô
-    def proximas(self, robo: str, centros: Iterable[str], *, ligou: bool = False, agora: datetime | None = None) -> list[dict[str, Any]]:
+    def proximas(self, robo: str, centros: Iterable[str], *, ligou: bool = False, nota: str = "", agora: datetime | None = None) -> list[dict[str, Any]]:
         """O robô avisa que está vivo e leva o que há para lançar nas operações da conta dele.
 
         Sem ``centros`` (ainda não entrou no BEES One) valem os da última vez.
@@ -180,12 +218,12 @@ class BeesExcecoesService:
         # Ligar de novo é o sinal de que alguém conferiu a senha: limpa a trava.
         linha = self._executar(
             """
-            INSERT INTO {r} AS atual (robo, filiais, visto_em) VALUES (%(robo)s, %(filiais)s, %(agora)s)
-            ON CONFLICT (robo) DO UPDATE SET filiais = CASE WHEN cardinality(EXCLUDED.filiais) = 0 THEN atual.filiais ELSE EXCLUDED.filiais END, visto_em = EXCLUDED.visto_em,
+            INSERT INTO {r} AS atual (robo, filiais, visto_em, nota) VALUES (%(robo)s, %(filiais)s, %(agora)s, %(nota)s)
+            ON CONFLICT (robo) DO UPDATE SET filiais = CASE WHEN cardinality(EXCLUDED.filiais) = 0 THEN atual.filiais ELSE EXCLUDED.filiais END, visto_em = EXCLUDED.visto_em, nota = EXCLUDED.nota,
                 erro = CASE WHEN %(ligou)s THEN '' ELSE atual.erro END
             RETURNING erro, filiais
             """,
-            {"robo": robo, "filiais": lista, "agora": agora, "ligou": ligou},
+            {"robo": robo, "filiais": lista, "agora": agora, "ligou": ligou, "nota": nota[:300]},
         )
         if linha[0]["erro"]:
             return []

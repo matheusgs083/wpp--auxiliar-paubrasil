@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import unittest
 from datetime import date, datetime, time
-from types import SimpleNamespace
 from typing import Any
 
 from fastapi import FastAPI, HTTPException
@@ -22,9 +21,11 @@ class FakeService:
     def __init__(self) -> None:
         self.pedidos: list[Any] = []
         self.repetida = False
+        self.conta = ["3", "4"]
+        self.documento = "91056551453"
 
     def robo(self) -> dict[str, Any]:
-        return {"situacao": "ligado", "filiais": ["3", "4"], "erro": ""}
+        return {"situacao": "ligado", "filiais": self.conta, "erro": "", "nota": ""}
 
     def recentes(self, filiais: Any) -> list[Any]:
         self.filiais = filiais
@@ -36,27 +37,30 @@ class FakeService:
         self.pedidos.append((clientes, dados))
         return []
 
+    def clientes(self, pares: Any) -> dict[Any, Any]:
+        return {par: {"filial": par[0], "cliente": par[1], "nome": "RC CHOPEIRA", "cidade": "", "documento": self.documento} for par in pares if par[1] != "404"}
+
+    def buscar_clientes(self, filiais: Any, texto: str, *, limite: int) -> list[Any]:
+        return [self.clientes([(f, texto)])[(f, texto)] for f in sorted(filiais) if f in ("1", "3", "4")]
+
     def filial_de(self, identificador: int) -> str:
         return {1: "3", 2: "4"}.get(identificador, "")
 
     def cancelar(self, identificador: int) -> bool:
         return True
 
-    def proximas(self, robo: str, centros: list[str], *, ligou: bool) -> list[Any]:
+    def proximas(self, robo: str, centros: list[str], *, ligou: bool, nota: str) -> list[Any]:
         return [{"id": 1, "robo": robo, "centros": centros, "ligou": ligou}]
 
 
-def _app(contexto: dict[str, Any] = PATOS, service: Any = None, documento: str = "91056551453") -> TestClient:
+def _app(contexto: dict[str, Any] = PATOS, service: Any = None) -> TestClient:
     def exigir(context: dict[str, Any], feature: str) -> None:
         if not context.get("is_admin") and feature not in context.get("features", ()):
             raise HTTPException(status_code=403)
 
-    def buscar(filial: str, cliente: str, **_: Any) -> list[Any]:
-        return [SimpleNamespace(filial=filial, cod_pdv=cliente, documento=documento, nome_fantasia="RC CHOPEIRA", razao_social="", cidade="")]
-
     app = FastAPI()
     app.include_router(create_admin_bees_excecoes_router(
-        service=service or FakeService(), dclientes_query_service=SimpleNamespace(search_by_registration=buscar), require_admin_panel_auth=lambda **_: contexto,
+        service=service or FakeService(), require_admin_panel_auth=lambda **_: contexto,
         require_admin_panel_feature=exigir, record_security_event=lambda *a, **k: None, worker_token="segredo", agora=lambda: AGORA,
     ))
     return TestClient(app)
@@ -80,13 +84,16 @@ class RotasTest(unittest.TestCase):
         servico = FakeService()
         self.assertEqual(_app(service=servico).post(BASE, json=NOVA).status_code, 202)
         clientes, dados = servico.pedidos[0]
-        self.assertEqual(clientes, [{"filial": "3", "cliente": "11633", "documento": "91056551453", "nome": "RC CHOPEIRA"}])
+        self.assertEqual(clientes, [{"filial": "3", "cliente": "11633", "nome": "RC CHOPEIRA", "cidade": "", "documento": "91056551453"}])
         self.assertEqual((dados["prazo"], dados["por"]), (datetime(2026, 12, 30, 17), "maria"))
 
     def test_recusas(self) -> None:
         self.assertEqual(_app().post(BASE, json={**NOVA, "clientes": [*NOVA["clientes"], {"filial": "4", "cliente": "1"}]}).status_code, 403)  # fora do acesso da pessoa
         self.assertEqual(_app().post(BASE, json={**NOVA, "clientes": [{"filial": "1", "cliente": "1"}]}).status_code, 409)  # fora da conta do robô
-        self.assertEqual(_app(documento="").post(BASE, json=NOVA).status_code, 422)
+        self.assertEqual(_app().post(BASE, json={**NOVA, "clientes": [{"filial": "3", "cliente": "404"}]}).status_code, 422)
+        servico = FakeService()
+        servico.documento = ""
+        self.assertEqual(_app(service=servico).post(BASE, json=NOVA).status_code, 422)
         self.assertEqual(_app().post(BASE, json={**NOVA, "data_entrega": "2026-12-29"}).status_code, 422)
         servico = FakeService()
         servico.repetida = True
@@ -98,15 +105,22 @@ class RotasTest(unittest.TestCase):
 
     def test_lista_so_as_operacoes_da_pessoa(self) -> None:
         servico = FakeService()
-        corpo = _app(service=servico).get(BASE).json()
-        self.assertEqual((servico.filiais, corpo["operacoes"]), ({"1", "3"}, ["Patos"]))
+        self.assertEqual((_app(service=servico).get(BASE).json()["robo"]["operacoes"][0], servico.filiais), ("Patos", {"1", "3"}))
         self.assertEqual([_app().post(f"{BASE}/{i}/cancelar").status_code for i in (1, 2, 9)], [200, 403, 404])
 
-    def test_nb_repetido_volta_um_resultado_por_operacao(self) -> None:
-        todas = {**PATOS, "filiais": ("*",)}
-        achar = lambda contexto: [(c["filial"], c["cliente"]) for c in _app(contexto).get(f"{BASE}/clientes?busca=11633").json()["clientes"]]
-        self.assertEqual(achar(todas), [("3", "11633"), ("4", "11633")])
-        self.assertEqual(achar(PATOS), [("3", "11633")])
+    def test_busca_em_todas_ou_na_operacao_escolhida(self) -> None:
+        achar = lambda extra="", contexto=PATOS: [(c["filial"], c["alcanca"]) for c in _app(contexto).get(f"{BASE}/clientes?busca=11633{extra}").json()["clientes"]]
+        self.assertEqual(achar(), [("1", False), ("3", True)])
+        self.assertEqual(achar("&filial=3"), [("3", True)])
+        self.assertEqual(achar(contexto={**PATOS, "filiais": ("*",)}), [("1", False), ("3", True), ("4", True)])
+        self.assertEqual(_app().get(f"{BASE}/clientes?busca=11633&filial=4").status_code, 403)
+
+    def test_antes_de_o_robo_entrar_ja_da_para_buscar_e_enviar(self) -> None:
+        servico = FakeService()
+        servico.conta = []
+        app = _app(service=servico)
+        self.assertTrue(all(c["alcanca"] for c in app.get(f"{BASE}/clientes?busca=11633").json()["clientes"]))
+        self.assertEqual(app.post(BASE, json=NOVA).status_code, 202)
 
     def test_robo_precisa_do_token(self) -> None:
         url, corpo = "/api/internal/bees/excecoes/proximas", {"worker": "PC", "centros": ["747530"], "ligou": True}

@@ -25,6 +25,8 @@ UNIDADE_PROMAX_POR_FILIAL = {
     "1": "0640001", "2": "0640002", "3": "2210003", "4": "2210004",
     "5": "3480005", "6": "3610006", "7": "3610007", "8": "3610008",
 }
+# Cód. CDD da Ambev (coluna PUXADA da dRevendas), para quando a dRevendas importada vier sem ela.
+CDD_POR_FILIAL = {"1": "487570", "2": "820288", "3": "747530", "4": "747548", "5": "1036580", "6": "1044303", "7": "1044591", "8": "1045180"}
 FILIAL_POR_UNIDADE_PROMAX = {unidade: filial for filial, unidade in UNIDADE_PROMAX_POR_FILIAL.items()}
 
 

@@ -315,20 +315,20 @@ def _register_admin_pedidos_routes(app: FastAPI, *, deps: dict[str, Any]) -> Non
 
 def _register_admin_bees_excecoes_routes(app: FastAPI, *, deps: dict[str, Any]) -> None:
     from bot_api.services.bees_excecoes_service import BeesExcecoesService
-    from bot_api.services.filial_labels import codigo_da_operacao
+    from bot_api.services.filial_labels import CDD_POR_FILIAL, codigo_da_operacao
     from bot_api.services.monitoramento_service import MonitoramentoService
 
     settings = deps["settings"]
     drevendas = deps.get("drevendas_import_service")
 
     def centros() -> dict[str, str]:
-        return {puxada: codigo_da_operacao(nome) for puxada, nome in drevendas.latest_labels_by_puxada().items()} if drevendas else {}
+        da_planilha = {puxada: codigo_da_operacao(nome) for puxada, nome in drevendas.latest_labels_by_puxada().items()} if drevendas else {}
+        return {**{cdd: filial for filial, cdd in CDD_POR_FILIAL.items() if filial not in da_planilha.values()}, **da_planilha}
 
     app.include_router(
         create_admin_bees_excecoes_router(
             # Só a conexão com escrita e o schema dos relatórios; a fila tem tabelas próprias.
             service=BeesExcecoesService(base=MonitoramentoService(database_url=settings.reports_database_url, schema=settings.reports_db_schema), centros=centros),
-            dclientes_query_service=deps["dclientes_query_service"],
             require_admin_panel_auth=deps["require_admin_panel_auth"],
             require_admin_panel_feature=deps["require_admin_panel_feature"],
             record_security_event=deps["record_security_event"],

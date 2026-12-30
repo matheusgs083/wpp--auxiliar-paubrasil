@@ -21,7 +21,7 @@
         const d = await req(monUrl("excecoes"));
         if (vez !== monUi.seq.excecoes) return;
         monExc.maximo = d.max_clientes;
-        monEl("monExcRobo").innerHTML = monExcRobo(d.robo, d.operacoes.length);
+        monEl("monExcRobo").innerHTML = monExcRobo(d.robo);
         alvo.innerHTML = renderMonExcFila(d.excecoes);
         // Enquanto houver algo na fila, a lista se atualiza sozinha.
         if (d.excecoes.some(e => ["fila", "enviando"].includes(e.status))) monExc.aguarda = setTimeout(() => { if (monUi.aba === "excecoes" && !document.hidden && monEl("monExcecoes").offsetParent) monCarregarExcecoes(); }, 6000);
@@ -32,11 +32,13 @@
 
     function monExcChave(c) { return `${c.filial}/${c.cliente}`; }
 
-    function monExcRobo(robo, operacoes) {
-      if (!operacoes) return `<div class="alert alert-warning">${robo.situacao === "ligado" ? "A conta do BEES One usada pelo robô não alcança as suas operações." : "O robô das exceções ainda não entrou no BEES One. Os clientes aparecem na busca quando ele entrar pela primeira vez."}</div>`;
-      if (robo.situacao === "ligado") return "";
-      const texto = robo.situacao === "com_erro" ? `O robô não conseguiu entrar no BEES One: ${robo.erro}` : "O robô das exceções está desligado. O que você enviar fica na fila até ele voltar.";
-      return `<div class="alert alert-warning">${escapeHtml(texto)}</div>`;
+    function monExcRobo(robo) {
+      const fila = "O que você enviar fica na fila até lá.";
+      const texto = robo.situacao === "com_erro" ? `O robô não conseguiu entrar no BEES One: ${robo.erro}`
+        : robo.situacao === "desligado" ? "O robô das exceções está desligado. O que você enviar fica na fila até ele voltar."
+        : robo.nota ? `O robô ainda não conseguiu entrar no BEES One: ${robo.nota} ${fila}`
+        : !robo.operacoes.length ? `O robô está entrando no BEES One. ${fila}` : "";
+      return texto ? `<div class="alert alert-warning">${escapeHtml(texto)}</div>` : "";
     }
 
     function renderMonExcFila(lista) {
@@ -72,14 +74,16 @@
       const alvo = monEl("monExcAchados");
       const busca = monEl("monExcBusca").value.trim();
       const vez = monVez("excBusca");
+      const filial = monFiliaisEscolhidas("monExcFilial");
       if (busca.length < 2) { alvo.innerHTML = ""; return; }
+      if (!alvo.querySelector("ul")) alvo.innerHTML = monCarregando("Buscando...");
       try {
-        const d = await req(`${monUrl("excecoes/clientes")}?${new URLSearchParams({ busca })}`);
+        const d = await req(`${monUrl("excecoes/clientes")}?${new URLSearchParams(filial ? { busca, filial } : { busca })}`);
         if (vez !== monUi.seq.excBusca) return;
         monExc.achados = (d.clientes || []).filter(c => !monExc.clientes.some(x => monExcChave(x) === monExcChave(c)));
         alvo.innerHTML = monExc.achados.length
           ? `<ul class="mon-exc-achados">${monExc.achados.map((c, i) => `<li><button type="button" data-mon-exc-por="${i}"><b>${escapeHtml(c.nome || "Nome não encontrado")}</b><small>NB ${escapeHtml(c.cliente)}, ${escapeHtml(c.operacao)}${c.cidade ? ` (${escapeHtml(c.cidade)})` : ""}</small></button></li>`).join("")}</ul>`
-          : '<p class="form-text">Nenhum outro cliente encontrado nas suas operações.</p>';
+          : `<p class="form-text">Nenhum outro cliente encontrado${filial ? " nesta operação" : ""}.</p>`;
       } catch (error) {
         if (vez === monUi.seq.excBusca) alvo.innerHTML = `<p class="text-danger">${escapeHtml(error.message || "Não foi possível buscar agora.")}</p>`;
       }
@@ -87,6 +91,7 @@
 
     function monExcEscolher(cliente) {
       if (!cliente) return;
+      if (!cliente.alcanca) { monExcAviso(`A conta do BEES One usada pelo robô não tem acesso a ${cliente.operacao}.`, true); return; }
       if (monExc.clientes.length >= monExc.maximo) { monExcAviso(`O limite é de ${monExc.maximo} clientes por envio.`, true); return; }
       monExc.clientes.push(cliente);
       monEl("monExcBusca").value = "";
@@ -152,7 +157,8 @@
       if (!form) return;
       monExcDatasPadrao();
       form.addEventListener("submit", monExcEnviar);
-      monEl("monExcBusca").addEventListener("input", () => { clearTimeout(monExc.busca); monExc.busca = setTimeout(monExcBuscar, 350); });
+      monEl("monExcFilial").addEventListener("change", monExcBuscar);
+      monEl("monExcBusca").addEventListener("input", () => { clearTimeout(monExc.busca); monExc.busca = setTimeout(monExcBuscar, 250); });
       // Enter escolhe quando só há um resultado; nunca envia o formulário sem querer.
       monEl("monExcBusca").addEventListener("keydown", event => {
         if (event.key !== "Enter") return;

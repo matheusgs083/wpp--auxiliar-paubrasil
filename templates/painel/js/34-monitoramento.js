@@ -105,6 +105,7 @@
       if (monUi.aba === "relacao") monPrepararRelacao();
       if (monUi.aba === "devolucoes") monMostrarDevolucoes();
       if (monUi.aba === "avisos") monCarregarAvisos();
+      if (monUi.aba === "excecoes") monExcBuscar();
       // A operação da busca mudou junto: o resultado na tela seria de fora do grupo.
       if (monEl("monClientesFilial").value !== cliente && monEl("monClientesBusca").value.trim().length >= 2) monBuscarClientes();
     }
