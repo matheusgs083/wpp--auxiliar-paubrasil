@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import logging
+import unicodedata
 from collections import Counter
 from collections.abc import Iterable, Mapping
 from datetime import date, datetime, timedelta
@@ -59,6 +60,7 @@ class MonitoramentoService:
         self.connect_timeout_seconds = max(float(connect_timeout_seconds or 3), 1.0)
         self._cache: tuple[Any, list[dict[str, Any]]] | None = None
         self._fontes: tuple[Any, list[str]] | None = None
+        self._clientes: tuple[Any, list[tuple[str, str, str, str]]] | None = None
         self._lock = Lock()
         self._bees_pronto = False
 
@@ -187,7 +189,45 @@ class MonitoramentoService:
                 self._fontes = (chave, fontes)
         return fontes
 
-    def _clientes_dos_mapas(self, chaves: list[tuple[str, str]], competencias: list[str]) -> list[tuple[str, str, str]]:
+    def localizar_cliente(self, filiais: set[str] | None, busca: str, *, hoje: date | None = None) -> list[dict[str, str]]:
+        """Em que mapa aberto está o cliente (NB ou parte do nome). Mapas parados ficam fora."""
+        hoje = hoje or date.today()
+        texto = _comparavel(busca)
+        nb = normalize_numeric_code(busca) if busca.strip().isdigit() else ""
+        if len(texto) < 3:
+            return []
+        rotas = self.bees(filiais, so_nb=True)["rotas"]
+        abertos = [(m["filial"], m["mapa"]) for m in juntar_bees(self.mapas_abertos(filiais, hoje=hoje), rotas, hoje) if m["situacao"] != "parado"]
+        achados: dict[tuple[str, str, str], str] = {}
+        for chave in abertos:
+            for codigo, dados in ((rotas.get(chave) or {}).get("clientes") or {}).items():
+                achados[(*chave, codigo)] = str(dados.get("nome") or "")
+        # O BEES pode ter a rota incompleta: o Promax completa.
+        for filial, mapa, codigo, nome in self._clientes_promax(abertos, _competencias(hoje)):
+            achados.setdefault((filial, mapa, codigo), nome)
+        escolhidos = [(chave, nome) for chave, nome in achados.items() if (chave[2] == nb if nb else texto in _comparavel(nome))]
+        # NB digitado pela metade: só vale quando nenhum bate inteiro.
+        if nb and not escolhidos:
+            escolhidos = [(chave, nome) for chave, nome in achados.items() if chave[2].startswith(nb)]
+        escolhidos = escolhidos[:30]
+        nomes = self._cadastro([(c[0], c[2]) for c, nome in escolhidos if not nome or "\ufffd" in nome])
+        return [
+            {"filial": f, "mapa": m, "cliente": c, "nome": nomes.get((f, c), {}).get("nome") or nome}
+            for (f, m, c), nome in escolhidos
+        ]
+
+    def _clientes_promax(self, chaves: list[tuple[str, str]], competencias: list[str]) -> list[tuple[str, str, str, str]]:
+        """Clientes com nome dos mapas, guardados até chegar importação nova: a busca pergunta a cada tecla."""
+        marca = (tuple(chaves), tuple(self._fontes_030237(competencias)) if chaves else ())
+        with self._lock:
+            if self._clientes and self._clientes[0] == marca:
+                return self._clientes[1]
+        linhas = self._clientes_dos_mapas(chaves, competencias)
+        with self._lock:
+            self._clientes = (marca, linhas)
+        return linhas
+
+    def _clientes_dos_mapas(self, chaves: list[tuple[str, str]], competencias: list[str]) -> list[tuple[str, str, str, str]]:
         fontes = self._fontes_030237(competencias) if chaves else []
         if not fontes:
             return []
@@ -195,7 +235,7 @@ class MonitoramentoService:
         consulta = sql.SQL(
             """
             WITH chaves (filial, mapa) AS (VALUES {pares})
-            SELECT DISTINCT k.filial, k.mapa, {cliente}
+            SELECT DISTINCT ON (1, 2, 3) k.filial, k.mapa, {cliente}, trim(COALESCE(r.payload->>'Nome', ''))
             FROM chaves k JOIN {tabela} r
               ON k.filial = NULLIF(ltrim(trim(COALESCE(r.payload->>'Filial', '')), '0'), '')
              AND k.mapa = NULLIF(ltrim(regexp_replace(COALESCE(r.payload->>'Mapa', ''), '[^0-9]', '', 'g'), '0'), '')
@@ -203,7 +243,7 @@ class MonitoramentoService:
               AND upper(trim(COALESCE(r.payload->>'Status', ''))) <> 'C'
             """
         ).format(pares=pares, tabela=self._t("liga_entrega_raw_rows"), cliente=sql.SQL("NULLIF(ltrim(regexp_replace(COALESCE(r.payload->>'Cliente', ''), '[^0-9]', '', 'g'), '0'), '')"))
-        return [(str(f), str(m), str(c)) for f, m, c in self._consultar(consulta, (*(v for par in chaves for v in par), competencias, fontes)) if c]
+        return [(str(f), str(m), str(c), str(n)) for f, m, c, n in self._consultar(consulta, (*(v for par in chaves for v in par), competencias, fontes)) if c]
 
     def relacao_do_mapa(self, filial: str, mapa: str, *, rota: Mapping[str, Any] | None = None, hoje: date | None = None) -> dict[str, Any]:
         """Notas e produtos do mapa: do BEES quando ele já trouxe as notas; senão, da 03.02.37."""
@@ -232,7 +272,7 @@ class MonitoramentoService:
                 chaves.append(chave)
             for cliente in clientes or ():
                 saida.setdefault(chave[0], {})[cliente] = chave[1]
-        for filial, mapa, cliente in self._clientes_dos_mapas(chaves, _competencias(hoje)):
+        for filial, mapa, cliente, _ in self._clientes_dos_mapas(chaves, _competencias(hoje)):
             saida.setdefault(filial, {})[cliente] = mapa
         return saida
 
@@ -426,11 +466,11 @@ class MonitoramentoService:
         """Última leitura de cada mapa e a hora da leitura por operação. Nunca derruba a tela de rotas.
 
         Clientes e notas só vêm com ``mapa``: somados, passam de dezenas de MB. ``so_nb`` traz
-        apenas os códigos dos clientes.
+        apenas os códigos e nomes dos clientes.
         """
         conteudo = "payload" if mapa else "payload - 'clientes'"
         if so_nb:
-            conteudo += " || jsonb_build_object('clientes', (SELECT jsonb_object_agg(k, '{{}}'::jsonb) FROM jsonb_object_keys(payload->'clientes') k))"
+            conteudo += " || jsonb_build_object('clientes', (SELECT jsonb_object_agg(k, jsonb_build_object('nome', v->>'nome')) FROM jsonb_each(payload->'clientes') AS e(k, v)))"
         agora = agora or datetime.now(FUSO_LOCAL)
         try:
             with self._connect() as conn:
@@ -565,6 +605,11 @@ def linhas_do_bees(rota: Mapping[str, Any] | None) -> list[dict[str, str]]:
             for item in nota["itens"] or [{"produto": "", "descricao": "", "unidade": "", "qtde": 0, "total": nota["total"]}]:
                 linhas.append({**base, "Produto": item["produto"], "Descricao": item["descricao"], "Unidade": item["unidade"], "Qtde": _texto_decimal(item["qtde"]), "Total": _texto_decimal(item["total"])})
     return linhas
+
+
+def _comparavel(texto: str) -> str:
+    sem_acento = unicodedata.normalize("NFKD", str(texto or "")).encode("ascii", "ignore").decode("ascii")
+    return " ".join(sem_acento.upper().split())
 
 
 def _texto_decimal(valor: float) -> str:

@@ -749,10 +749,13 @@
     .mon-topo { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-start; gap: .75rem; margin-bottom: .9rem; }
     .mon-atualizado { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; }
     .mon .pill { white-space: nowrap; }
-    .mon small { display: block; color: var(--ink-500); font-size: var(--fs-xs); font-weight: 500; }
-    .mon button:focus-visible, .mon summary:focus-visible { outline: 2px solid var(--brand-600); outline-offset: 2px; }
+    .mon-robo { display: inline-flex; gap: .4rem; }
+    .mon small { display: block; color: var(--ink-500); font-size: .8125rem; font-weight: 500; }
+    .mon button:focus-visible, .mon summary:focus-visible, .mon a:focus-visible { outline: 3px solid var(--brand-600); outline-offset: 2px; }
+    .mon .mon-seg button:focus-visible { outline-color: var(--ink-900); outline-offset: -5px; }
+    .mon .mon-seg button[aria-pressed="true"]:focus-visible { outline-color: #fff; }
     .mon .btn-outline-primary { --bs-btn-color: var(--brand-700); --bs-btn-border-color: var(--brand-600); --bs-btn-hover-color: #fff; --bs-btn-hover-bg: var(--pb-azul); --bs-btn-hover-border-color: var(--pb-azul); }
-    body[data-theme="dark"] .mon .btn-outline-secondary { color: var(--ink-700); border-color: var(--line-strong); }
+    .mon .btn-outline-secondary { color: var(--ink-700); border-color: var(--line-strong); }
     .mon-filtros { display: flex; flex-wrap: wrap; align-items: flex-end; gap: .75rem; margin: 1rem 0; }
     .mon-filtros > div:not(.mon-seg) { flex: 0 1 240px; min-width: 170px; }
     .mon-filtros > .mon-cresce { flex: 1 1 320px !important; }
@@ -767,6 +770,11 @@
     .mon-aparelho { margin-left: auto; color: var(--ink-500); font-size: var(--fs-sm); }
     .mon-link { padding: 0; border: 0; color: var(--brand-700); background: none; font-weight: 700; text-align: left; }
     .mon-link:hover { text-decoration: underline; }
+    .mon-filtro-rota { display: flex; flex-wrap: wrap; gap: .4rem; padding-bottom: .7rem; }
+    .mon-filtro-rota button { min-height: 36px; padding: .25rem .8rem; border: 1px solid var(--line-strong); border-radius: 999px; color: var(--ink-700); background: var(--surface); font-size: var(--fs-md); font-weight: 600; }
+    .mon-filtro-rota button[aria-pressed="true"] { border-color: #354b9c; color: #fff; background: #354b9c; }
+    .mon-cliente.is-achado { padding-inline: .7rem; background: var(--brand-100); box-shadow: inset 4px 0 0 var(--accent); }
+    .mon-cliente.is-achado small { color: var(--ink-700); }
 
     .mon-grupo { margin-bottom: 1.25rem; }
     .mon-grupo > h3, .mon-grupo > summary { margin: 0; padding: .5rem 0; font-size: var(--fs-base); font-weight: 700; }
@@ -827,19 +835,25 @@
     body[data-theme="dark"] .ficha-telefones .btn-outline-secondary { color: var(--ink-700); border-color: var(--line-strong); }
     .ficha-cabecalho .ficha-telefones { max-width: 460px; margin-top: .6rem; }
 
-    .mon-aviso { width: min(640px, calc(100vw - 1.5rem)); max-height: calc(100dvh - 2rem); margin: auto; padding: 0; border: 1px solid var(--line-strong); border-radius: 16px; color: inherit; background: var(--surface); overflow: auto; }
+    .mon-aviso { width: min(640px, calc(100vw - 1.5rem)); max-height: calc(100dvh - 2rem); margin: auto; padding: 0; border: 1px solid var(--line-strong); border-radius: 16px; color: var(--ink-900); background: var(--surface); overflow: hidden; }
+    .mon-aviso[open] { display: flex; flex-direction: column; }
     .mon-agenda { width: min(520px, calc(100vw - 1.5rem)); }
     .mon-aviso::backdrop { background: rgba(15, 20, 40, .55); }
-    .mon-aviso-cab { position: sticky; top: 0; z-index: 1; display: flex; justify-content: space-between; align-items: flex-start; gap: 1rem; padding: 1rem 1.2rem .8rem; border-bottom: 1px solid var(--line); background: var(--surface); }
+    .mon-aviso-cab { flex: none; display: flex; justify-content: space-between; align-items: flex-start; gap: 1rem; padding: 1rem 1.2rem .8rem; border-bottom: 1px solid var(--line); background: var(--surface); }
     .mon-aviso-cab h3 { margin: 0; font-size: 1.15rem; font-weight: 800; }
     .mon-aviso-cab small { color: var(--ink-500); }
-    .mon-aviso-corpo { padding: 1rem 1.2rem 1.2rem; }
+    .mon-aviso-cab .btn-close { flex: none; width: 44px; height: 44px; margin: -.6rem -.7rem 0 0; padding: 0; }
+    .mon-aviso-corpo { min-height: 0; padding: 1rem 1.2rem 1.2rem; overflow: auto; }
+    .mon-aviso-pe { flex: none; padding: .7rem 1.2rem; border-top: 1px solid var(--line); background: var(--surface); }
+    .mon-aviso-pe:empty { display: none; }
+    .mon-aviso-pe .mon-acoes { padding: 0; }
     .mon-motivos { display: flex; flex-wrap: wrap; gap: .45rem; margin-bottom: 1rem; }
     .mon-motivos legend { float: none; width: 100%; margin-bottom: .4rem; font-size: var(--fs-md); font-weight: 600; }
     .mon-motivos button { min-height: 40px; padding: .35rem .8rem; border: 1px solid var(--line-strong); border-radius: 12px; color: var(--ink-700); background: var(--surface); font-size: var(--fs-md); font-weight: 600; }
     .mon-motivos button[aria-pressed="true"] { border-color: #354b9c; color: #fff; background: #354b9c; }
     .mon-tentar { margin-bottom: 1rem; padding: .7rem .8rem; border-left: 4px solid var(--accent); background: var(--surface-soft); }
-    .mon-aviso-ok { min-height: 1.4em; margin: 0 0 .5rem; font-weight: 600; }
+    .mon-aviso-ok { margin: .4rem 0 0; font-weight: 600; }
+    .mon-aviso-ok:empty { display: none; }
     .mon-aviso-previa { display: block; width: 100%; height: auto; border: 1px solid var(--line-strong); }
     .mon-recado { position: fixed; bottom: 1.2rem; left: 50%; z-index: 1090; max-width: calc(100vw - 2rem); padding: .7rem 1.1rem; border-radius: 12px; color: #fff; background: #22316b; box-shadow: var(--shadow-md); visibility: hidden; opacity: 0; transform: translate(-50%, 8px); transition: opacity .15s, transform .15s; }
     .mon-recado.is-on { visibility: visible; opacity: 1; transform: translate(-50%, 0); }
@@ -853,17 +867,33 @@
     @media (max-width: 767.98px) {
       .mon-filtros > div:not(.mon-seg) { flex: 1 1 100% !important; }
       .mon-seg { width: 100%; }
+      /* Topo curto: a primeira rota precisa aparecer sem rolar. */
+      .mon-topo { align-items: center; gap: .5rem; margin-bottom: .6rem; }
+      .mon-subtitulo { display: none; }
+      .mon-atualizado { display: contents; }
+      .mon-atualizado .pill { order: 3; padding-inline: .55rem; font-size: .75rem; }
+      .mon-longo { display: none; }
+      .mon-topo .btn { min-height: 44px; min-width: 44px; white-space: nowrap; }
+      .mon-topo > div:first-child { flex: 1 1 auto; }
+      .mon-filtros { gap: .6rem; margin: .7rem 0; }
+      .mon-filtros-rotas { display: grid; grid-template-columns: 2fr 3fr; }
+      .mon-filtros-rotas > div:not(.mon-seg) { min-width: 0; }
+      .mon-link, .mon-visita .btn, .mon-voltar, .mon-seg button, .mon-motivos button, .mon-filtro-rota button { min-height: 44px; }
+      .mon-filtro-rota { flex-wrap: nowrap; margin-inline: -.2rem; padding: .2rem .2rem .7rem; overflow-x: auto; }
+      .mon-filtro-rota button { flex: none; }
+      .mon-aviso .mon-acoes .btn { flex: 1 1 0; padding-inline: .3rem; font-size: .9rem; white-space: nowrap; }
+      .mon-aviso .mon-acoes .btn-success { order: -1; flex-basis: 100%; }
       .mon-recado { bottom: 5.5rem; width: max-content; }
       .mon-seg button { flex: 1; }
       .mon-rota-cab { grid-template-columns: 14px 1fr auto; gap: .35rem .7rem; }
       .mon-rota-visitas { grid-column: 2 / -1; }
       .mon-rota-corpo { padding: .1rem 0 1rem; }
       .mon-aparelho { flex-basis: 100%; margin-left: 0; }
-      .mon-acoes .btn { flex: 1 1 auto; min-height: 42px; }
+      .mon-acoes .btn { flex: 1 1 auto; min-height: 44px; }
       .mon-nota { grid-template-columns: 1fr auto; }
       .mon-cobranca { grid-column: 1 / -1; }
       .mon-cobranca-linha small { flex: 1 1 100%; }
-      .mon-cobranca-linha .btn { flex: 1; min-height: 42px; }
+      .mon-cobranca-linha .btn { flex: 1; min-height: 44px; }
       .mon-dupla { grid-template-columns: 1fr; }
       .mon-folha { display: none; }
       .mon-dupla.is-aberta .mon-folha { display: block; }
@@ -871,7 +901,7 @@
       .mon-voltar { display: inline-block; }
       .mon-rol { max-height: none; }
       .ficha-telefones span { flex-basis: 100%; }
-      .ficha-telefones .btn { flex: 1; min-height: 42px; }
+      .ficha-telefones .btn { flex: 1; min-height: 44px; }
       .mon-dev, .mon-dev tbody, .mon-dev tr { display: block; min-width: 0; }
       .mon-dev thead { display: none; }
       .mon-dev tr { padding: .6rem 0; border-bottom: 1px solid var(--line); }

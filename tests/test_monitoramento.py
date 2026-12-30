@@ -231,6 +231,19 @@ class NotasDoBeesTest(unittest.TestCase):
         mapas = juntar_bees({"mapas": abertos, "conhecidos": {(m["filial"], m["mapa"]) for m in abertos}}, {("3", "99103"): self.rota}, HOJE)
         self.assertEqual({m["mapa"]: m["motorista"] for m in mapas}, {"99103": "Leonardo", "99104": "Leonardo", "99105": ""})
 
+    def test_localiza_por_nb_ou_nome_no_bees_e_no_promax(self) -> None:
+        servico = MonitoramentoService(database_url="")
+        abertos = [{"filial": "3", "mapa": "99103", "situacao": "na_rua", "motorista": "", "motorista_codigo": ""}, {"filial": "3", "mapa": "88", "situacao": "na_rua", "motorista": "", "motorista_codigo": ""}]
+        with patch.object(servico, "mapas_abertos", lambda f, hoje: {"mapas": abertos, "conhecidos": {("3", "99103"), ("3", "88")}}), patch.object(
+            servico, "bees", lambda f, so_nb: {"rotas": {("3", "99103"): self.rota}}
+        ), patch.object(servico, "_clientes_promax", lambda chaves, comp: [("3", "88", "176", "BAR DO ZÉ"), ("3", "99103", "17645", "ARENA")]), patch.object(servico, "_cadastro", lambda chaves: {}):
+            achar = lambda busca: [(c["mapa"], c["cliente"]) for c in servico.localizar_cliente(None, busca, hoje=HOJE)]
+            self.assertEqual(achar("17645"), [("99103", "17645")])
+            self.assertEqual(achar("bar do ze"), [("88", "176")])
+            self.assertEqual(achar("176"), [("88", "176")])
+            self.assertEqual(achar("1764"), [("99103", "17645")])
+            self.assertEqual(achar("nada"), [])
+
 
 class TelefonesTest(unittest.TestCase):
     def test_todos_os_numeros_e_whatsapp_so_no_celular(self) -> None:
@@ -259,6 +272,9 @@ class FakeService:
 
     def boletos_do_mapa(self, filial: str, notas: Any) -> dict[str, Any]:
         return {"1": [{"cliente": "17645", "nosso_numero": "55", "vencimento": "", "valor": 1.0}]}
+
+    def localizar_cliente(self, filiais: Any, busca: str, *, hoje: date) -> list[dict[str, str]]:
+        return [{"filial": f, "mapa": "1", "cliente": "17645", "nome": busca} for f in ("3", "4") if filiais is None or f in filiais]
 
     def gravar_bees(self, filial: str, dia: date, rotas: Any, lido_em: datetime) -> int:
         self.gravado = (filial, dia, rotas, lido_em)
@@ -330,6 +346,11 @@ class RotasHttpTest(unittest.TestCase):
         self.assertNotIn("clientes", mapa["bees"])
         clientes = app.get(f"{BASE}/mapas/3/99103").json()["clientes"]
         self.assertEqual([(c["cliente"], len(c["notas"])) for c in clientes], [("17645", 1), ("15369", 0)])
+
+    def test_localizar_so_nas_operacoes_da_pessoa(self) -> None:
+        app = _app(PATOS)
+        self.assertEqual([c["filial"] for c in app.get(f"{BASE}/localizar?busca=arena").json()["clientes"]], ["3"])
+        self.assertEqual(app.get(f"{BASE}/localizar?busca=ab").status_code, 422)
 
     def test_cobrancas_uma_consulta_por_mapa_e_com_cache(self) -> None:
         payip = FakePayip()

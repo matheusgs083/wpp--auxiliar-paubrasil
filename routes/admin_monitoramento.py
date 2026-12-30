@@ -139,6 +139,10 @@ def create_admin_monitoramento_router(
             "bees": {"leituras": bees["leituras"], "falha": bees["falha"], "robo": estado_do_robo(), "pode_agendar": bool(context.get("is_admin"))},
         }
 
+    @router.get("/api/admin/monitoramento/localizar")
+    def localizar(busca: str = Query(min_length=3, max_length=80), context: dict[str, Any] = Depends(contexto)) -> dict[str, Any]:
+        return {"ok": True, "clientes": tentar(lambda: service.localizar_cliente(filiais_liberadas(context), busca, hoje=hoje()))}
+
     @router.get("/api/admin/monitoramento/mapas/{filial}/{mapa}")
     def detalhe(filial: str, mapa: str, context: dict[str, Any] = Depends(contexto)) -> dict[str, Any]:
         codigo, numero, rota, relacao = abrir_mapa(context, filial, mapa)

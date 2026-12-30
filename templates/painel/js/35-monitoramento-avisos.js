@@ -2,7 +2,7 @@
     // Quem envia é a pessoa. O painel registra o aviso para a equipe não mandar repetido.
     const MON_AVISO_CHAMAR = "monitoramento-aviso-chamar";
     const MON_AVISO_TITULO = { problema: "Problema na entrega", devolucao: "Devolução" };
-    const monAviso = { aberto: null, gravado: "" };
+    const monAviso = { aberto: null, gravado: "", rascunhos: {} };
 
     function monAvisoEtiqueta(aviso) {
       if (!aviso) return "";
@@ -15,7 +15,8 @@
       const c = monUi.detalhes[`${filial}/${mapa}`]?.detalhe?.clientes.find(x => x.cliente === cliente);
       const caixa = monEl("monAviso");
       if (!m || !c || !caixa) return;
-      const a = { chave, m, c, ficha: null, motivos: null, erro: "", tipo: "problema", motivo: "", detalhe: "", notas: new Set(c.notas.map(n => n.nota)) };
+      const a = { chave, m, c, ficha: null, motivos: null, erro: "", tipo: "problema", motivo: "", detalhe: "", notas: new Set(c.notas.map(n => n.nota)), copiado: false, ...monAviso.rascunhos[chave] };
+      a.recuperado = Boolean(monAviso.rascunhos[chave]);
       monAviso.aberto = a;
       monAviso.gravado = "";
       renderMonAviso();
@@ -40,11 +41,13 @@
       if (!a) return;
       monEl("monAvisoTitulo").textContent = monAvisoNome(a);
       monEl("monAvisoSub").textContent = `NB ${a.c.cliente}, mapa ${a.m.mapa}, ${monMotorista(a.m)}`;
+      const pe = monEl("monAvisoPe");
+      pe.innerHTML = a.erro || !a.ficha ? "" : monAvisoPe(a);
       if (a.erro) { corpo.innerHTML = monErro(a.erro, `aviso:${a.chave}`); return; }
       if (!a.ficha) { corpo.innerHTML = monCarregando("Buscando os dados do cliente..."); return; }
       const anterior = a.c.aviso;
       const notas = a.c.notas;
-      corpo.innerHTML = `${anterior ? `<div class="alert alert-warning py-2" role="status">Já avisado ${escapeHtml(monQuando(anterior.em))}${anterior.por ? ` por ${escapeHtml(anterior.por)}` : ""}: ${escapeHtml(anterior.motivo)}.</div>` : ""}
+      corpo.innerHTML = `${a.recuperado ? '<p class="mon-sem mb-2" role="status">Continuando o aviso que você não terminou.</p>' : ""}${anterior ? `<div class="alert alert-warning py-2" role="status">Já avisado ${escapeHtml(monQuando(anterior.em))}${anterior.por ? ` por ${escapeHtml(anterior.por)}` : ""}: ${escapeHtml(anterior.motivo)}.</div>` : ""}
         <div class="mon-seg mb-3" role="group" aria-label="Tipo do aviso">${Object.entries(MON_AVISO_TITULO).map(([id, nome]) => `<button type="button" data-mon-aviso-tipo="${id}" aria-pressed="${a.tipo === id}">${nome}</button>`).join("")}</div>
         <fieldset class="mon-motivos"><legend>Motivo</legend>${a.motivos[a.tipo].map(motivo => `<button type="button" data-mon-aviso-motivo="${escapeHtml(motivo)}" aria-pressed="${a.motivo === motivo}">${escapeHtml(motivo)}</button>`).join("")}</fieldset>
         ${a.motivo.includes("contato") || a.motivo.includes("Número") ? `<div class="mon-tentar"><b>Antes de avisar, tente os números do cadastro</b>${fichaTelefones(a.ficha)}</div>` : ""}
@@ -64,11 +67,14 @@
     function monAvisoPronto(a) { return Boolean(a.motivo && (a.motivo !== "Outro" || a.detalhe.trim())); }
 
     function monAvisoSaida(a) {
+      return monAvisoPronto(a) ? '<canvas class="mon-aviso-previa" id="monAvisoPrevia" role="img" aria-label="Prévia da imagem que vai para o grupo"></canvas>' : "";
+    }
+
+    function monAvisoPe(a) {
       if (!monAvisoPronto(a)) return `<p class="mon-sem mb-0">${a.motivo ? "Escreva o detalhe para montar a mensagem." : "Escolha o motivo para montar a mensagem."}</p>`;
       const celular = Boolean(navigator.canShare && navigator.maxTouchPoints > 0 && navigator.canShare({ files: [new File([""], "a.png", { type: "image/png" })] }));
       return `<div class="mon-acoes"><button class="btn btn-primary" type="button" data-mon-aviso-enviar="texto"><i class="bi bi-clipboard me-1" aria-hidden="true"></i>Copiar texto</button><button class="btn btn-outline-secondary" type="button" data-mon-aviso-enviar="imagem"><i class="bi bi-image me-1" aria-hidden="true"></i>Copiar imagem</button>${celular ? '<button class="btn btn-success" type="button" data-mon-aviso-enviar="compartilhar"><i class="bi bi-whatsapp me-1" aria-hidden="true"></i>Enviar os dois no WhatsApp</button>' : ""}</div>
-        <p class="mon-aviso-ok" id="monAvisoOk" role="status" aria-live="polite"></p>
-        <canvas class="mon-aviso-previa" id="monAvisoPrevia" role="img" aria-label="Imagem que vai para o grupo"></canvas>`;
+        <p class="mon-aviso-ok" id="monAvisoOk" role="status" aria-live="polite"></p>`;
     }
 
     function monAvisoDados(a) {
@@ -152,7 +158,7 @@
       const a = monAviso.aberto;
       if (!a?.ficha) return;
       const ligado = Boolean(monEl("monAvisoPrevia"));
-      if (ligado !== monAvisoPronto(a)) monEl("monAvisoSaida").innerHTML = monAvisoSaida(a);
+      if (ligado !== monAvisoPronto(a)) { monEl("monAvisoSaida").innerHTML = monAvisoSaida(a); monEl("monAvisoPe").innerHTML = monAvisoPe(a); }
       monAvisoDesenhar();
     }
 
@@ -187,6 +193,7 @@
           dizer("Este navegador não copia imagem. Baixei o arquivo para você anexar.");
         }
       }
+      a.copiado = true;
       // Imagem e texto do mesmo aviso contam uma vez só.
       const marca = JSON.stringify([a.chave, a.tipo, a.motivo, a.detalhe.trim(), d.notas]);
       if (monAviso.gravado === marca) return;
@@ -211,11 +218,13 @@
         const achar = seletor => event.target.closest(seletor);
         const a = monAviso.aberto;
         let el;
+        // Clique fora não descarta o que a pessoa já escreveu.
+        if (event.target === caixa && a?.detalhe.trim() && !a.copiado) return;
         if (event.target === caixa || achar("[data-mon-aviso-fechar]")) { caixa.close(); return; }
         if (!a) return;
         if ((el = achar("[data-mon-repetir]"))) monAbrirAviso(a.chave);
-        else if ((el = achar("[data-mon-aviso-tipo]"))) { a.tipo = el.dataset.monAvisoTipo; if (!a.motivos[a.tipo].includes(a.motivo)) a.motivo = ""; renderMonAviso(); caixa.querySelector(`[data-mon-aviso-tipo="${a.tipo}"]`).focus(); }
-        else if ((el = achar("[data-mon-aviso-motivo]"))) { a.motivo = el.dataset.monAvisoMotivo; renderMonAviso(); caixa.querySelector('[data-mon-aviso-motivo][aria-pressed="true"]').focus(); }
+        else if ((el = achar("[data-mon-aviso-tipo]"))) { a.copiado = false; a.tipo = el.dataset.monAvisoTipo; if (!a.motivos[a.tipo].includes(a.motivo)) a.motivo = ""; renderMonAviso(); caixa.querySelector(`[data-mon-aviso-tipo="${a.tipo}"]`).focus(); }
+        else if ((el = achar("[data-mon-aviso-motivo]"))) { a.copiado = false; a.motivo = el.dataset.monAvisoMotivo; renderMonAviso(); caixa.querySelector('[data-mon-aviso-motivo][aria-pressed="true"]').focus(); }
         else if ((el = achar("[data-mon-aviso-nota]"))) {
           const nota = el.dataset.monAvisoNota;
           if (!a.notas.has(nota)) a.notas.add(nota); else if (a.notas.size > 1) a.notas.delete(nota);
@@ -226,8 +235,14 @@
       });
       caixa.addEventListener("input", event => {
         const a = monAviso.aberto;
-        if (event.target.id === "monAvisoDetalhe" && a) { a.detalhe = event.target.value; monAvisoRefazerSaida(); }
+        if (event.target.id === "monAvisoDetalhe" && a) { a.copiado = false; a.detalhe = event.target.value; monAvisoRefazerSaida(); }
         if (event.target.id === "monAvisoChamar") { try { localStorage.setItem(MON_AVISO_CHAMAR, event.target.value); } catch (_) { /* sem armazenamento: vale só agora */ } }
       });
-      caixa.addEventListener("close", () => { monAviso.aberto = null; });
+      caixa.addEventListener("close", () => {
+        const a = monAviso.aberto;
+        monAviso.aberto = null;
+        if (!a) return;
+        if (!a.copiado && (a.motivo || a.detalhe.trim())) monAviso.rascunhos[a.chave] = { tipo: a.tipo, motivo: a.motivo, detalhe: a.detalhe, notas: a.notas };
+        else delete monAviso.rascunhos[a.chave];
+      });
     }

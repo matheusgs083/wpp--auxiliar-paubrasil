@@ -3,23 +3,23 @@
           <div class="mon-topo">
             <div>
               <h2 class="h5 fw-bold mb-1">Monitoramento</h2>
-              <div class="form-text m-0">Mapas que ainda não tiveram o fechamento financeiro.</div>
+              <div class="form-text m-0 mon-subtitulo">Mapas que ainda não tiveram o fechamento financeiro.</div>
             </div>
             <div class="mon-atualizado" id="monAtualizado" role="status" aria-live="polite"></div>
           </div>
-          <div id="monBeesErro"></div>
           <div class="pedido-subtabs mon-subabas" role="tablist" aria-label="Telas do monitoramento">
             <button class="pedido-subtab is-active" type="button" role="tab" id="monRotasTab" data-mon-aba="rotas" aria-selected="true" aria-controls="monRotas"><i class="bi bi-truck me-1" aria-hidden="true"></i>Rotas</button>
-            <button class="pedido-subtab" type="button" role="tab" id="monRelacaoTab" data-mon-aba="relacao" aria-selected="false" aria-controls="monRelacao"><i class="bi bi-list-check me-1" aria-hidden="true"></i>Relação de produtos</button>
-            <button class="pedido-subtab" type="button" role="tab" id="monDevolucoesTab" data-mon-aba="devolucoes" aria-selected="false" aria-controls="monDevolucoes"><i class="bi bi-arrow-return-left me-1" aria-hidden="true"></i>Devoluções seguidas</button>
-            <button class="pedido-subtab" type="button" role="tab" id="monClientesTab" data-mon-aba="clientes" aria-selected="false" aria-controls="monClientes"><i class="bi bi-person-vcard me-1" aria-hidden="true"></i>Clientes</button>
+            <button class="pedido-subtab" type="button" role="tab" id="monRelacaoTab" tabindex="-1" data-mon-aba="relacao" aria-selected="false" aria-controls="monRelacao"><i class="bi bi-list-check me-1" aria-hidden="true"></i>Relação de produtos</button>
+            <button class="pedido-subtab" type="button" role="tab" id="monDevolucoesTab" tabindex="-1" data-mon-aba="devolucoes" aria-selected="false" aria-controls="monDevolucoes"><i class="bi bi-arrow-return-left me-1" aria-hidden="true"></i>Devoluções seguidas</button>
+            <button class="pedido-subtab" type="button" role="tab" id="monClientesTab" tabindex="-1" data-mon-aba="clientes" aria-selected="false" aria-controls="monClientes"><i class="bi bi-person-vcard me-1" aria-hidden="true"></i>Clientes</button>
           </div>
 
           <div id="monRotas" role="tabpanel" aria-labelledby="monRotasTab">
-            <div class="mon-filtros">
+            <div class="mon-filtros mon-filtros-rotas">
               <div><label class="form-label small fw-semibold mb-1" for="monRotasFilial">Operação</label><select class="form-select" id="monRotasFilial" data-mon-filial="todas"></select></div>
-              <div class="mon-cresce"><label class="form-label small fw-semibold mb-1" for="monRotasBusca">Buscar rota</label><input class="form-control" id="monRotasBusca" type="search" placeholder="Mapa, motorista ou placa" autocomplete="off"></div>
+              <div class="mon-cresce"><label class="form-label small fw-semibold mb-1" for="monRotasBusca">Buscar cliente ou rota</label><input class="form-control" id="monRotasBusca" type="search" placeholder="NB, cliente, mapa, motorista ou placa" autocomplete="off"></div>
             </div>
+            <div id="monBeesErro"></div>
             <div id="monRotasAviso"></div>
             <div id="monRotasLista" aria-live="polite"></div>
           </div>
@@ -63,7 +63,7 @@
             <div id="monClientesLista" aria-live="polite"><p class="form-text">Digite o NB ou parte do nome do cliente.</p></div>
           </div>
         </section>
-        <dialog class="mon-aviso mon-agenda" id="monAgenda" aria-labelledby="monAgendaTitulo">
+        <dialog class="mon mon-aviso mon-agenda" id="monAgenda" aria-labelledby="monAgendaTitulo">
           <header class="mon-aviso-cab"><div><h3 id="monAgendaTitulo">Leitura do BEES</h3><small>Roda no PC do worker, fora da fila do Promax.</small></div><button class="btn-close" type="button" data-mon-agenda-fechar aria-label="Fechar"></button></header>
           <form class="mon-aviso-corpo" id="monAgendaForm">
             <label class="form-check form-switch mb-3"><input class="form-check-input" type="checkbox" id="monAgendaLigado"> Ler sozinho durante o dia</label>
@@ -76,9 +76,10 @@
             <button class="btn btn-primary mt-3" type="submit">Salvar agenda</button>
           </form>
         </dialog>
-        <dialog class="mon-aviso" id="monAviso" aria-labelledby="monAvisoTitulo">
+        <dialog class="mon mon-aviso" id="monAviso" aria-labelledby="monAvisoTitulo">
           <header class="mon-aviso-cab"><div><h3 id="monAvisoTitulo"></h3><small id="monAvisoSub"></small></div><button class="btn-close" type="button" data-mon-aviso-fechar aria-label="Fechar"></button></header>
           <div class="mon-aviso-corpo" id="monAvisoCorpo"></div>
+          <footer class="mon-aviso-pe" id="monAvisoPe"></footer>
         </dialog>
         <div class="mon-recado" id="monRecado" role="status" aria-live="polite"></div>
       </div>
