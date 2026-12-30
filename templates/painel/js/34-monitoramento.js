@@ -152,7 +152,7 @@
 
     // ---------------------------------------------------------------- rotas
     function monChave(m) { return `${m.filial}/${m.mapa}`; }
-    function monMotorista(m) { return m.motorista || (m.motorista_codigo ? `Motorista ${m.motorista_codigo}` : "Sem motorista"); }
+    function monMotorista(m) { return m.motorista || (m.motorista_codigo ? `Código ${m.motorista_codigo}, sem cadastro` : "Sem motorista"); }
 
     function renderMonRotas() {
       const alvo = monEl("monRotasLista");

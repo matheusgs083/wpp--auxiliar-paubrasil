@@ -221,9 +221,15 @@ class NotasDoBeesTest(unittest.TestCase):
     def test_bees_nao_reabre_mapa_fechado_e_so_adianta_a_situacao(self) -> None:
         chave = {("3", "99103")}
         self.assertEqual(self._juntar(chave, []), [])
-        aberto = {"filial": "3", "mapa": "99103", "situacao": "nao_saiu"}
+        aberto = {"filial": "3", "mapa": "99103", "situacao": "nao_saiu", "motorista": "", "motorista_codigo": "7001"}
         self.assertEqual(self._juntar(chave, [aberto]), [("99103", "na_rua")])
         self.assertEqual(self._juntar(chave, [{**aberto, "situacao": "falta_fechar"}]), [("99103", "falta_fechar")])
+
+    def test_nome_do_bees_vale_para_os_outros_mapas_do_mesmo_codigo(self) -> None:
+        base = {"filial": "3", "situacao": "nao_saiu", "motorista": "", "motorista_codigo": "7001"}
+        abertos = [{**base, "mapa": "99103"}, {**base, "mapa": "99104"}, {**base, "mapa": "99105", "filial": "4"}]
+        mapas = juntar_bees({"mapas": abertos, "conhecidos": {(m["filial"], m["mapa"]) for m in abertos}}, {("3", "99103"): self.rota}, HOJE)
+        self.assertEqual({m["mapa"]: m["motorista"] for m in mapas}, {"99103": "Leonardo", "99104": "Leonardo", "99105": ""})
 
 
 class TelefonesTest(unittest.TestCase):
@@ -238,7 +244,7 @@ class FakeService:
         self.gravado: Any = None
 
     def mapas_abertos(self, filiais: Any, *, hoje: date) -> dict[str, Any]:
-        mapas = [{"filial": "3", "mapa": "99103", "motorista": "", "situacao": "na_rua"}, {"filial": "4", "mapa": "7", "motorista": "", "situacao": "na_rua"}]
+        mapas = [{"filial": "3", "mapa": "99103", "motorista": "", "motorista_codigo": "", "situacao": "na_rua"}, {"filial": "4", "mapa": "7", "motorista": "", "motorista_codigo": "", "situacao": "na_rua"}]
         return {"mapas": [m for m in mapas if filiais is None or m["filial"] in filiais], "atualizado_em": "", "sem_importacao": False, "conhecidos": {(m["filial"], m["mapa"]) for m in mapas}}
 
     def bees(self, filiais: Any, *, mapa: str | None = None) -> dict[str, Any]:

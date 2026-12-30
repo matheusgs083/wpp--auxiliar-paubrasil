@@ -111,17 +111,27 @@ class MonitoramentoService:
         return mapas, _ultima_marca(marcas)
 
     def _motoristas(self, chaves: set[tuple[str, str]]) -> dict[tuple[str, str], str]:
-        """Nome do motorista pela lista do Promax (01.20.01.47). Sem a lista, a tela mostra o código."""
+        """Nome do motorista pela base de colaboradores.
+
+        Primeiro a lista de motoristas do Promax (01.20.01.47); depois o cadastro, que guarda
+        também quem saiu da lista ou é ajudante. Sem nada, a tela mostra o código.
+        """
         if not chaves:
             return {}
-        try:
-            linhas = self._consultar(
-                sql.SQL("SELECT filial, codigo, nome FROM {} WHERE upper(tipo) LIKE 'MOTORISTA%%' AND ltrim(codigo, '0') = ANY(%s)").format(self._t("colaboradores_promax")),
-                (sorted({codigo for _, codigo in chaves}),),
-            )
-        except MonitoramentoIndisponivel:
-            return {}
-        return {(normalize_numeric_code(f), normalize_numeric_code(c)): str(nome or "").strip() for f, c, nome in linhas}
+        codigos = sorted({codigo for _, codigo in chaves})
+        fontes = (
+            ("colaboradores_promax", "SELECT filial, codigo, nome FROM {} WHERE upper(tipo) LIKE 'MOTORISTA%%' AND ltrim(codigo, '0') = ANY(%s)"),
+            ("colaboradores", "SELECT filial, codigo_promax, nome FROM {} WHERE ltrim(codigo_promax, '0') = ANY(%s) ORDER BY ativo DESC, upper(funcao) LIKE 'MOTORISTA%%' DESC, id DESC"),
+        )
+        nomes: dict[tuple[str, str], str] = {}
+        for tabela, consulta in fontes:
+            try:
+                linhas = self._consultar(sql.SQL(consulta).format(self._t(tabela)), (codigos,))
+            except MonitoramentoIndisponivel:
+                continue
+            for filial, codigo, nome in linhas:
+                nomes.setdefault((normalize_numeric_code(filial), normalize_numeric_code(codigo)), str(nome or "").strip())
+        return nomes
 
     # -------------------------------------------------------------- notas do mapa
     def linhas_do_mapa(self, filial: str, mapa: str, *, hoje: date | None = None) -> list[dict[str, Any]]:
@@ -527,6 +537,13 @@ def juntar_bees(abertos: Mapping[str, Any], rotas: Mapping[tuple[str, str], Mapp
                 "fechamento_fisico": "", "situacao": situacao, "situacao_texto": SITUACOES[situacao], "so_bees": True,
             }
         )
+    # O BEES tem o nome de quem dirige. Num mapa ele ensina o nome do código, que vale para os outros mapas da operação.
+    ensinados = {}
+    for item in mapas:
+        nome = str((rotas.get((item["filial"], item["mapa"])) or {}).get("motorista") or "")
+        if nome and item["motorista_codigo"]:
+            ensinados[(item["filial"], item["motorista_codigo"])] = nome
+    mapas = [{**m, "motorista": m["motorista"] or ensinados.get((m["filial"], m["motorista_codigo"]), "")} for m in mapas]
     mapas.sort(key=lambda m: (ORDEM[m["situacao"]], int(m["filial"] or 0), -int(m["mapa"])))
     return mapas
 
