@@ -3,6 +3,7 @@ import tempfile
 import unittest
 from decimal import Decimal
 from pathlib import Path
+from unittest.mock import patch
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -14,6 +15,8 @@ from bot_api.services.critica_operacao_import_service import (
     CriticaOperacaoImportService,
     _build_critica_operacao_rows_from_mapping_rows,
     _load_critica_operacao_rows,
+    _Tabela,
+    leitura_compartilhada,
 )
 
 
@@ -195,6 +198,20 @@ class CriticaOperacaoImportServiceTests(unittest.TestCase):
 
         self.assertNotIn("Preco abaixo do minimo", rows[0].critica_text)
         self.assertIn("Preco abaixo do minimo informado (100,00)", rows[1].critica_text)
+
+    def test_arquivo_e_lido_uma_vez_para_todas_as_operacoes(self) -> None:
+        cabecalho = "Cód. unidade entrega;Desc. unidade entrega;Número pedido;Cód. cliente;Cód. setor;Cód. produto;Peso item"
+        with tempfile.TemporaryDirectory() as pasta:
+            copias = [Path(pasta) / nome for nome in ("a.csv", "b.csv")]
+            for copia in copias:
+                copia.write_text(f"{cabecalho}\n;Patos;1;10;101;7;1\n;Sume;2;20;102;7;1\n", encoding="utf-8")
+            with patch("bot_api.services.critica_operacao_import_service._Tabela", wraps=_Tabela) as leituras:
+                with leitura_compartilhada():
+                    pedidos = [[r.pedido for r in _load_critica_operacao_rows(c, expected_filial=f)] for c in copias for f in ("3", "4")]
+                self.assertEqual(leituras.call_count, 1)
+                copias[0].write_text(f"{cabecalho}\n;Patos;9;10;101;7;1\n", encoding="utf-8")
+                self.assertEqual([r.pedido for r in _load_critica_operacao_rows(copias[0], expected_filial="3")], ["9"])
+        self.assertEqual(pedidos, [["1"], ["2"]] * 2)
 
     def test_validate_source_rejects_file_from_another_operation(self) -> None:
         csv_content = "\n".join(

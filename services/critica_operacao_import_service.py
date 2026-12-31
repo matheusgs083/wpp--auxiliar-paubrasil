@@ -1,9 +1,13 @@
 from __future__ import annotations
 
 import csv
+import hashlib
 import io
 import logging
 import unicodedata
+from collections.abc import Iterable, Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import asdict, dataclass
 from datetime import date, datetime
 from decimal import Decimal
@@ -23,10 +27,8 @@ from bot_api.services.critica_rn_import_service import (
     _normalize_schema,
     _parse_decimal_value,
     _price_reference_cte,
-    _read_text_with_fallback,
     _relation_exists,
     _row_to_payload,
-    _sha256,
 )
 from bot_api.services.import_publication import (
     activate_import_batch,
@@ -217,6 +219,10 @@ class CriticaOperacaoImportService:
             raise ValueError("expected_filial obrigatoria para a critica por operacao.")
 
     def validate_source(self, source_path: Path) -> CriticaOperacaoValidationResult:
+        return self._validar(source_path)[0]
+
+    def _validar(self, source_path: Path) -> tuple[CriticaOperacaoValidationResult, list[CriticaOperacaoRow]]:
+        """O resultado da validação e as linhas já lidas, para ninguém precisar ler o arquivo de novo."""
         path = source_path.expanduser().resolve()
         errors: list[str] = []
         warnings_list: list[str] = []
@@ -251,21 +257,22 @@ class CriticaOperacaoImportService:
             warning_count=len(warnings_list),
             sample_errors=errors[:10],
             sample_warnings=warnings_list[:10],
-        )
+        ), rows
 
     def summarize_source(self, source_path: Path) -> CriticaOperacaoImportSummary:
-        validation = self.validate_source(source_path)
+        return self._resumir(source_path, self.validate_source(source_path))
+
+    @staticmethod
+    def _resumir(source_path: Path, validation: CriticaOperacaoValidationResult) -> CriticaOperacaoImportSummary:
         validation.ensure_valid()
-        rows = _load_critica_operacao_rows(source_path.expanduser().resolve(), expected_filial=self.expected_filial)
-        stats = _summary_stats(rows)
         return CriticaOperacaoImportSummary(
             source_path=str(source_path),
-            rows=len(rows),
-            unique_pedidos=stats["unique_pedidos"],
-            unique_unb_setores=stats["unique_unb_setores"],
-            unique_produtos=stats["unique_produtos"],
-            duplicate_pedido_produto_keys=stats["duplicate_pedido_produto_keys"],
-            rows_with_critica=stats["rows_with_critica"],
+            rows=validation.total_rows,
+            unique_pedidos=validation.unique_pedidos,
+            unique_unb_setores=validation.unique_unb_setores,
+            unique_produtos=validation.unique_produtos,
+            duplicate_pedido_produto_keys=validation.duplicate_pedido_produto_keys,
+            rows_with_critica=validation.rows_with_critica,
         )
 
     def import_source(self, source_path: Path, reference_date: date | None = None) -> dict[str, Any]:
@@ -273,18 +280,15 @@ class CriticaOperacaoImportService:
             raise RuntimeError("REPORTS_DATABASE_URL nao configurada.")
 
         path = source_path.expanduser().resolve()
-        validation = self.validate_source(path)
-        validation.ensure_valid()
-        summary = self.summarize_source(path)
-        rows = _load_critica_operacao_rows(path, expected_filial=self.expected_filial)
+        validation, rows = self._validar(path)
+        summary = self._resumir(path, validation)
         batch_date = reference_date or datetime.fromtimestamp(path.stat().st_mtime).date()
-        source_hash = _sha256(path)
+        source_hash = _ler_arquivo(path).sha256
 
         with self._connect() as conn:
             self._ensure_schema(conn)
             batch_id = self._insert_batch(conn, str(path), batch_date, source_hash, len(rows))
             self._insert_snapshot_rows(conn, rows, batch_id, batch_date)
-            self._hydrate_scope_columns(conn, batch_id)
             activate_import_batch(conn, self.schema, self.dataset_name, batch_id)
             self._create_latest_view(conn)
             prune_import_batches(conn, self.schema, self.dataset_name, keep_last=3)
@@ -450,9 +454,10 @@ class CriticaOperacaoImportService:
         batch_id: int,
         batch_date: date,
     ) -> None:
+        escopos = self._escopos_dos_setores(conn, {row.filial_setor_key for row in rows})
         query = sql.SQL(
             """
-            INSERT INTO {}.critica_operacao_snapshot (
+            COPY {}.critica_operacao_snapshot (
                 batch_id,
                 row_number,
                 filial,
@@ -463,6 +468,8 @@ class CriticaOperacaoImportService:
                 nome_pdv,
                 setor,
                 filial_setor_key,
+                filial_gv_key,
+                filial_dc_key,
                 status_pedido,
                 total_pedido,
                 total_cliente,
@@ -481,13 +488,12 @@ class CriticaOperacaoImportService:
                 te_codigo,
                 payload
             )
-            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+            FROM STDIN
             """
         ).format(sql.Identifier(self.schema))
-        payload_batch: list[tuple[Any, ...]] = []
-        with conn.cursor() as cur:
+        with conn.cursor() as cur, cur.copy(query) as copia:
             for row_number, row in enumerate(rows, start=1):
-                payload_batch.append(
+                copia.write_row(
                     (
                         batch_id,
                         row_number,
@@ -499,6 +505,7 @@ class CriticaOperacaoImportService:
                         row.nome_pdv,
                         row.setor,
                         row.filial_setor_key,
+                        *escopos.get(row.filial_setor_key, ("", "")),
                         row.status_pedido,
                         row.total_pedido,
                         row.total_cliente,
@@ -518,11 +525,17 @@ class CriticaOperacaoImportService:
                         Jsonb(row.payload),
                     )
                 )
-                if len(payload_batch) >= 500:
-                    cur.executemany(query, payload_batch)
-                    payload_batch.clear()
-            if payload_batch:
-                cur.executemany(query, payload_batch)
+
+    def _escopos_dos_setores(self, conn: psycopg.Connection[Any], setores: set[str]) -> dict[str, tuple[str, str]]:
+        """GV e DC de cada setor, para a linha já entrar pronta em vez de ser regravada depois."""
+        if not setores or not _relation_exists(conn, self.schema, "dsetores_latest"):
+            return {}
+        query = sql.SQL(
+            "SELECT filial_setor_key, COALESCE(filial_gv_key, ''), COALESCE(filial_dc_key, '') FROM {}.dsetores_latest WHERE filial_setor_key = ANY(%s)"
+        ).format(sql.Identifier(self.schema))
+        with conn.cursor() as cur:
+            cur.execute(query, (sorted(setores),))
+            return {str(setor): (str(gv), str(dc)) for setor, gv, dc in cur.fetchall()}
 
     def _hydrate_scope_columns(self, conn: psycopg.Connection[Any], batch_id: int) -> None:
         if not _relation_exists(conn, self.schema, "dsetores_latest"):
@@ -536,6 +549,7 @@ class CriticaOperacaoImportService:
             FROM {schema}.dsetores_latest AS ds
             WHERE c.batch_id = %s
               AND ds.filial_setor_key = c.filial_setor_key
+              AND (c.filial_gv_key, c.filial_dc_key) IS DISTINCT FROM (COALESCE(ds.filial_gv_key, ''), COALESCE(ds.filial_dc_key, ''))
             """
         ).format(schema=sql.Identifier(self.schema))
         with conn.cursor() as cur:
@@ -663,38 +677,136 @@ class CriticaOperacaoImportService:
         return psycopg.connect(self.database_url, connect_timeout=self.connect_timeout_seconds)
 
 
+class _Tabela:
+    """O CSV lido com um separador. As linhas do relatório de pedidos ficam separadas por operação."""
+
+    def __init__(self, text: str, delimiter: str) -> None:
+        reader = csv.reader(io.StringIO(text), delimiter=delimiter)
+        self.headers = [str(header or "").strip() for header in next((linha for linha in reader if linha), [])]
+        if not self.headers:
+            raise ValueError("Arquivo sem cabecalho.")
+        # O relatório repete muito os mesmos textos: guardar cada um só uma vez economiza memória.
+        vistos: dict[str, str] = {}
+        largura = len(self.headers)
+        self._linhas = [
+            (indice, [vistos.setdefault(valor, valor) for valor in map(str.strip, linha[:largura])])
+            for indice, linha in enumerate((linha for linha in reader if linha), start=2)
+        ]
+        self._por_filial: dict[str, list[tuple[int, list[str]]]] | None = None
+
+    def linhas(self) -> Iterator[tuple[int, dict[str, str]]]:
+        return self._montar(self._linhas)
+
+    def linhas_da_filial(self, header_map: dict[str, str], filial: str) -> Iterator[tuple[int, dict[str, str]]]:
+        if self._por_filial is None:
+            nome, codigo = (self.headers.index(header_map[c]) if c in header_map else -1 for c in ("Desc. unidade entrega", "Cód. unidade entrega"))
+            destinos: dict[tuple[str, str], str] = {}
+            self._por_filial = {}
+            for indice, linha in self._linhas:
+                unidade = tuple(linha[p] if 0 <= p < len(linha) else "" for p in (nome, codigo))
+                if unidade not in destinos:
+                    # Sem unidade nenhuma, a linha vale para a operação que estiver sendo importada.
+                    destinos[unidade] = "*" if not any(unidade) else _resolve_new_report_filial(_clean_text(unidade[0]), unidade[1])
+                self._por_filial.setdefault(destinos[unidade], []).append((indice, linha))
+            if "" in self._por_filial:
+                fora = sorted({_clean_text(nome_unidade) or cod for (nome_unidade, cod), destino in destinos.items() if not destino})
+                logger.warning("Crítica: unidade desconhecida ficou de fora: %s", ", ".join(fora))
+        minhas = [*self._por_filial.get(filial, []), *self._por_filial.get("*", [])] if filial else self._linhas
+        return self._montar(sorted(minhas, key=lambda par: par[0]))
+
+    def _montar(self, linhas: Iterable[tuple[int, list[str]]]) -> Iterator[tuple[int, dict[str, str]]]:
+        vazio = dict.fromkeys(self.headers, "")
+        for indice, linha in linhas:
+            yield indice, {**vazio, **dict(zip(self.headers, linha))}
+
+
+class _Arquivo:
+    def __init__(self, raw: bytes, sha256: str) -> None:
+        self.sha256 = sha256
+        self._text: str | None = _decodificar(raw)
+        self.delimiter = _detect_delimiter(self._text[:200_000])
+        self._tabelas: dict[str, _Tabela] = {}
+        self.ultima: tuple[str, list[CriticaOperacaoRow]] | None = None  # validar, resumir e importar pedem a mesma operação em seguida
+
+    def tabela(self, delimiter: str) -> _Tabela:
+        if delimiter not in self._tabelas:
+            self._tabelas[delimiter] = _Tabela(self._text or "", delimiter)
+        return self._tabelas[delimiter]
+
+
+_leituras: ContextVar[dict[str, Any] | None] = ContextVar("critica_leituras", default=None)
+
+
+@contextmanager
+def leitura_compartilhada() -> Iterator[None]:
+    """O mesmo arquivo serve às 8 operações: aqui dentro ele é lido uma vez só, mesmo copiado para outro caminho."""
+    if _leituras.get() is not None:
+        yield
+        return
+    marca = _leituras.set({"caminhos": {}, "arquivos": {}})
+    try:
+        yield
+    finally:
+        _leituras.reset(marca)
+
+
+def _ler_arquivo(path: Path) -> _Arquivo:
+    guardados = _leituras.get()
+    info = path.stat()
+    caminho = (str(path), info.st_size, info.st_mtime_ns)
+    if guardados is not None and caminho in guardados["caminhos"]:
+        return guardados["arquivos"][guardados["caminhos"][caminho]]
+    raw = path.read_bytes()
+    sha256 = hashlib.sha256(raw).hexdigest()
+    if guardados is None:
+        return _Arquivo(raw, sha256)
+    if sha256 not in guardados["arquivos"]:
+        guardados["arquivos"] = {sha256: _Arquivo(raw, sha256)}  # um por vez: é um arquivo grande
+        guardados["caminhos"] = {}
+    guardados["caminhos"][caminho] = sha256
+    return guardados["arquivos"][sha256]
+
+
+def _decodificar(raw: bytes) -> str:
+    for encoding in ("utf-8-sig", "utf-8", "cp1252", "latin1"):
+        try:
+            return raw.decode(encoding)
+        except UnicodeDecodeError:
+            continue
+    raise ValueError("Nao consegui ler o arquivo com um encoding suportado.")
+
+
 def _load_critica_operacao_rows(path: Path, *, expected_filial: str) -> list[CriticaOperacaoRow]:
-    text = _read_text_with_fallback(path)
+    arquivo = _ler_arquivo(path)
+    if arquivo.ultima is None or arquivo.ultima[0] != expected_filial:
+        arquivo.ultima = (expected_filial, _montar_linhas(arquivo, expected_filial=expected_filial))
+    return arquivo.ultima[1]
+
+
+def _montar_linhas(arquivo: _Arquivo, *, expected_filial: str) -> list[CriticaOperacaoRow]:
     parse_errors: list[str] = []
     rows: list[CriticaOperacaoRow] = []
     last_error = "Arquivo sem cabecalho."
     tried_delimiters: list[str] = []
-    for delimiter in (_detect_delimiter(text), ";", ","):
+    for delimiter in (arquivo.delimiter, ";", ","):
         if delimiter in tried_delimiters:
             continue
         tried_delimiters.append(delimiter)
         try:
-            reader = csv.DictReader(io.StringIO(text), delimiter=delimiter)
-            if reader.fieldnames is None:
-                raise ValueError("Arquivo sem cabecalho.")
-            headers = [str(header or "").strip() for header in reader.fieldnames]
-            raw_rows = [
-                {str(key or "").strip(): str(value or "").strip() for key, value in raw_row.items() if key is not None}
-                for raw_row in reader
-            ]
+            tabela = arquivo.tabela(delimiter)
+            headers = tabela.headers
             if _is_new_order_report(headers):
                 header_map = _build_new_report_header_map(headers)
                 rows = _build_new_report_critica_rows_from_mapping_rows(
-                    raw_rows,
+                    tabela.linhas_da_filial(header_map, normalize_numeric_code(expected_filial)),
                     headers=headers,
                     header_map=header_map,
                     expected_filial=expected_filial,
-                    row_number_offset=2,
                 )
             else:
                 header_map = _build_header_map(headers)
                 rows = _build_critica_operacao_rows_from_mapping_rows(
-                    raw_rows,
+                    [linha for _, linha in tabela.linhas()],
                     headers=headers,
                     header_map=header_map,
                     row_number_offset=2,
@@ -770,28 +882,25 @@ def _resolve_new_report_filial(operation_name: str, raw_unit_code: str, expected
 
 
 def _build_new_report_critica_rows_from_mapping_rows(
-    raw_rows: list[dict[str, Any]],
+    raw_rows: Iterable[tuple[int, dict[str, Any]]],
     *,
     headers: list[str],
     header_map: dict[str, str],
     expected_filial: str,
-    row_number_offset: int,
 ) -> list[CriticaOperacaoRow]:
     rows: list[CriticaOperacaoRow] = []
     orders_with_total: set[tuple[str, str]] = set()
-    desconhecidas: set[str] = set()
 
     def value(row: dict[str, Any], name: str) -> str:
         actual = header_map.get(name, "")
         return str(row.get(actual, "") if actual else "").strip()
 
-    for index, row in enumerate(raw_rows, start=row_number_offset):
+    for index, row in raw_rows:
         if not any(str(item or "").strip() for item in row.values()):
             continue
         operation_name = _clean_text(value(row, "Desc. unidade entrega"))
         filial = _resolve_new_report_filial(operation_name, value(row, "Cód. unidade entrega"), expected_filial)
         if not filial:
-            desconhecidas.add(operation_name or value(row, "Cód. unidade entrega"))
             continue
         if expected_filial and filial != normalize_numeric_code(expected_filial):
             continue
@@ -855,8 +964,6 @@ def _build_new_report_critica_rows_from_mapping_rows(
                 payload=payload,
             )
         )
-    if desconhecidas:
-        logger.warning("Crítica: unidade desconhecida ficou de fora: %s", ", ".join(sorted(desconhecidas)))
     return rows
 
 

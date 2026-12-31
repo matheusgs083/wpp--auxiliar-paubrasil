@@ -18,6 +18,7 @@ import psycopg
 from fastapi import HTTPException, UploadFile
 
 from bot_api.services.admin_import_job_service import AdminImportLockBusy
+from bot_api.services.critica_operacao_import_service import leitura_compartilhada
 from bot_api.services.import_publication import repetir_em_deadlock
 
 ADMIN_IMPORT_MAX_WORKERS = 3
@@ -1083,6 +1084,11 @@ def _run_admin_critica_geral_import(
     upload: UploadFile,
     context: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
+    with leitura_compartilhada():
+        return _importar_critica_geral(upload, context)
+
+
+def _importar_critica_geral(upload: UploadFile, context: dict[str, Any] | None) -> dict[str, Any]:
     """Upload and import one mixed critique CSV for every configured operation."""
     if Path(str(upload.filename or "")).suffix.lower() != ".csv":
         try:

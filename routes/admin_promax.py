@@ -20,6 +20,7 @@ from fastapi import APIRouter, Depends, File, Header, HTTPException, Path, Query
 from starlette.concurrency import run_in_threadpool
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_validator, model_validator
 
+from bot_api.services.critica_operacao_import_service import leitura_compartilhada
 from bot_api.services.promax_jobs_service import EXCLUSIVE_FISCAL_JOB_TYPES, LeaseLostError
 from bot_api.services.panel_escopo import filiais_liberadas, tem_permissao
 from bot_api.services.promax_grade_input_service import MAX_CSV_BYTES, parse_grade_csv, parse_grade_020304_csv
@@ -890,7 +891,10 @@ def _detect_critica_filiais(
     operation_field = header_map.get("descunidadeentrega")
     unit_field = header_map.get("codunidadeentrega")
     found: set[str] = set()
-    for row in reader:
+    # O arquivo tem dezenas de milhares de linhas, mas só umas poucas unidades: basta olhar cada uma uma vez.
+    campos = [campo for campo in (filial_field, operation_field, unit_field) if campo]
+    unidades = {tuple(row.get(campo) or "" for campo in campos): row for row in reader}
+    for row in unidades.values():
         if filial_field:
             filial = _normalize_promax_filial_code(row.get(filial_field, ""))
         elif operation_field:
@@ -3115,7 +3119,7 @@ def create_admin_promax_router(
         imports: list[dict[str, Any]] = []
         rows_total = 0
         used_source_names: set[str] = set()
-        with tempfile.TemporaryDirectory(prefix="promax_030111_") as temp_dir:
+        with tempfile.TemporaryDirectory(prefix="promax_030111_") as temp_dir, leitura_compartilhada():
             temp_root = FilePath(temp_dir)
             for item, csv_bytes, filial, import_service in decoded_items:
                 source_name = item.filename
