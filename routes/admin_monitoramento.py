@@ -10,7 +10,7 @@ from collections.abc import Callable
 from datetime import date, datetime, time as hora_do_dia, timedelta, timezone
 from secrets import compare_digest
 from threading import Lock
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field
@@ -20,6 +20,7 @@ from bot_api.services.bees_rotas import normalizar_rota
 from bot_api.services.filial_labels import FILIAL_LABELS
 from bot_api.services.monitoramento_avisos import MOTIVOS, avisos_em_excel
 from bot_api.services.monitoramento_pdf import relacao_pdf
+from bot_api.services.monitoramento_pesos import pesos_em_excel
 from bot_api.services.monitoramento_service import (
     MonitoramentoIndisponivel,
     agrupar_relacao,
@@ -82,6 +83,7 @@ def create_admin_monitoramento_router(
     payip_documentos_service: Any | None = None,
     avisos: Any | None = None,
     bees_controle: Any | None = None,
+    pesos: Any | None = None,
     worker_token: str | None = None,
     hoje: Callable[[], date] = date.today,
     relogio: Callable[[], float] = time.monotonic,
@@ -237,6 +239,42 @@ def create_admin_monitoramento_router(
             return {"ok": True, "notas": tentar(lambda: service.devolucoes_do_cliente(codigo, cliente, dias=dias, hoje=hoje()))}
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    def escolher_varias(context: dict[str, Any], filial: str) -> set[str] | None:
+        """``3`` ou ``3,4``; vazio = todas as liberadas."""
+        return {exigir_filial(context, f) for f in filial.split(",") if f} if filial else filiais_liberadas(context)
+
+    @router.get("/api/admin/monitoramento/pesos")
+    def pesos_da_critica(context: dict[str, Any] = Depends(contexto)) -> dict[str, Any]:
+        return {"ok": True, **tentar(lambda: pesos.pesos(filiais_liberadas(context)))}
+
+    @router.get("/api/admin/monitoramento/pesos.xlsx")
+    def pesos_excel(
+        por: Literal["cidade", "cliente"] = "cidade",
+        filial: str = Query(default="", max_length=80),
+        cidade: str = Query(default="", max_length=120),
+        entrega: str = Query(default="", max_length=10),
+        busca: str = Query(default="", max_length=80),
+        sem_reposicao: bool = False,
+        context: dict[str, Any] = Depends(contexto),
+    ) -> Response:
+        filiais, termo = escolher_varias(context, filial), busca.strip().lower()
+        linhas = [
+            l for l in tentar(lambda: pesos.pesos(filiais))["linhas"]
+            if (not cidade or f"{l['filial']}|{l['cidade']}" == cidade) and (not entrega or l["entrega"] == entrega)
+            and (not termo or termo in (l["cidade"] if por == "cidade" else f"{l['cliente']} {l['nome']} {l['cidade']}").lower())
+        ]
+        return Response(
+            pesos_em_excel(linhas, por=por, sem_reposicao=sem_reposicao), media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            headers={"Content-Disposition": f'attachment; filename="pesos-por-{por}-{hoje().isoformat()}.xlsx"', "Cache-Control": "no-store"},
+        )
+
+    @router.get("/api/admin/monitoramento/pesos/{filial}/{cliente}")
+    def pesos_do_cliente(filial: str, cliente: str, context: dict[str, Any] = Depends(contexto)) -> dict[str, Any]:
+        codigo, nb = exigir_filial(context, filial), normalize_numeric_code(cliente)
+        if not nb:
+            raise HTTPException(status_code=422, detail="Cliente inválido.")
+        return {"ok": True, "pedidos": tentar(lambda: pesos.produtos(codigo, nb))}
 
     @router.get("/api/admin/monitoramento/clientes-em-rota")
     def clientes_em_rota(filial: str = Query(max_length=8), context: dict[str, Any] = Depends(contexto)) -> dict[str, Any]:

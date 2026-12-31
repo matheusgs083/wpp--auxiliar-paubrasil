@@ -1,6 +1,6 @@
     // Aba Monitoramento: rotas abertas (Promax + BEES), relação de produtos, devoluções seguidas e clientes.
     // O servidor aplica as operações do usuário em cada chamada; aqui só se mostra o que ele devolveu.
-    const MON_ABAS = ["rotas", "relacao", "devolucoes", "clientes", "avisos", "excecoes"];
+    const MON_ABAS = ["rotas", "relacao", "devolucoes", "clientes", "avisos", "pesos", "excecoes"];
     const MON_ATUALIZA_MS = 60000;
     const MON_COBRANCAS_MS = 120000; // Pix e boletos do mapa aberto são consultados na Numus: menos vezes
     const monUi = { aba: "rotas", rotas: null, erro: "", aberta: "", detalhes: {}, relacao: null, por: "produto", item: "", dias: 30, seq: {}, timer: null, recado: null, filtros: {}, grupo: "", achados: [], produtos: {}, notasAbertas: new Set(), devAbertas: new Set(), devNotas: {}, buscado: "", buscaTimer: null };
@@ -56,6 +56,7 @@
       if (monUi.aba === "devolucoes") monCarregarDevolucoes();
       if (monUi.aba === "relacao") monPrepararRelacao();
       if (monUi.aba === "avisos") monCarregarAvisos();
+      if (monUi.aba === "pesos") monCarregarPesos();
       monEl("monExcecoesTab").hidden = !monPodeExcecoes();
       if (monUi.aba === "excecoes") monCarregarExcecoes();
       return !monUi.erro;
@@ -105,6 +106,7 @@
       if (monUi.aba === "relacao") monPrepararRelacao();
       if (monUi.aba === "devolucoes") monMostrarDevolucoes();
       if (monUi.aba === "avisos") monCarregarAvisos();
+      if (monUi.aba === "pesos") renderMonPesos();
       if (monUi.aba === "excecoes") { if (monExc.parte === "gerencial") monCarregarGerencial(); else monExcBuscar(); }
       // A operação da busca mudou junto: o resultado na tela seria de fora do grupo.
       if (monEl("monClientesFilial").value !== cliente && monEl("monClientesBusca").value.trim().length >= 2) monBuscarClientes();
@@ -189,19 +191,29 @@
     function monAbrirAba(aba) {
       if (!monAbasVisiveis().includes(aba)) return;
       monUi.aba = aba;
+      monEl("monitoramentoPane").dataset.monAbaAtual = aba;
       document.querySelectorAll("[data-mon-aba]").forEach(botao => {
         const ativa = botao.dataset.monAba === aba;
         botao.classList.toggle("is-active", ativa);
         botao.setAttribute("aria-selected", String(ativa));
         botao.tabIndex = ativa ? 0 : -1;
         monEl(botao.getAttribute("aria-controls")).hidden = !ativa;
-        if (ativa) botao.scrollIntoView({ block: "nearest", inline: "nearest" });
+        if (ativa) botao.scrollIntoView({ block: "nearest", inline: "center" });
       });
+      monBordasAbas();
       if (aba === "relacao") monPrepararRelacao();
       if (aba === "devolucoes") monCarregarDevolucoes();
       if (aba === "avisos") monCarregarAvisos();
+      if (aba === "pesos") monCarregarPesos();
       // Sempre começa pela exceção: o fixo muda toda semana e não pode ir por engano.
       if (aba === "excecoes") { monExcModo("excecao"); monCarregarExcecoes(); }
+    }
+
+    // No celular a faixa de abas desliza: a borda esmaecida mostra de que lado há mais.
+    function monBordasAbas() {
+      const faixa = document.querySelector("#monitoramentoPane .mon-subabas");
+      faixa.classList.toggle("tem-antes", faixa.scrollLeft > 4);
+      faixa.classList.toggle("tem-depois", faixa.scrollLeft + faixa.clientWidth < faixa.scrollWidth - 4);
     }
 
     // ---------------------------------------------------------------- rotas
@@ -844,6 +856,8 @@
       else if (alvo.startsWith("devnotas:")) { monCarregarDevNotas(alvo.slice(9)); monMostrarDevolucoes(); }
       else if (alvo === "avisos") monCarregarAvisos();
       else if (alvo === "excecoes") monCarregarExcecoes();
+      else if (alvo === "pesos") monCarregarPesos();
+      else if (alvo.startsWith("peso:")) monPesoProdutos(alvo.slice(5));
       else if (alvo === "gerencial") monCarregarGerencial();
       else if (alvo.startsWith("historico:")) monGerHistorico(alvo.slice(10));
       else if (alvo === "clientes") monBuscarClientes();
@@ -896,6 +910,7 @@
       setupMonHistorico();
       setupMonExcecoes();
       setupMonGerencial();
+      setupMonPesos();
       monEl("monAgendaForm").addEventListener("submit", monSalvarAgenda);
       monEl("monRotasLista").addEventListener("toggle", event => {
         const grupo = event.target;
@@ -904,6 +919,8 @@
       pane.querySelectorAll("[data-mon-grupo]").forEach(select => select.addEventListener("change", () => monEscolherGrupo(select.value)));
       monEl("monRotasFilial").addEventListener("change", renderMonRotas);
       monEl("monRotasBusca").addEventListener("input", monBuscarRota);
+      pane.querySelector(".mon-subabas").addEventListener("scroll", monBordasAbas, { passive: true });
+      new ResizeObserver(monBordasAbas).observe(pane.querySelector(".mon-subabas"));
       pane.querySelector(".mon-subabas").addEventListener("keydown", event => {
         const passo = { ArrowRight: 1, ArrowLeft: -1 }[event.key];
         const abas = monAbasVisiveis();

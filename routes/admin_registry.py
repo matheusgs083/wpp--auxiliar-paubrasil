@@ -429,6 +429,7 @@ def _register_admin_rota_financeira_routes(app: FastAPI, *, deps: dict[str, Any]
 def _register_admin_monitoramento_routes(app: FastAPI, *, deps: dict[str, Any]) -> None:
     from bot_api.services.bees_controle import BeesControleService
     from bot_api.services.monitoramento_avisos import AvisosService
+    from bot_api.services.monitoramento_pesos import PesosService
     from bot_api.services.monitoramento_service import MonitoramentoService
 
     dclientes = deps["dclientes_query_service"]
@@ -446,6 +447,7 @@ def _register_admin_monitoramento_routes(app: FastAPI, *, deps: dict[str, Any]) 
         create_admin_monitoramento_router(
             service=service,
             bees_controle=BeesControleService(monitoramento=service),
+            pesos=PesosService(service),
             avisos=AvisosService(
                 monitoramento=service,
                 dclientes=dclientes,

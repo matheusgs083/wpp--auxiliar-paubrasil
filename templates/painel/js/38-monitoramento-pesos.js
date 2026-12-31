@@ -1,0 +1,313 @@
+    // Pesos por cidade e por cliente, somados da crítica já importada. Os filtros valem na hora, sem voltar ao servidor.
+    // No celular a lista vira cards e os detalhes sobem de baixo; no computador continua a tabela.
+    const MON_PESOS_NA_TELA = 100;
+    const MON_PESOS_CELULAR = window.matchMedia("(max-width: 767.98px)");
+    const monPesos = { por: "cidade", dados: null, marcados: { cidade: new Set(), cliente: new Set() }, abertos: new Set(), produtos: {}, todos: false, robo: null, folha: null, nomes: false, volta: null };
+
+    function monKg(valor, casas = 0) { return `${Number(valor || 0).toLocaleString("pt-BR", { minimumFractionDigits: casas, maximumFractionDigits: casas })} kg`; }
+    function monPlural(n, um, varios) { return `${Number(n).toLocaleString("pt-BR")} ${n === 1 ? um : varios}`; }
+
+    async function monCarregarPesos() {
+      const alvo = monEl("monPesosDados");
+      const vez = monVez("pesos");
+      if (!monPesos.dados) alvo.innerHTML = monCarregando("Somando os pesos da crítica...");
+      try {
+        const d = await req(monUrl("pesos"));
+        if (vez !== monUi.seq.pesos) return;
+        const versao = JSON.stringify(d.criticas);
+        if (monPesos.versao !== versao) { monPesos.versao = versao; monPesos.produtos = {}; }
+        monPesos.dados = d;
+        renderMonPesos();
+        monPesosDetalhes().forEach(chave => { if (!monPesos.produtos[chave]) monPesoProdutos(chave); });
+      } catch (error) {
+        if (vez === monUi.seq.pesos) { monPesos.dados = null; ["monPesosAviso", "monPesosSoma", "monPesosTotal", "monPesosVolta"].forEach(id => { monEl(id).innerHTML = ""; monEl(id).className = ""; }); alvo.innerHTML = monErro(error.message || "Não foi possível buscar os pesos.", "pesos"); }
+      }
+    }
+
+    // Clientes com os produtos à mostra: abertos na tabela ou na gaveta do celular.
+    function monPesosDetalhes() { return new Set([...monPesos.abertos, ...(monPesos.folha ? [monPesos.folha] : [])]); }
+
+    // Linhas da operação e do dia, já sem as reposições quando a pessoa pede.
+    function monPesosLinhas() {
+      const filial = monEl("monPesosFilial").value;
+      const entrega = monEl("monPesosEntrega").value;
+      const semRep = monEl("monPesosReposicao").checked;
+      return monPesos.dados.linhas
+        .filter(l => monNoGrupo(l.filial) && (!filial || l.filial === filial) && (!entrega || l.entrega === entrega))
+        .map(l => semRep ? { ...l, peso: l.peso - l.peso_reposicao, pedidos: l.pedidos - l.reposicoes } : l)
+        .filter(l => l.pedidos > 0);
+    }
+
+    function monPesosSomar(linhas, por) {
+      const grupos = new Map();
+      linhas.forEach(l => {
+        const chave = por === "cidade" ? `${l.filial}|${l.cidade}` : `${l.filial}/${l.cliente}`;
+        if (!grupos.has(chave)) grupos.set(chave, { chave, filial: l.filial, operacao: l.operacao, nome: por === "cidade" ? l.cidade : l.nome, cliente: l.cliente, cidades: new Set(), clientes: new Set(), peso: 0, pedidos: 0 });
+        const g = grupos.get(chave);
+        g.peso += l.peso;
+        g.pedidos += l.pedidos;
+        g.clientes.add(`${l.filial}/${l.cliente}`);
+        g.cidades.add(l.cidade);
+      });
+      return Array.from(grupos.values()).sort((a, b) => b.peso - a.peso);
+    }
+
+    function renderMonPesosAviso() {
+      const criticas = monPesos.dados.criticas.filter(c => monNoGrupo(c.filial) && (!monEl("monPesosFilial").value || c.filial === monEl("monPesosFilial").value));
+      const semPeso = criticas.filter(c => c.sem_peso);
+      const dias = new Map();
+      criticas.filter(c => !c.sem_peso).forEach(c => { const quando = `${c.data}|${c.importada_em}`; dias.set(quando, [...(dias.get(quando) || []), c.operacao]); });
+      // Lotes importados juntos viram uma frase só; importações diferentes aparecem com o nome da operação.
+      const partes = Array.from(dias, ([quando, nomes]) => { const [data, em] = quando.split("|"); return `${dias.size > 1 ? `${escapeHtml(nomes.join(", "))}: crítica de ` : "Crítica de "}<b>${escapeHtml(monExcDia(data))}</b>, importada ${escapeHtml(monQuando(em))}`; });
+      const robo = monPesos.robo;
+      const botao = state.panel?.canViewCritica ? `<button class="btn btn-outline-primary btn-sm" type="button" data-mon-peso-atualizar ${robo ? "disabled" : ""} title="Buscar crítica nova">${robo ? `<span class="spinner-border spinner-border-sm me-1" aria-hidden="true"></span>${escapeHtml(robo)}` : '<i class="bi bi-arrow-repeat me-1" aria-hidden="true"></i><span>Buscar crítica nova</span>'}</button>` : "";
+      monEl("monPesosAviso").innerHTML = `<div class="mon-peso-fonte"><span>${partes.join(". ") || "Nenhuma crítica com peso importada."}</span>${botao}</div>
+        ${semPeso.length ? `<div class="alert alert-warning py-2 mb-2" role="status">Sem peso em ${escapeHtml(semPeso.map(c => c.operacao).join(", "))}: a última crítica veio no formato antigo, que não traz o peso. Busque a crítica de novo.</div>` : ""}`;
+    }
+
+    function renderMonPesos() {
+      if (!monPesos.dados) return;
+      const por = monPesos.por;
+      const doDia = Array.from(new Set(monPesos.dados.linhas.map(l => l.entrega).filter(Boolean))).sort();
+      monEl("monPesosEntregaCaixa").hidden = doDia.length < 2;
+      monOpcoes(monEl("monPesosEntrega"), '<option value="">Todas</option>' + doDia.map(d => `<option value="${escapeHtml(d)}">${escapeHtml(monExcDia(d))}</option>`).join(""));
+      renderMonPesosAviso();
+      const linhas = monPesosLinhas();
+      const cidades = monPesosSomar(linhas, "cidade");
+      const variasOperacoes = new Set(cidades.map(c => c.filial)).size > 1;
+      monEl("monPesosCidadeCaixa").hidden = por !== "cliente";
+      monOpcoes(monEl("monPesosCidade"), '<option value="">Todas</option>' + cidades.slice().sort((a, b) => a.nome.localeCompare(b.nome, "pt-BR")).map(c => `<option value="${escapeHtml(c.chave)}">${escapeHtml(c.nome)}${variasOperacoes ? ` (${escapeHtml(c.operacao)})` : ""}</option>`).join(""));
+      monEl("monPesosBuscaRotulo").textContent = por === "cidade" ? "Buscar cidade" : "Buscar cliente";
+      const celular = MON_PESOS_CELULAR.matches;
+      monEl("monPesosBusca").placeholder = por === "cidade" ? (celular ? "Buscar cidade" : "Nome da cidade") : celular ? "Buscar NB ou cliente" : "NB, cliente ou cidade";
+      const cidade = por === "cliente" ? monEl("monPesosCidade").value : "";
+      const aberta = cidade && cidades.find(c => c.chave === cidade);
+      const recorte = cidade ? linhas.filter(l => `${l.filial}|${l.cidade}` === cidade) : linhas;
+      const todos = por === "cidade" ? cidades : monPesosSomar(recorte, "cliente");
+      // O que sumiu dos filtros sai da soma: ela sempre bate com o que dá para ver.
+      const marcados = monPesos.marcados[por];
+      const visiveis = new Set(todos.map(g => g.chave));
+      marcados.forEach(chave => { if (!visiveis.has(chave)) marcados.delete(chave); });
+      const busca = monEl("monPesosBusca").value.trim().toLowerCase();
+      const achados = todos.filter(g => !busca || (por === "cidade" ? g.nome : `${g.cliente} ${g.nome} ${Array.from(g.cidades).join(" ")}`).toLowerCase().includes(busca));
+      renderMonPesosSoma(todos);
+      const ativos = [monUi.grupo, monEl("monPesosFilial").value, monEl("monPesosEntrega").value, monEl("monPesosReposicao").checked].filter(Boolean).length;
+      monEl("monPesosAtivos").hidden = !ativos;
+      monEl("monPesosAtivos").innerHTML = `${ativos}<span class="visually-hidden"> ${ativos === 1 ? "ativo" : "ativos"}</span>`;
+      monEl("monPesosVerLista").textContent = `Ver ${por === "cidade" ? monPlural(achados.length, "cidade", "cidades") : monPlural(achados.length, "cliente", "clientes")}`;
+      monEl("monPesosVolta").innerHTML = celular && aberta ? `<div class="mon-peso-volta"><button type="button" data-mon-peso-voltar><i class="bi bi-chevron-left" aria-hidden="true"></i>Cidades</button><h3 tabindex="-1">${escapeHtml(aberta.nome)}</h3></div>` : "";
+      monEl("monPesosTotal").innerHTML = celular && todos.length ? renderMonPesosTotal({ por, recorte, cidades: cidade ? 1 : cidades.length }) : "";
+      const devolverFoco = monGuardarFoco(monEl("monPesosDados"));
+      monEl("monPesosDados").innerHTML = !todos.length ? monVazio("Nenhum pedido com esses filtros.") : (celular ? renderMonPesosCards : renderMonPesosTabela)(achados, { por, recorte, cidades: cidade ? 1 : cidades.length, variasOperacoes });
+      devolverFoco();
+    }
+
+    function renderMonPesosSoma(todos) {
+      const por = monPesos.por;
+      const escolhidos = todos.filter(g => monPesos.marcados[por].has(g.chave));
+      const alvo = monEl("monPesosSoma");
+      alvo.className = escolhidos.length ? "mon-peso-soma" : "";
+      if (!escolhidos.length) { alvo.innerHTML = ""; return; }
+      const clientes = new Set(escolhidos.flatMap(g => Array.from(g.clientes))).size;
+      const soma = monKg(escolhidos.reduce((t, g) => t + g.peso, 0));
+      if (MON_PESOS_CELULAR.matches) {
+        alvo.innerHTML = `${monPesos.nomes ? `<p>${escolhidos.map(g => `<span>${escapeHtml(g.nome || `NB ${g.cliente}`)}</span><b>${monKg(g.peso)}</b>`).join("")}</p>` : ""}
+          <button type="button" class="mon-peso-soma-ver" data-mon-peso-nomes aria-expanded="${monPesos.nomes}"><strong>${soma}</strong><span>${por === "cidade" ? monPlural(escolhidos.length, "cidade", "cidades") : monPlural(clientes, "cliente", "clientes")}</span><i class="bi bi-chevron-${monPesos.nomes ? "down" : "up"}" aria-hidden="true"></i></button><button class="btn btn-outline-secondary" type="button" data-mon-peso-limpar>Limpar</button>`;
+        return;
+      }
+      alvo.innerHTML = `<div><strong>${soma}</strong><span>${por === "cidade" ? `em ${monPlural(escolhidos.length, "cidade", "cidades")}, ` : "em "}${monPlural(clientes, "cliente", "clientes")}</span></div>
+        <small>${escapeHtml(escolhidos.slice(0, 6).map(g => g.nome).join(" + "))}${escolhidos.length > 6 ? ` + ${escolhidos.length - 6}` : ""}</small><button class="btn btn-outline-secondary btn-sm" type="button" data-mon-peso-limpar>Limpar</button>`;
+    }
+
+    function monPesosExcel() {
+      const params = new URLSearchParams({ por: monPesos.por });
+      Object.entries({ filial: monFiliaisEscolhidas("monPesosFilial"), cidade: monPesos.por === "cliente" ? monEl("monPesosCidade").value : "", entrega: monEl("monPesosEntrega").value, busca: monEl("monPesosBusca").value.trim(), sem_reposicao: monEl("monPesosReposicao").checked ? "true" : "" })
+        .forEach(([chave, valor]) => { if (valor) params.set(chave, valor); });
+      return `${monUrl("pesos.xlsx")}?${params}`;
+    }
+
+    function renderMonPesosTotal({ por, recorte, cidades }) {
+      const clientes = new Set(recorte.map(l => `${l.filial}/${l.cliente}`)).size;
+      const pedidos = recorte.reduce((t, l) => t + l.pedidos, 0);
+      return `<p class="mon-peso-resumo"><strong>${monKg(recorte.reduce((t, l) => t + l.peso, 0))}</strong><span>${por === "cidade" ? `${monPlural(cidades, "cidade", "cidades")}, ` : ""}${monPlural(clientes, "cliente", "clientes")}, ${monPlural(pedidos, "pedido", "pedidos")}</span></p>`;
+    }
+
+    // O card inteiro abre o detalhe; só a caixa, com área própria, entra na soma.
+    function renderMonPesosCards(grupos, { por, variasOperacoes }) {
+      const maior = Math.max(...grupos.map(g => g.peso), 1);
+      const lista = monPesos.todos ? grupos : grupos.slice(0, MON_PESOS_NA_TELA);
+      const marcados = monPesos.marcados[por];
+      const umaCidade = Boolean(monEl("monPesosCidade").value);
+      const card = g => {
+        const nome = g.nome || (por === "cidade" ? "Sem cidade" : "Nome não encontrado");
+        const partes = por === "cidade"
+          ? [variasOperacoes ? g.operacao : "", monPlural(g.clientes.size, "cliente", "clientes"), monPlural(g.pedidos, "pedido", "pedidos")]
+          : [`NB ${g.cliente}`, umaCidade ? "" : Array.from(g.cidades).join(", "), monPlural(g.pedidos, "pedido", "pedidos")];
+        return `<li class="${marcados.has(g.chave) ? "is-marcada" : ""}">
+          <label class="mon-peso-toque"><input class="form-check-input" type="checkbox" data-mon-peso-marca="${escapeHtml(g.chave)}" ${marcados.has(g.chave) ? "checked" : ""} aria-label="Somar ${escapeHtml(nome)}"></label>
+          <button type="button" class="mon-peso-card" ${por === "cidade" ? `data-mon-peso-cidade="${escapeHtml(g.chave)}"` : `data-mon-peso-produtos="${escapeHtml(g.chave)}" aria-haspopup="dialog"`}>
+            <span class="mon-peso-nome">${escapeHtml(nome)}</span><b>${monKg(g.peso)}</b><small>${escapeHtml(partes.filter(Boolean).join(", "))}</small><i class="bi bi-chevron-right" aria-hidden="true"></i>
+            <span class="mon-peso-barra" aria-hidden="true"><i style="width:${(g.peso / maior * 100).toFixed(1)}%"></i></span>
+          </button></li>`;
+      };
+      return `${!grupos.length ? monVazio(por === "cidade" ? "Nenhuma cidade com esse nome." : "Nenhum cliente encontrado.") : `<ul class="mon-peso-cards">${lista.map(card).join("")}</ul>`}
+        <div class="mon-peso-fim">${grupos.length > lista.length ? `<button class="btn btn-outline-primary" type="button" data-mon-peso-todos>Mostrar todos (${grupos.length})</button>` : ""}
+        <a class="btn btn-outline-secondary" href="${escapeHtml(monPesosExcel())}"><i class="bi bi-file-earmark-excel me-1" aria-hidden="true"></i>Baixar Excel</a></div>`;
+    }
+
+    function monPesosAbrirFolha(chave) {
+      const [filial, cliente] = chave.split("/");
+      const linhas = monPesosLinhas().filter(l => l.filial === filial && l.cliente === cliente);
+      monPesos.folha = chave;
+      monEl("monPesosFolhaTitulo").textContent = linhas[0]?.nome || "Nome não encontrado";
+      monEl("monPesosFolhaSub").textContent = `NB ${cliente}, ${linhas[0]?.cidade || ""}`;
+      renderMonPesosFolha();
+      monEl("monPesosFolha").showModal();
+      monEl("monPesosFolhaCorpo").scrollTop = 0;
+      if (!monPesos.produtos[chave]?.pedidos) { monPesoProdutos(chave); renderMonPesosFolha(); }
+    }
+    function renderMonPesosFolha() { monEl("monPesosFolhaCorpo").innerHTML = renderMonPesoProdutos(monPesos.folha); }
+
+    function renderMonPesosTabela(grupos, { por, recorte, cidades, variasOperacoes }) {
+      const total = recorte.reduce((t, l) => t + l.peso, 0);
+      const clientes = new Set(recorte.map(l => `${l.filial}/${l.cliente}`)).size;
+      const maior = Math.max(...grupos.map(g => g.peso), 1);
+      const lista = monPesos.todos ? grupos : grupos.slice(0, MON_PESOS_NA_TELA);
+      const marcados = monPesos.marcados[por];
+      const marca = g => `<td class="mon-peso-marca"><input class="form-check-input" type="checkbox" data-mon-peso-marca="${escapeHtml(g.chave)}" ${marcados.has(g.chave) ? "checked" : ""} aria-label="Somar ${escapeHtml(g.nome || g.cliente)}"></td>`;
+      const peso = g => `<td class="mon-peso-valor" data-rotulo="Peso"><b>${monKg(g.peso)}</b><i aria-hidden="true"><i style="width:${(g.peso / maior * 100).toFixed(1)}%"></i></i></td>`;
+      const corpo = por === "cidade"
+        ? g => `<tr class="${marcados.has(g.chave) ? "is-marcada" : ""}">${marca(g)}<td><b>${escapeHtml(g.nome)}</b>${variasOperacoes ? `<small>${escapeHtml(g.operacao)}</small>` : ""}</td>${peso(g)}<td class="mon-n" data-rotulo="Clientes">${g.clientes.size}</td><td class="mon-n" data-rotulo="Pedidos">${g.pedidos}</td><td class="mon-n" data-rotulo="Média por cliente">${monKg(g.peso / g.clientes.size)}</td><td class="mon-bloco"><button type="button" class="mon-ver-produtos" data-mon-peso-cidade="${escapeHtml(g.chave)}" aria-label="Ver clientes de ${escapeHtml(g.nome)}">Ver clientes<i class="bi bi-chevron-right" aria-hidden="true"></i></button></td></tr>`
+        : g => {
+          const aberta = monPesos.abertos.has(g.chave);
+          return `<tr class="${marcados.has(g.chave) ? "is-marcada" : ""}">${marca(g)}<td><b>${escapeHtml(g.nome || "Nome não encontrado")}</b><small>NB ${escapeHtml(g.cliente)}${variasOperacoes ? `, ${escapeHtml(g.operacao)}` : ""}</small></td>${peso(g)}<td data-rotulo="Cidade">${escapeHtml(Array.from(g.cidades).join(", "))}</td><td class="mon-n" data-rotulo="Pedidos">${g.pedidos}</td><td class="mon-bloco"><button type="button" class="mon-ver-produtos" data-mon-peso-produtos="${escapeHtml(g.chave)}" aria-expanded="${aberta}" aria-label="${aberta ? "Fechar" : "Ver"} produtos de ${escapeHtml(g.nome || g.cliente)}"><i class="bi bi-chevron-${aberta ? "up" : "down"}" aria-hidden="true"></i>${aberta ? "Fechar" : "Ver produtos"}</button></td></tr>${aberta ? `<tr class="mon-dev-aberta"><td colspan="6">${renderMonPesoProdutos(g.chave)}</td></tr>` : ""}`;
+        };
+      const cabecalho = por === "cidade" ? '<th>Cidade</th><th>Peso</th><th class="mon-n">Clientes</th><th class="mon-n">Pedidos</th><th class="mon-n">Média por cliente</th>' : '<th>Cliente</th><th>Peso</th><th>Cidade</th><th class="mon-n">Pedidos</th>';
+      return `
+        <div class="mon-historico-topo mon-peso-total"><p class="m-0"><strong>${monKg(total)}</strong> no total: ${por === "cidade" ? `${monPlural(cidades, "cidade", "cidades")}, ` : ""}${monPlural(clientes, "cliente", "clientes")} e ${monPlural(recorte.reduce((t, l) => t + l.pedidos, 0), "pedido", "pedidos")}</p>
+          <a class="btn btn-outline-secondary" href="${escapeHtml(monPesosExcel())}"><i class="bi bi-file-earmark-excel me-1" aria-hidden="true"></i>Baixar Excel</a></div>
+        ${!grupos.length ? monVazio(por === "cidade" ? "Nenhuma cidade com esse nome." : "Nenhum cliente encontrado.") : `<div class="mon-rolagem"><table class="table mon-tabela mon-dev mon-peso-tabela"><thead><tr><th><span class="visually-hidden">Somar</span></th>${cabecalho}<th><span class="visually-hidden">Detalhe</span></th></tr></thead><tbody>${lista.map(corpo).join("")}</tbody></table></div>`}
+        ${grupos.length > lista.length ? `<button class="btn btn-outline-secondary" type="button" data-mon-peso-todos>Mostrar todos (${grupos.length})</button>` : ""}`;
+    }
+
+    function renderMonPesoProdutos(chave) {
+      const d = monPesos.produtos[chave];
+      if (d?.erro) return monErro(d.erro, `peso:${chave}`);
+      if (!d?.pedidos) return monCarregando("Buscando os produtos...");
+      return d.pedidos.map(p => `<section class="mon-dev-nota"><header><b>Pedido ${escapeHtml(p.pedido)}</b>${p.entrega ? `<span>Entrega ${escapeHtml(monExcDia(p.entrega))}</span>` : ""}${p.reposicao ? clientesTag("Reposição", "neutral") : ""}<b class="mon-dev-total">${monKg(p.peso, 2)}</b></header>
+        <ul class="mon-peso-itens">${p.produtos.map(x => `<li><span><small>${escapeHtml(x.codigo)}</small> ${escapeHtml(x.nome)}</span><span>${monQtde(x.quantidade)} ${escapeHtml(x.unidade)}</span><span>${monKg(x.peso, 2)}</span></li>`).join("")}</ul></section>`).join("");
+    }
+
+    async function monPesoProdutos(chave) {
+      const pedido = monPesos.produtos[chave] = {};
+      try {
+        pedido.pedidos = (await req(monUrl(`pesos/${chave}`))).pedidos;
+      } catch (error) {
+        pedido.erro = error.message || "Não foi possível buscar os produtos.";
+      }
+      if (monPesos.produtos[chave] !== pedido) return;
+      if (monPesos.folha === chave) renderMonPesosFolha();
+      else if (monPesos.abertos.has(chave)) renderMonPesos();
+    }
+
+    // Usa a mesma busca da aba Crítica: o robô baixa no Cora e reimporta todas as operações.
+    async function monPesosAtualizar() {
+      if (monPesos.robo || !await askConfirmation("Buscar a crítica de hoje no Cora agora? Todas as operações serão reimportadas, na aba Crítica também.")) return;
+      const mostrar = texto => { monPesos.robo = texto; if (monPesos.dados) renderMonPesosAviso(); };
+      mostrar("Pedindo...");
+      try {
+        const { geracao } = await req(CONFIG.endpoints.gerarCritica, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+        for (let i = 0; i < 90; i += 1) {
+          const d = await req(CONFIG.endpoints.gerarCritica);
+          const item = d.historico.find(x => x.id === geracao.id);
+          if (!item || !item.ativo) {
+            mostrar(null);
+            if (item?.status === "failed" || item?.status === "cancelled") { monRecado(`A crítica não foi atualizada: ${item.erro || item.situacao}`); return; }
+            await monCarregarPesos();
+            monRecado("Pesos atualizados.");
+            return;
+          }
+          mostrar(d.fila_pausada ? "Fila do robô pausada" : item.status === "running" ? "Buscando no Cora..." : "Na fila do robô...");
+          await new Promise(ok => setTimeout(ok, 8000));
+        }
+        monRecado("A crítica está demorando. Volte aqui daqui a pouco.");
+      } catch (error) {
+        monRecado(`Não consegui buscar a crítica: ${error.message}`);
+      }
+      mostrar(null);
+    }
+
+    function monPesosVer(por, cidade = "") {
+      monPesos.por = por;
+      monPesos.todos = false;
+      monEl("monPesosBusca").value = "";
+      document.querySelectorAll("[data-mon-peso-por]").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.monPesoPor === por)));
+      monEl("monPesosCidade").value = cidade;
+      renderMonPesos();
+    }
+
+    // No celular a pessoa entra na cidade e volta para o mesmo ponto da lista.
+    function monPesosEntrar(chave) {
+      if (MON_PESOS_CELULAR.matches) monPesos.volta = { chave, rolagem: window.scrollY, busca: monEl("monPesosBusca").value, todos: monPesos.todos };
+      monPesosVer("cliente", chave);
+      if (!MON_PESOS_CELULAR.matches) { monEl("monPesosCidade").focus(); return; }
+      const titulo = monEl("monPesosVolta").querySelector("h3");
+      titulo?.scrollIntoView({ block: "center" });
+      titulo?.focus({ preventScroll: true });
+    }
+    function monPesosVoltar() {
+      const volta = monPesos.volta || { rolagem: window.scrollY, busca: "", todos: false };
+      monPesos.volta = null;
+      monPesosVer("cidade");
+      monEl("monPesosBusca").value = volta.busca;
+      monPesos.todos = volta.todos;
+      renderMonPesos();
+      window.scrollTo(0, volta.rolagem);
+      if (volta.chave) monEl("monPesosDados").querySelector(`[data-mon-peso-cidade="${CSS.escape(volta.chave)}"]`)?.focus({ preventScroll: true });
+    }
+
+    // Os mesmos campos servem às duas telas: na linha de filtros no computador, na gaveta no celular.
+    function monPesosEncaixarFiltros() { monEl(MON_PESOS_CELULAR.matches ? "monPesosMaisCorpo" : "monPesosFiltros").append(monEl("monPesosCampos")); }
+    function monPesosZerar() {
+      ["monPesosFilial", "monPesosEntrega", "monPesosCidade"].forEach(id => { const campo = monEl(id); if (campo.querySelector('option[value=""]')) campo.value = ""; });
+      monEl("monPesosReposicao").checked = false;
+      if (monUi.grupo) monEscolherGrupo(""); else renderMonPesos();
+    }
+
+    function setupMonPesos() {
+      const pane = monEl("monPesos");
+      if (!pane) return;
+      pane.addEventListener("click", event => {
+        const achar = seletor => event.target.closest(seletor);
+        let el;
+        if ((el = achar("[data-mon-peso-por]"))) { monPesos.volta = null; monPesosVer(el.dataset.monPesoPor); }
+        else if ((el = achar("[data-mon-peso-cidade]"))) monPesosEntrar(el.dataset.monPesoCidade);
+        else if (achar("[data-mon-peso-voltar]")) monPesosVoltar();
+        else if (achar("[data-mon-peso-nomes]")) { monPesos.nomes = !monPesos.nomes; renderMonPesos(); monEl("monPesosSoma").querySelector("[data-mon-peso-nomes]")?.focus({ preventScroll: true }); }
+        else if (achar("#monPesosAbrirFiltros")) monEl("monPesosMais").showModal();
+        else if (achar("[data-mon-peso-zerar]")) monPesosZerar();
+        else if ((el = achar("[data-mon-peso-produtos]"))) {
+          const chave = el.dataset.monPesoProdutos;
+          if (MON_PESOS_CELULAR.matches) { monPesosAbrirFolha(chave); return; }
+          if (!monPesos.abertos.delete(chave)) { monPesos.abertos.add(chave); if (!monPesos.produtos[chave]?.pedidos) monPesoProdutos(chave); }
+          renderMonPesos();
+        }
+        else if (achar("[data-mon-peso-limpar]")) { monPesos.marcados[monPesos.por].clear(); monPesos.nomes = false; renderMonPesos(); }
+        else if (achar("[data-mon-peso-todos]")) { monPesos.todos = true; renderMonPesos(); }
+        else if (achar("[data-mon-peso-atualizar]")) monPesosAtualizar();
+      });
+      pane.addEventListener("change", event => {
+        const marca = event.target.closest("[data-mon-peso-marca]");
+        if (marca) { const chave = marca.dataset.monPesoMarca; const s = monPesos.marcados[monPesos.por]; if (marca.checked) s.add(chave); else s.delete(chave); }
+        if (marca || ["monPesosFilial", "monPesosEntrega", "monPesosCidade", "monPesosReposicao"].includes(event.target.id)) renderMonPesos();
+      });
+      monEl("monPesosBusca").addEventListener("input", renderMonPesos);
+      const [filtros, folha] = [monEl("monPesosMais"), monEl("monPesosFolha")];
+      [filtros, folha].forEach(gaveta => gaveta.addEventListener("click", event => {
+        // Tocar fora fecha, como nas gavetas do celular.
+        if (event.target.closest("[data-mon-peso-fechar]") || (event.target === gaveta && gaveta.open)) gaveta.close();
+      }));
+      folha.addEventListener("close", () => { monPesos.folha = null; });
+      MON_PESOS_CELULAR.addEventListener("change", () => { [filtros, folha].forEach(g => { if (g.open) g.close(); }); monPesosEncaixarFiltros(); renderMonPesos(); });
+      monPesosEncaixarFiltros();
+    }

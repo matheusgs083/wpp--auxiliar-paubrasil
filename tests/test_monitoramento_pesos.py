@@ -1,0 +1,93 @@
+"""Aba Pesos do Monitoramento: leitura da crítica, filtros e acesso por operação."""
+
+from __future__ import annotations
+
+import sys
+import unittest
+from io import BytesIO
+from pathlib import Path
+from typing import Any
+
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from openpyxl import load_workbook
+
+ROOT = Path(__file__).resolve().parents[2]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from bot_api.routes.admin_monitoramento import create_admin_monitoramento_router
+from bot_api.services.monitoramento_pesos import achar_colunas, ler_item, numero_br, pesos_em_excel, somar_por_cliente
+
+CAMPOS = {"peso": "1.234,50", "quantidade": "2", "unidade": "cx", "cidade": " Santa  Luzia ", "entrega": "31/12/2026", "operacao": "VENDA", "tipo_pedido": "VENDA", "situacao_pedido": "AGUARDANDO", "situacao_item": "ATENDIDO"}
+
+
+def _item(pedido: str, peso: float, **extra: Any) -> dict[str, Any]:
+    return {"filial": "3", "cliente": "10", "nome": "BAR", "cidade": "PATOS", "entrega": "2026-12-31", "pedido": pedido, "peso": peso, "reposicao": False, **extra}
+
+
+class FakePesos:
+    def __init__(self) -> None:
+        self.linhas = [{**l, "operacao": {"3": "Patos", "4": "Sumé"}[l["filial"]]} for l in somar_por_cliente([_item("1", 5), _item("2", 2, reposicao=True), _item("3", 9, filial="4", cidade="SUMÉ", cliente="20")])]
+
+    def pesos(self, filiais: set[str] | None) -> dict[str, Any]:
+        return {"criticas": [], "linhas": [l for l in self.linhas if filiais is None or l["filial"] in filiais]}
+
+    def produtos(self, filial: str, cliente: str) -> list[dict[str, Any]]:
+        return [{"pedido": f"{filial}-{cliente}"}]
+
+
+def _app(operacoes: list[str]) -> TestClient:
+    app = FastAPI()
+    app.include_router(create_admin_monitoramento_router(
+        service=None, pesos=FakePesos(), require_admin_panel_auth=lambda **_: {"username": "t", "is_admin": False, "filiais": operacoes},
+        require_admin_panel_feature=lambda *_: None, record_security_event=lambda *_, **__: None,
+    ))
+    return TestClient(app)
+
+
+class LeituraTest(unittest.TestCase):
+    def test_colunas_sem_depender_de_acento(self) -> None:
+        colunas = achar_colunas(["Peso item", "Desc. município", "Situação atend. item"])
+        self.assertEqual((colunas["peso"], colunas["cidade"], colunas["situacao_item"], colunas["entrega"]), ("Peso item", "Desc. município", "Situação atend. item", ""))
+
+    def test_ponto_e_milhar(self) -> None:
+        self.assertEqual([numero_br(x) for x in ("1.234,50", "1.234", "3,5", "", "x")], [1234.5, 1234.0, 3.5, 0.0, 0.0])
+
+    def test_so_entra_o_que_vai_no_caminhao(self) -> None:
+        item = ler_item(CAMPOS)
+        self.assertEqual((item["peso"], item["cidade"], item["entrega"], item["reposicao"]), (1234.5, "SANTA LUZIA", "2026-12-31", False))
+        self.assertTrue(ler_item({**CAMPOS, "tipo_pedido": "REPOSIÇÃO"})["reposicao"])
+        for fora in ({"operacao": "VENDA PROD CONSIGNADO"}, {"situacao_pedido": "ANULADO"}, {"situacao_item": "FALTA"}, {"situacao_item": "Anulado parcial"}):
+            self.assertIsNone(ler_item({**CAMPOS, **fora}))
+
+    def test_soma_e_conta_pedidos_uma_vez(self) -> None:
+        linha = somar_por_cliente([_item("1", 5), _item("1", 3), _item("2", 2, reposicao=True)])[0]
+        self.assertEqual((linha["peso"], linha["pedidos"], linha["peso_reposicao"], linha["reposicoes"]), (10, 2, 2, 1))
+
+
+class RotasTest(unittest.TestCase):
+    BASE = "/api/admin/monitoramento/pesos"
+
+    def test_so_as_operacoes_da_pessoa(self) -> None:
+        cliente = _app(["3"])
+        self.assertEqual({l["filial"] for l in cliente.get(self.BASE).json()["linhas"]}, {"3"})
+        self.assertEqual(cliente.get(f"{self.BASE}/4/20").status_code, 403)
+        self.assertEqual(cliente.get(f"{self.BASE}.xlsx?filial=3,4").status_code, 403)
+        self.assertEqual(cliente.get(f"{self.BASE}/3/0010").json()["pedidos"], [{"pedido": "3-10"}])
+
+    def test_excel_segue_os_filtros(self) -> None:
+        def linhas(consulta: str) -> list[tuple[Any, ...]]:
+            return list(load_workbook(BytesIO(_app(["3", "4"]).get(f"{self.BASE}.xlsx?{consulta}").content)).active.iter_rows(min_row=2, values_only=True))
+
+        self.assertEqual([l[:4] for l in linhas("por=cidade")], [("Sumé", "SUMÉ", 9, 1), ("Patos", "PATOS", 7, 1)])
+        self.assertEqual([l[2] for l in linhas("por=cidade&filial=3&sem_reposicao=true")], [5])
+        self.assertEqual([l[1] for l in linhas("por=cliente&cidade=4|SUMÉ")], ["20"])
+
+    def test_nome_com_igual_nao_vira_formula(self) -> None:
+        linha = {**FakePesos().linhas[0], "nome": "=1+1"}
+        self.assertEqual(load_workbook(BytesIO(pesos_em_excel([linha], por="cliente"))).active["C2"].data_type, "s")
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -13,6 +13,7 @@
             <button class="pedido-subtab" type="button" role="tab" id="monDevolucoesTab" tabindex="-1" data-mon-aba="devolucoes" aria-selected="false" aria-controls="monDevolucoes"><i class="bi bi-arrow-return-left me-1" aria-hidden="true"></i>Devoluções seguidas</button>
             <button class="pedido-subtab" type="button" role="tab" id="monClientesTab" tabindex="-1" data-mon-aba="clientes" aria-selected="false" aria-controls="monClientes"><i class="bi bi-person-vcard me-1" aria-hidden="true"></i>Clientes</button>
             <button class="pedido-subtab" type="button" role="tab" id="monAvisosTab" tabindex="-1" data-mon-aba="avisos" aria-selected="false" aria-controls="monAvisos"><i class="bi bi-megaphone me-1" aria-hidden="true"></i>Avisos</button>
+            <button class="pedido-subtab" type="button" role="tab" id="monPesosTab" tabindex="-1" data-mon-aba="pesos" aria-selected="false" aria-controls="monPesos"><i class="bi bi-box-seam me-1" aria-hidden="true"></i>Pesos</button>
             <button class="pedido-subtab" type="button" role="tab" id="monExcecoesTab" tabindex="-1" data-mon-aba="excecoes" aria-selected="false" aria-controls="monExcecoes" hidden><i class="bi bi-calendar-plus me-1" aria-hidden="true"></i>Data</button>
           </div>
 
@@ -85,6 +86,34 @@
               <div class="mon-cresce"><label class="form-label small fw-semibold mb-1" for="monAvisosBusca">Buscar</label><input class="form-control" id="monAvisosBusca" type="search" maxlength="80" placeholder="NB, cliente, mapa, nota ou quem avisou" autocomplete="off"></div>
             </div>
             <div id="monAvisosLista" aria-live="polite"></div>
+          </div>
+
+          <div id="monPesos" role="tabpanel" aria-labelledby="monPesosTab" hidden>
+            <div class="mon-filtros mon-peso-filtros" id="monPesosFiltros">
+              <div class="mon-seg" role="group" aria-label="Ver pesos">
+                <button type="button" data-mon-peso-por="cidade" aria-pressed="true">Por cidade</button>
+                <button type="button" data-mon-peso-por="cliente" aria-pressed="false">Por cliente</button>
+              </div>
+              <div class="mon-cresce"><label class="form-label small fw-semibold mb-1" for="monPesosBusca" id="monPesosBuscaRotulo">Buscar cidade</label><input class="form-control" id="monPesosBusca" type="search" maxlength="80" autocomplete="off"></div>
+              <button class="btn btn-outline-secondary mon-so-celular" type="button" id="monPesosAbrirFiltros" aria-haspopup="dialog"><i class="bi bi-sliders me-1" aria-hidden="true"></i>Filtros<span class="mon-peso-ativos" id="monPesosAtivos" hidden></span></button>
+              <div class="mon-peso-mais" id="monPesosCampos">
+                <div data-mon-grupo-caixa hidden><label class="form-label small fw-semibold mb-1" for="monPesosGrupo">Grupo</label><select class="form-select" id="monPesosGrupo" data-mon-grupo></select></div>
+                <div><label class="form-label small fw-semibold mb-1" for="monPesosFilial">Operação</label><select class="form-select" id="monPesosFilial" data-mon-filial="todas"></select></div>
+                <div id="monPesosEntregaCaixa" hidden><label class="form-label small fw-semibold mb-1" for="monPesosEntrega">Entrega</label><select class="form-select" id="monPesosEntrega"></select></div>
+                <div id="monPesosCidadeCaixa" hidden><label class="form-label small fw-semibold mb-1" for="monPesosCidade">Cidade</label><select class="form-select" id="monPesosCidade"></select></div>
+                <label class="form-check mon-peso-rep"><input class="form-check-input" type="checkbox" id="monPesosReposicao"> Tirar reposições</label>
+              </div>
+            </div>
+            <div id="monPesosVolta"></div>
+            <div id="monPesosTotal"></div>
+            <div id="monPesosAviso"></div>
+            <div id="monPesosSoma" role="status"></div>
+            <div id="monPesosDados"></div>
+            <dialog class="mon mon-aviso mon-gaveta" id="monPesosMais" aria-labelledby="monPesosMaisTitulo">
+              <header class="mon-aviso-cab"><h3 id="monPesosMaisTitulo">Filtros</h3><button class="btn-close" type="button" data-mon-peso-fechar aria-label="Fechar filtros"></button></header>
+              <div class="mon-aviso-corpo" id="monPesosMaisCorpo"></div>
+              <footer class="mon-aviso-pe mon-gaveta-pe"><button class="btn btn-outline-secondary" type="button" data-mon-peso-zerar>Limpar filtros</button><button class="btn btn-primary" type="button" data-mon-peso-fechar id="monPesosVerLista">Ver lista</button></footer>
+            </dialog>
           </div>
 
           <div id="monExcecoes" role="tabpanel" aria-labelledby="monExcecoesTab" hidden>
@@ -174,6 +203,10 @@
           <header class="mon-aviso-cab"><div><h3 id="monAvisoTitulo"></h3><small id="monAvisoSub"></small></div><button class="btn-close" type="button" data-mon-aviso-fechar aria-label="Fechar"></button></header>
           <div class="mon-aviso-corpo" id="monAvisoCorpo"></div>
           <footer class="mon-aviso-pe" id="monAvisoPe"></footer>
+        </dialog>
+        <dialog class="mon mon-aviso mon-gaveta" id="monPesosFolha" aria-labelledby="monPesosFolhaTitulo">
+          <header class="mon-aviso-cab"><div><h3 id="monPesosFolhaTitulo"></h3><small id="monPesosFolhaSub"></small></div><button class="btn-close" type="button" data-mon-peso-fechar aria-label="Fechar"></button></header>
+          <div class="mon-aviso-corpo" id="monPesosFolhaCorpo" aria-live="polite" tabindex="0"></div>
         </dialog>
         <div class="mon-recado" id="monRecado" role="status" aria-live="polite"></div>
       </div>
