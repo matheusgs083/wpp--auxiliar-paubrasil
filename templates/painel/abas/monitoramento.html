@@ -101,13 +101,16 @@
                 <div><label class="form-label small fw-semibold mb-1" for="monPesosFilial">Operação</label><select class="form-select" id="monPesosFilial" data-mon-filial="todas"></select></div>
                 <div id="monPesosEntregaCaixa" hidden><label class="form-label small fw-semibold mb-1" for="monPesosEntrega">Entrega</label><select class="form-select" id="monPesosEntrega"></select></div>
                 <div id="monPesosCidadeCaixa" hidden><label class="form-label small fw-semibold mb-1" for="monPesosCidade">Cidade</label><select class="form-select" id="monPesosCidade"></select></div>
+                <div id="monPesosCompararCaixa" hidden><label class="form-label small fw-semibold mb-1" for="monPesosComparar">Comparar com</label><select class="form-select" id="monPesosComparar"></select></div>
                 <label class="form-check mon-peso-rep"><input class="form-check-input" type="checkbox" id="monPesosReposicao"> Tirar reposições</label>
+                <label class="form-check mon-peso-rep" id="monPesosMudouCaixa" hidden><input class="form-check-input" type="checkbox" id="monPesosMudou"> Só o que mudou</label>
               </div>
             </div>
             <div id="monPesosVolta"></div>
             <div id="monPesosTotal"></div>
             <div id="monPesosAviso"></div>
             <div id="monPesosSoma" role="status"></div>
+            <div id="monPesosEvolucao"></div>
             <div id="monPesosDados"></div>
             <dialog class="mon mon-aviso mon-gaveta" id="monPesosMais" aria-labelledby="monPesosMaisTitulo">
               <header class="mon-aviso-cab"><h3 id="monPesosMaisTitulo">Filtros</h3><button class="btn-close" type="button" data-mon-peso-fechar aria-label="Fechar filtros"></button></header>

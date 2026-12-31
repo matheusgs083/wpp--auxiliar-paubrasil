@@ -151,6 +151,9 @@ def resumo_geracao(job: Mapping[str, Any]) -> dict[str, Any]:
         key=lambda valor: (len(valor), valor),
     )
     erro = str(job.get("failure_reason") or job.get("error") or "") if status in {"failed", "partial_success"} else ""
+    if status == "partial_success" and not erro and isinstance(job.get("result"), Mapping):
+        # O arquivo foi baixado, mas o painel recusou: sem isto a tela dizia que deu certo.
+        erro = " ".join(str(item) for item in job["result"].get("import_errors") or [])
     pos = importacao.get("post_actions") if isinstance(importacao.get("post_actions"), Mapping) else {}
     return {
         "id": str(job.get("id") or ""),

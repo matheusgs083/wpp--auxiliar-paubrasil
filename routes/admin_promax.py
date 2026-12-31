@@ -3098,9 +3098,10 @@ def create_admin_promax_router(
                     puxada_to_filial = {}
             filiais = _detect_critica_filiais(csv_bytes, puxada_to_filial=puxada_to_filial)
             if not filiais:
+                vazio = sum(1 for linha in _decode_csv_text(csv_bytes).splitlines() if linha.strip(" ;")) <= 1
                 raise HTTPException(
                     status_code=400,
-                    detail=f"Nao consegui identificar a filial no CSV da critica: {item.filename}.",
+                    detail=f"A crítica veio sem nenhum pedido ({item.filename}). A anterior foi mantida." if vazio else f"Nao consegui identificar a filial no CSV da critica: {item.filename}.",
                 )
             for filial in filiais:
                 import_service = critica_import_services.get(filial)

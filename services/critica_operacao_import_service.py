@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import csv
 import io
+import logging
 import unicodedata
 from dataclasses import asdict, dataclass
 from datetime import date, datetime
@@ -15,7 +16,7 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
 from bot_api.commercial_scope import normalize_numeric_code
-from bot_api.services.filial_labels import FILIAL_LABELS
+from bot_api.services.filial_labels import CDD_POR_FILIAL, FILIAL_LABELS
 from bot_api.services.critica_rn_import_service import (
     _clean_text,
     _detect_delimiter,
@@ -34,7 +35,10 @@ from bot_api.services.import_publication import (
 )
 
 
+logger = logging.getLogger(__name__)
+
 EXPECTED_EXTENSION_SET = {".csv"}
+FILIAL_POR_CDD = {cdd: filial for filial, cdd in CDD_POR_FILIAL.items()}
 B2B_PRICE_ORIGINS = {"B2BG", "B2BGA"}
 B2B_PRICE_TOLERANCE = Decimal("0.60")
 EXPECTED_HEADERS = {
@@ -746,14 +750,23 @@ def _build_new_report_header_map(headers: list[str]) -> dict[str, str]:
 
 
 def _resolve_new_report_filial(operation_name: str, raw_unit_code: str, expected_filial: str = "") -> str:
+    """Operação da linha; ``""`` quando o relatório traz uma unidade que não é de nenhuma delas.
+
+    Só a linha sem unidade nenhuma vale para a operação que está sendo importada: uma unidade
+    desconhecida não pode cair nela, porque o mesmo arquivo é importado para todas.
+    """
     normalized_operation = _normalized_header(operation_name)
+    unit_code = normalize_numeric_code(raw_unit_code)
+    if unit_code in FILIAL_POR_CDD:
+        return FILIAL_POR_CDD[unit_code]
     for code, label in FILIAL_LABELS.items():
         if _normalized_header(label) and _normalized_header(label) in normalized_operation:
             return normalize_numeric_code(code)
-    candidate = normalize_numeric_code(raw_unit_code)
-    if candidate in FILIAL_LABELS:
-        return candidate
-    return normalize_numeric_code(expected_filial)
+    if "itapora" in normalized_operation:  # o Cora abrevia Itaporanga
+        return "2"
+    if unit_code in FILIAL_LABELS:
+        return unit_code
+    return "" if normalized_operation or unit_code else normalize_numeric_code(expected_filial)
 
 
 def _build_new_report_critica_rows_from_mapping_rows(
@@ -766,6 +779,7 @@ def _build_new_report_critica_rows_from_mapping_rows(
 ) -> list[CriticaOperacaoRow]:
     rows: list[CriticaOperacaoRow] = []
     orders_with_total: set[tuple[str, str]] = set()
+    desconhecidas: set[str] = set()
 
     def value(row: dict[str, Any], name: str) -> str:
         actual = header_map.get(name, "")
@@ -776,6 +790,9 @@ def _build_new_report_critica_rows_from_mapping_rows(
             continue
         operation_name = _clean_text(value(row, "Desc. unidade entrega"))
         filial = _resolve_new_report_filial(operation_name, value(row, "Cód. unidade entrega"), expected_filial)
+        if not filial:
+            desconhecidas.add(operation_name or value(row, "Cód. unidade entrega"))
+            continue
         if expected_filial and filial != normalize_numeric_code(expected_filial):
             continue
         pedido = normalize_numeric_code(value(row, "Número pedido"))
@@ -838,6 +855,8 @@ def _build_new_report_critica_rows_from_mapping_rows(
                 payload=payload,
             )
         )
+    if desconhecidas:
+        logger.warning("Crítica: unidade desconhecida ficou de fora: %s", ", ".join(sorted(desconhecidas)))
     return rows
 
 

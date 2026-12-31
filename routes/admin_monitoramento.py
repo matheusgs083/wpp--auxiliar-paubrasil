@@ -248,6 +248,17 @@ def create_admin_monitoramento_router(
     def pesos_da_critica(context: dict[str, Any] = Depends(contexto)) -> dict[str, Any]:
         return {"ok": True, **tentar(lambda: pesos.pesos(filiais_liberadas(context)))}
 
+    def ler_lotes(lotes: str) -> list[int]:
+        partes = [p for p in lotes.split(",") if p]
+        if len(partes) > 40 or not all(p.isdigit() and len(p) < 19 for p in partes):
+            raise HTTPException(status_code=422, detail="Crítica anterior inválida.")
+        return [int(p) for p in partes]
+
+    @router.get("/api/admin/monitoramento/pesos/anteriores")
+    def pesos_anteriores(lotes: str = Query(max_length=400), context: dict[str, Any] = Depends(contexto)) -> dict[str, Any]:
+        numeros = ler_lotes(lotes)
+        return {"ok": True, "linhas": tentar(lambda: pesos.anteriores(filiais_liberadas(context), numeros))}
+
     @router.get("/api/admin/monitoramento/pesos.xlsx")
     def pesos_excel(
         por: Literal["cidade", "cliente"] = "cidade",
@@ -256,16 +267,26 @@ def create_admin_monitoramento_router(
         entrega: str = Query(default="", max_length=10),
         busca: str = Query(default="", max_length=80),
         sem_reposicao: bool = False,
+        antes: str = Query(default="", max_length=400),
+        so_mudou: bool = False,
         context: dict[str, Any] = Depends(contexto),
     ) -> Response:
         filiais, termo = escolher_varias(context, filial), busca.strip().lower()
-        linhas = [
-            l for l in tentar(lambda: pesos.pesos(filiais))["linhas"]
-            if (not cidade or f"{l['filial']}|{l['cidade']}" == cidade) and (not entrega or l["entrega"] == entrega)
-            and (not termo or termo in (l["cidade"] if por == "cidade" else f"{l['cliente']} {l['nome']} {l['cidade']}").lower())
-        ]
+        lotes = ler_lotes(antes)
+        atual = tentar(lambda: pesos.pesos(filiais))
+        datas = {c["filial"]: c["data"] for c in atual["criticas"]}
+
+        def filtrar(itens: list[dict[str, Any]]) -> list[dict[str, Any]]:
+            # Crítica de outro dia tem outra data de entrega: comparar pela data esvaziaria a lista.
+            return [
+                l for l in itens
+                if (not cidade or f"{l['filial']}|{l['cidade']}" == cidade) and (not entrega or l["entrega"] == entrega or l.get("data", datas.get(l["filial"])) != datas.get(l["filial"]))
+                and (not termo or termo in (l["cidade"] if por == "cidade" else f"{l['cliente']} {l['nome']} {l['cidade']}").lower())
+            ]
+
+        linhas, velhas = filtrar(atual["linhas"]), filtrar(tentar(lambda: pesos.anteriores(filiais, lotes))) if lotes else None
         return Response(
-            pesos_em_excel(linhas, por=por, sem_reposicao=sem_reposicao), media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            pesos_em_excel(linhas, por=por, sem_reposicao=sem_reposicao, antes=velhas, so_mudou=so_mudou), media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
             headers={"Content-Disposition": f'attachment; filename="pesos-por-{por}-{hoje().isoformat()}.xlsx"', "Cache-Control": "no-store"},
         )
 

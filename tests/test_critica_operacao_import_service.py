@@ -39,6 +39,15 @@ class CriticaOperacaoImportServiceTests(unittest.TestCase):
         self.assertEqual(patos[0].payload["Origem Pedido"], "BEES")
         self.assertEqual(sume[0].payload["Origem Pedido"], "DIGITADO")
 
+    def test_unidade_abreviada_nao_entra_nas_outras_operacoes(self) -> None:
+        cabecalho = "Cód. unidade entrega;Desc. unidade entrega;Número pedido;Cód. cliente;Cód. setor;Cód. produto;Peso item"
+        linhas = ["820288;Pau Brasil Itapora;1;10;5;1;3,5", "999;Pau Brasil Itapora;2;10;5;1;3,5", "747530;Pau Brasil Filial Patos;3;11;5;1;2", "123456;Unidade Nova;4;12;5;1;2"]
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "pedidos.csv"
+            path.write_text("\n".join([cabecalho, *linhas]), encoding="utf-8")
+            pedidos = {filial: [row.pedido for row in _load_critica_operacao_rows(path, expected_filial=filial)] for filial in "12345678"}
+        self.assertEqual({f: p for f, p in pedidos.items() if p}, {"2": ["1", "2"], "3": ["3"]})
+
     def test_build_rows_generates_dynamic_criticas_from_minimum_price_without_exposing_te(self) -> None:
         headers = [
             "Filial Origem",

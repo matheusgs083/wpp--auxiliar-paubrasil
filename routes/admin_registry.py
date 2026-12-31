@@ -426,6 +426,23 @@ def _register_admin_rota_financeira_routes(app: FastAPI, *, deps: dict[str, Any]
     )
 
 
+def _guardar_pesos_da_critica(deps: dict[str, Any]) -> Callable[[str], Any]:
+    """Depois da crítica entrar, guarda o resumo dos pesos para a aba Pesos mostrar a evolução."""
+    from bot_api.services.monitoramento_pesos import PesosService
+    from bot_api.services.monitoramento_service import MonitoramentoService
+
+    settings, seguir = deps["settings"], deps["after_critica_operacao_import"]
+    pesos = PesosService(MonitoramentoService(database_url=settings.reports_database_url, schema=settings.reports_db_schema))
+
+    def depois(motivo: str) -> Any:
+        try:
+            return seguir(motivo)
+        finally:
+            pesos.guardar()
+
+    return depois
+
+
 def _register_admin_monitoramento_routes(app: FastAPI, *, deps: dict[str, Any]) -> None:
     from bot_api.services.bees_controle import BeesControleService
     from bot_api.services.monitoramento_avisos import AvisosService
@@ -601,7 +618,7 @@ def _register_admin_promax_routes(app: FastAPI, *, deps: dict[str, Any]) -> None
             critica_operacao_import_services=deps["critica_operacao_import_services"],
             liga_entrega_report_store=deps["liga_entrega_report_store"],
             liga_entrega_raw_sql_import_service=deps.get("liga_entrega_raw_sql_import_service"),
-            after_critica_operacao_import=deps["after_critica_operacao_import"],
+            after_critica_operacao_import=_guardar_pesos_da_critica(deps),
             require_admin_panel_auth=deps["require_admin_panel_auth"],
             require_admin_panel_feature=deps["require_admin_panel_feature"],
             record_security_event=deps["record_security_event"],
