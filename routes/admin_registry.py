@@ -446,6 +446,7 @@ def _guardar_pesos_da_critica(deps: dict[str, Any]) -> Callable[[str], Any]:
 def _register_admin_monitoramento_routes(app: FastAPI, *, deps: dict[str, Any]) -> None:
     from bot_api.services.bees_controle import BeesControleService
     from bot_api.services.monitoramento_avisos import AvisosService
+    from bot_api.services.monitoramento_medias import MediasService
     from bot_api.services.monitoramento_pesos import PesosService
     from bot_api.services.monitoramento_service import MonitoramentoService
 
@@ -465,6 +466,7 @@ def _register_admin_monitoramento_routes(app: FastAPI, *, deps: dict[str, Any]) 
             service=service,
             bees_controle=BeesControleService(monitoramento=service),
             pesos=PesosService(service),
+            medias=MediasService(service, getattr(deps.get("dprodutos_import_service"), "lookup_medidas", None)),
             avisos=AvisosService(
                 monitoramento=service,
                 dclientes=dclientes,

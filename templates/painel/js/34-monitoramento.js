@@ -57,7 +57,7 @@
       if (monUi.aba === "relacao") monPrepararRelacao();
       if (monUi.aba === "avisos") monCarregarAvisos();
       if (monUi.aba === "pesos") monCarregarPesos();
-      monEl("monExcecoesTab").hidden = !monPodeExcecoes();
+      if (monEl("monExcecoesTab").hidden === monPodeExcecoes()) { monEl("monExcecoesTab").hidden = !monPodeExcecoes(); renderNavCelular(); }
       if (monUi.aba === "excecoes") monCarregarExcecoes();
       return !monUi.erro;
     }
@@ -95,7 +95,34 @@
       document.querySelectorAll("[data-mon-filial]").forEach(select => {
         const todas = select.dataset.monFilial === "todas" && operacoes.length > 1 ? '<option value="">Todas</option>' : "";
         monOpcoes(select, todas + operacoes.map(o => `<option value="${escapeHtml(o.filial)}">${escapeHtml(o.nome)}</option>`).join(""));
+        monBotoesFilial(select, operacoes.length);
       });
+    }
+
+    // No computador, poucas operações (as do grupo escolhido) viram botões: trocar de uma para outra é um clique.
+    function monBotoesFilial(select, quantas) {
+      const caixa = select.parentElement;
+      let botoes = caixa.querySelector("[data-mon-filiais]");
+      if (!botoes) {
+        select.insertAdjacentHTML("afterend", '<div class="mon-seg" role="group" aria-label="Operação" data-mon-filiais></div>');
+        botoes = select.nextElementSibling;
+        botoes.addEventListener("click", event => {
+          const botao = event.target.closest("button");
+          if (!botao || select.value === botao.dataset.valor) return;
+          select.value = botao.dataset.valor;
+          select.dispatchEvent(new Event("change", { bubbles: true }));
+        });
+        select.addEventListener("change", () => monMarcarFilial(select));
+      }
+      caixa.classList.toggle("mon-com-botoes", quantas > 1 && quantas <= 5);
+      if (botoes.dataset.html !== select.dataset.html) {
+        botoes.dataset.html = select.dataset.html;
+        botoes.innerHTML = Array.from(select.options, o => `<button type="button" data-valor="${escapeHtml(o.value)}">${escapeHtml(o.textContent)}</button>`).join("");
+      }
+      monMarcarFilial(select);
+    }
+    function monMarcarFilial(select) {
+      select.parentElement.querySelectorAll("[data-mon-filiais] button").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.valor === select.value)));
     }
 
     function monEscolherGrupo(grupo) {
@@ -201,6 +228,7 @@
         if (ativa) botao.scrollIntoView({ block: "nearest", inline: "center" });
       });
       monBordasAbas();
+      renderNavCelular();
       if (aba === "relacao") monPrepararRelacao();
       if (aba === "devolucoes") monCarregarDevolucoes();
       if (aba === "avisos") monCarregarAvisos();

@@ -84,6 +84,7 @@ def create_admin_monitoramento_router(
     avisos: Any | None = None,
     bees_controle: Any | None = None,
     pesos: Any | None = None,
+    medias: Any = None,
     worker_token: str | None = None,
     hoje: Callable[[], date] = date.today,
     relogio: Callable[[], float] = time.monotonic,
@@ -259,11 +260,18 @@ def create_admin_monitoramento_router(
         numeros = ler_lotes(lotes)
         return {"ok": True, "linhas": tentar(lambda: pesos.anteriores(filiais_liberadas(context), numeros))}
 
+    @router.get("/api/admin/monitoramento/pesos/medias")
+    def pesos_medias(context: dict[str, Any] = Depends(contexto)) -> dict[str, Any]:
+        """Média entregue por cidade. Vem separada: na primeira vez há meses de 03.02.37 a resumir."""
+        filiais = filiais_liberadas(context)
+        return {"ok": True, **(tentar(lambda: medias.medias(filiais, pesos.atual())) if medias else {"medias": [], "preparando": False})}
+
     @router.get("/api/admin/monitoramento/pesos.xlsx")
     def pesos_excel(
         por: Literal["cidade", "cliente"] = "cidade",
         filial: str = Query(default="", max_length=80),
-        cidade: str = Query(default="", max_length=120),
+        unidade: Literal["kg", "hl"] = "kg",
+        cidade: list[str] = Query(default_factory=list, max_length=300),
         entrega: str = Query(default="", max_length=10),
         busca: str = Query(default="", max_length=80),
         sem_reposicao: bool = False,
@@ -275,18 +283,25 @@ def create_admin_monitoramento_router(
         lotes = ler_lotes(antes)
         atual = tentar(lambda: pesos.pesos(filiais))
         datas = {c["filial"]: c["data"] for c in atual["criticas"]}
+        cidades = {c for c in cidade if c}
 
         def filtrar(itens: list[dict[str, Any]]) -> list[dict[str, Any]]:
             # Crítica de outro dia tem outra data de entrega: comparar pela data esvaziaria a lista.
             return [
                 l for l in itens
-                if (not cidade or f"{l['filial']}|{l['cidade']}" == cidade) and (not entrega or l["entrega"] == entrega or l.get("data", datas.get(l["filial"])) != datas.get(l["filial"]))
+                if (not cidades or f"{l['filial']}|{l['cidade']}" in cidades) and (not entrega or l["entrega"] == entrega or l.get("data", datas.get(l["filial"])) != datas.get(l["filial"]))
                 and (not termo or termo in (l["cidade"] if por == "cidade" else f"{l['cliente']} {l['nome']} {l['cidade']}").lower())
             ]
 
         linhas, velhas = filtrar(atual["linhas"]), filtrar(tentar(lambda: pesos.anteriores(filiais, lotes))) if lotes else None
+        por_cidade = None
+        if por == "cidade" and medias and not entrega:
+            try:
+                por_cidade = {(FILIAL_LABELS.get(m["filial"], m["filial"]), m["cidade"]): m for m in medias.medias(filiais, pesos.atual())["medias"]} or None
+            except Exception:
+                logger.exception("Planilha de pesos sem a média das cidades.")
         return Response(
-            pesos_em_excel(linhas, por=por, sem_reposicao=sem_reposicao, antes=velhas, so_mudou=so_mudou), media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            pesos_em_excel(linhas, por=por, unidade=unidade, sem_reposicao=sem_reposicao, antes=velhas, so_mudou=so_mudou, medias=por_cidade), media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
             headers={"Content-Disposition": f'attachment; filename="pesos-por-{por}-{hoje().isoformat()}.xlsx"', "Cache-Control": "no-store"},
         )
 

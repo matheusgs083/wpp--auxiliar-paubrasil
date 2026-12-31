@@ -2,7 +2,7 @@
 
 O relatório de pedidos que alimenta a crítica traz o peso de cada item, a cidade e a situação.
 Aqui ele só é lido e somado: não há importação própria, então os pesos mudam junto com a crítica.
-Cada crítica importada deixa um resumo guardado, para a tela mostrar o que mudou de uma para outra.
+As últimas críticas importadas deixam um resumo guardado, para a tela mostrar o que mudou de uma para outra.
 """
 
 from __future__ import annotations
@@ -27,11 +27,14 @@ from bot_api.services.planilha_simples import DIA, lista_em_excel
 
 logger = logging.getLogger(__name__)
 
-# O importador só mantém as 3 últimas críticas inteiras; o resumo dos pesos fica por mais tempo.
-DIAS_HISTORICO = 15
+# O importador só mantém as 3 últimas críticas inteiras. Do resumo ficam as últimas versões da entrega
+# atual e, das entregas que já passaram, só a versão final.
+VERSOES_DA_ENTREGA = 5
+DIAS_HISTORICO = 7
 # Colunas do relatório, comparadas sem acento nem espaço (o cabeçalho muda de uma versão para outra).
 COLUNAS = {
     "peso": ("pesoitem",),
+    "hl": ("volumehectolitro",),
     "quantidade": ("quantvenda",),
     "unidade": ("unidadevenda", "unidadeproduto"),
     "cidade": ("descmunicipio", "municipio"),
@@ -44,6 +47,7 @@ COLUNAS = {
     "unidade_nome": ("descunidadeentrega",),
 }
 SEM_CIDADE = "Sem cidade"
+MUDOU = {"kg": 0.5, "hl": 0.005}  # menos que isto é arredondamento
 
 
 class PesosService:
@@ -54,19 +58,26 @@ class PesosService:
 
     def pesos(self, filiais: set[str] | None) -> dict[str, Any]:
         """Uma linha por cliente, cidade e dia de entrega; a tela soma por cidade."""
-        criticas = [c for c in self._criticas() if filiais is None or c["filial"] in filiais]
+        todas = self._criticas()
+        criticas = [c for c in todas if filiais is None or c["filial"] in filiais]
         nomes = {c["filial"]: FILIAL_LABELS.get(c["filial"], c["filial"]) for c in criticas}
-        linhas = [{**l, "operacao": nomes[l["filial"]]} for l in self._linhas() if l["filial"] in nomes]
+        linhas = [{**l, "operacao": nomes[l["filial"]]} for l in self._linhas(todas) if l["filial"] in nomes]
         # O que interessa é o dia da entrega; a data da importação é a de quando a crítica foi buscada.
         entregas = {filial: dia_da_entrega(l for l in linhas if l["filial"] == filial) for filial in nomes}
         return {
             "criticas": [
-                {"filial": c["filial"], "operacao": nomes[c["filial"]], "lote": c["lote"], "data": entregas[c["filial"]] or c["data"], "importada_em": c["importada_em"], "sem_peso": not c["colunas"]["peso"]}
+                {"filial": c["filial"], "operacao": nomes[c["filial"]], "lote": c["lote"], "data": entregas[c["filial"]] or c["data"], "importada_em": c["importada_em"], "sem_peso": not c["colunas"]["peso"], "sem_hl": not c["colunas"]["hl"]}
                 for c in criticas
             ],
             "linhas": linhas,
             "historico": self._historico(sorted(nomes)),
         }
+
+    def atual(self) -> dict[str, Any]:
+        """Todas as operações, só com o que a média das cidades precisa."""
+        criticas = self._criticas()
+        linhas = self._linhas(criticas)
+        return {"criticas": [{"filial": c["filial"], "lote": c["lote"], "data": dia_da_entrega(l for l in linhas if l["filial"] == c["filial"]) or c["data"]} for c in criticas], "linhas": linhas}
 
     def anteriores(self, filiais: set[str] | None, lotes: Iterable[int]) -> list[dict[str, Any]]:
         """As linhas de críticas já substituídas, no mesmo formato da atual."""
@@ -94,26 +105,42 @@ class PesosService:
                 conn.execute(
                     sql.SQL("UPDATE {} SET por_entrega = TRUE, data = COALESCE(NULLIF(linhas->0->>'entrega', '')::date, data) WHERE NOT por_entrega").format(self._tabela())
                 )
+                # O hectolitro veio depois: quem ainda está inteiro no banco é somado de novo com ele.
+                for coluna in ("hl", "hl_reposicao"):
+                    conn.execute(sql.SQL("ALTER TABLE {} ADD COLUMN IF NOT EXISTS {} NUMERIC(16, 4)").format(self._tabela(), sql.Identifier(coluna)))
             novas = [c for c in self._criticas(ativas=False) if c["colunas"]["peso"]]
             for critica in novas:
                 linhas = self._somar([critica])
-                total = {campo: sum(l[campo] for l in linhas) for campo in ("peso", "peso_reposicao", "pedidos", "reposicoes")}
+                total = {campo: sum(l[campo] for l in linhas) for campo in ("peso", "peso_reposicao", "hl", "hl_reposicao", "pedidos", "reposicoes")}
                 with self.base._connect() as conn:
                     conn.execute(
                         sql.SQL(
-                            "INSERT INTO {t} (lote, filial, data, importada_em, peso, peso_reposicao, pedidos, reposicoes, linhas, por_entrega) "
-                            "SELECT b.id, %(filial)s, COALESCE(NULLIF(%(entrega)s, '')::date, b.reference_date), b.imported_at, %(peso)s, %(peso_reposicao)s, %(pedidos)s, %(reposicoes)s, %(linhas)s::jsonb, TRUE "
-                            "FROM {b} b WHERE b.id = %(lote)s ON CONFLICT (lote) DO NOTHING"
+                            "INSERT INTO {t} (lote, filial, data, importada_em, peso, peso_reposicao, hl, hl_reposicao, pedidos, reposicoes, linhas, por_entrega) "
+                            "SELECT b.id, %(filial)s, COALESCE(NULLIF(%(entrega)s, '')::date, b.reference_date), b.imported_at, %(peso)s, %(peso_reposicao)s, %(hl)s, %(hl_reposicao)s, %(pedidos)s, %(reposicoes)s, %(linhas)s::jsonb, TRUE "
+                            "FROM {b} b WHERE b.id = %(lote)s ON CONFLICT (lote) DO UPDATE SET hl = EXCLUDED.hl, hl_reposicao = EXCLUDED.hl_reposicao, linhas = EXCLUDED.linhas"
                         ).format(t=self._tabela(), b=self.base._t("import_batches")),
                         {**total, "filial": critica["filial"], "lote": critica["lote"], "entrega": dia_da_entrega(linhas), "linhas": json.dumps(linhas, ensure_ascii=False)},
                     )
             if novas:
-                with self.base._connect() as conn:
-                    conn.execute(sql.SQL("DELETE FROM {} WHERE importada_em < NOW() - make_interval(days => %s)").format(self._tabela()), (DIAS_HISTORICO,))
+                self._limpar()
             return len(novas)
         except (psycopg.Error, RuntimeError):
             logger.exception("Não consegui guardar o histórico dos pesos.")  # a comparação falta, mas os pesos de agora continuam
             return 0
+
+    def _limpar(self) -> None:
+        with self.base._connect() as conn:
+            conn.execute(
+                sql.SQL(
+                    "WITH ordem AS (SELECT lote, data, importada_em, max(data) OVER (PARTITION BY filial) AS atual, "
+                    "row_number() OVER (PARTITION BY filial, data ORDER BY lote DESC) AS n FROM {t}) "
+                    "DELETE FROM {t} h USING ordem o WHERE o.lote = h.lote "
+                    "AND (o.n > CASE WHEN o.data = o.atual THEN %s ELSE 1 END OR o.importada_em < NOW() - make_interval(days => %s)) "
+                    # O lote que ainda está inteiro no importador seria resumido de novo na próxima vez.
+                    "AND NOT EXISTS (SELECT 1 FROM {b} b WHERE b.id = h.lote)"
+                ).format(t=self._tabela(), b=self.base._t("import_batches")),
+                (VERSOES_DA_ENTREGA, DIAS_HISTORICO),
+            )
 
     def _tabela(self) -> sql.Composed:
         return self.base._t("monitoramento_pesos_historico")
@@ -125,26 +152,29 @@ class PesosService:
         if not self._tem_historico():
             return []
         linhas = self.base._consultar(
-            sql.SQL("SELECT lote, filial, data, importada_em, peso, peso_reposicao, pedidos, reposicoes FROM {} WHERE filial = ANY(%s) ORDER BY importada_em, lote").format(self._tabela()), (filiais,)
+            sql.SQL("SELECT lote, filial, data, importada_em, peso, peso_reposicao, pedidos, reposicoes, hl, hl_reposicao FROM {} WHERE filial = ANY(%s) ORDER BY importada_em, lote").format(self._tabela()), (filiais,)
         )
         return [
-            {"lote": lote, "filial": filial, "data": data.isoformat() if data else "", "importada_em": _momento(em), "peso": float(peso), "peso_reposicao": float(rep), "pedidos": pedidos, "reposicoes": reposicoes}
-            for lote, filial, data, em, peso, rep, pedidos, reposicoes in linhas
+            {"lote": lote, "filial": filial, "data": data.isoformat() if data else "", "importada_em": _momento(em), "peso": float(peso), "peso_reposicao": float(rep), "pedidos": pedidos, "reposicoes": reposicoes,
+             "hl": None if hl is None else float(hl), "hl_reposicao": float(hl_rep or 0)}
+            for lote, filial, data, em, peso, rep, pedidos, reposicoes, hl, hl_rep in linhas
         ]
 
     def produtos(self, filial: str, cliente: str) -> list[dict[str, Any]]:
         """Pedidos do cliente na crítica atual, com os produtos e o peso de cada um."""
         pedidos: dict[str, dict[str, Any]] = {}
         for item in self._itens([c for c in self._criticas() if c["filial"] == filial], cliente=cliente):
-            pedido = pedidos.setdefault(item["pedido"], {"pedido": item["pedido"], "entrega": item["entrega"], "reposicao": item["reposicao"], "peso": 0.0, "produtos": {}})
+            pedido = pedidos.setdefault(item["pedido"], {"pedido": item["pedido"], "entrega": item["entrega"], "reposicao": item["reposicao"], "peso": 0.0, "hl": 0.0, "produtos": {}})
             pedido["peso"] += item["peso"]
+            pedido["hl"] += item["hl"]
             produto = pedido["produtos"].setdefault(
-                (item["produto"], item["unidade"]), {"codigo": item["produto"], "nome": item["nome_produto"], "unidade": item["unidade"], "quantidade": 0.0, "peso": 0.0}
+                (item["produto"], item["unidade"]), {"codigo": item["produto"], "nome": item["nome_produto"], "unidade": item["unidade"], "quantidade": 0.0, "peso": 0.0, "hl": 0.0}
             )
             produto["quantidade"] += item["quantidade"]
             produto["peso"] += item["peso"]
+            produto["hl"] += item["hl"]
         return [
-            {**p, "peso": round(p["peso"], 2), "produtos": [{**x, "quantidade": round(x["quantidade"], 3), "peso": round(x["peso"], 2)} for x in sorted(p["produtos"].values(), key=lambda x: -x["peso"])]}
+            {**p, "peso": round(p["peso"], 2), "hl": round(p["hl"], 4), "produtos": [{**x, "quantidade": round(x["quantidade"], 3), "peso": round(x["peso"], 2), "hl": round(x["hl"], 4)} for x in sorted(p["produtos"].values(), key=lambda x: -x["peso"])]}
             for p in sorted(pedidos.values(), key=lambda p: -p["peso"])
         ]
 
@@ -156,7 +186,7 @@ class PesosService:
             return []
         origem = (
             sql.SQL("{s} s JOIN {b} b ON b.id = s.active_batch_id WHERE s.dataset_name").format(s=self.base._t("dataset_state"), b=self.base._t("import_batches"))
-            if ativas else sql.SQL("{b} b WHERE NOT EXISTS (SELECT 1 FROM {h} h WHERE h.lote = b.id) AND b.dataset_name").format(b=self.base._t("import_batches"), h=self._tabela())
+            if ativas else sql.SQL("{b} b WHERE NOT EXISTS (SELECT 1 FROM {h} h WHERE h.lote = b.id AND h.hl IS NOT NULL) AND b.dataset_name").format(b=self.base._t("import_batches"), h=self._tabela())
         )
         linhas = self.base._consultar(
             sql.SQL(
@@ -175,8 +205,7 @@ class PesosService:
         ]
         return sorted(saida, key=lambda c: int(c["filial"] or 0))
 
-    def _linhas(self) -> list[dict[str, Any]]:
-        criticas = self._criticas()
+    def _linhas(self, criticas: list[dict[str, Any]]) -> list[dict[str, Any]]:
         chave = tuple(sorted((c["filial"], c["lote"]) for c in criticas))
         with self._lock:
             if self._cache and self._cache[0] == chave:
@@ -259,7 +288,7 @@ def ler_item(campos: Mapping[str, str]) -> dict[str, Any] | None:
     if _chave(campos["situacao_pedido"]).startswith(("anulado", "cancelado")) or _chave(campos["situacao_item"]).startswith(("anulado", "falta")):
         return None
     return {
-        "peso": numero_br(campos["peso"]), "quantidade": numero_br(campos["quantidade"]), "unidade": campos["unidade"].strip(),
+        "peso": numero_br(campos["peso"]), "hl": numero_br(campos["hl"]), "quantidade": numero_br(campos["quantidade"]), "unidade": campos["unidade"].strip(),
         "cidade": nome_cidade(campos["cidade"]), "entrega": _dia(campos["entrega"]),
         "reposicao": _chave(campos["tipo_pedido"] or campos["operacao"]) == "reposicao",
     }
@@ -285,16 +314,18 @@ def somar_por_cliente(itens: Iterable[Mapping[str, Any]]) -> list[dict[str, Any]
     grupos: dict[tuple[str, ...], dict[str, Any]] = {}
     for item in itens:
         chave = (item["filial"], item["cliente"], item["cidade"], item["entrega"])
-        grupo = grupos.setdefault(chave, {"nome": item["nome"], "peso": 0.0, "peso_reposicao": 0.0, "pedidos": set(), "reposicoes": set()})
+        grupo = grupos.setdefault(chave, {"nome": item["nome"], "peso": 0.0, "peso_reposicao": 0.0, "hl": 0.0, "hl_reposicao": 0.0, "pedidos": set(), "reposicoes": set()})
         grupo["peso"] += item["peso"]
+        grupo["hl"] += item["hl"]
         grupo["pedidos"].add(item["pedido"])
         if item["reposicao"]:
             grupo["peso_reposicao"] += item["peso"]
+            grupo["hl_reposicao"] += item["hl"]
             grupo["reposicoes"].add(item["pedido"])
     return [
         {
             "filial": filial, "cliente": cliente, "nome": g["nome"], "cidade": cidade, "entrega": entrega, "peso": round(g["peso"], 2), "peso_reposicao": round(g["peso_reposicao"], 2),
-            "pedidos": len(g["pedidos"]), "reposicoes": len(g["reposicoes"]),
+            "hl": round(g["hl"], 4), "hl_reposicao": round(g["hl_reposicao"], 4), "pedidos": len(g["pedidos"]), "reposicoes": len(g["reposicoes"]),
         }
         for (filial, cliente, cidade, entrega), g in grupos.items()
     ]
@@ -303,41 +334,54 @@ def somar_por_cliente(itens: Iterable[Mapping[str, Any]]) -> list[dict[str, Any]
 def _agrupar(linhas: Iterable[Mapping[str, Any]], *, por: str, sem_reposicao: bool, com_entrega: bool) -> dict[tuple[str, ...], dict[str, Any]]:
     grupos: dict[tuple[str, ...], dict[str, Any]] = {}
     for l in linhas:
-        pedidos, peso = l["pedidos"] - (l["reposicoes"] if sem_reposicao else 0), l["peso"] - (l["peso_reposicao"] if sem_reposicao else 0)
+        pedidos = l["pedidos"] - (l["reposicoes"] if sem_reposicao else 0)
         if pedidos <= 0:
             continue
         chave = (l["operacao"], l["cidade"]) if por == "cidade" else (l["operacao"], l["cliente"], l["cidade"], *([l["entrega"]] if com_entrega else []))
-        g = grupos.setdefault(chave, {"nome": l["nome"], "peso": 0.0, "pedidos": 0, "clientes": set()})
-        g["peso"] += peso
+        g = grupos.setdefault(chave, {"nome": l["nome"], "kg": 0.0, "hl": 0.0, "pedidos": 0, "clientes": set()})
+        g["kg"] += l["peso"] - (l["peso_reposicao"] if sem_reposicao else 0)
+        g["hl"] += l.get("hl", 0) - (l.get("hl_reposicao", 0) if sem_reposicao else 0)
         g["pedidos"] += pedidos
         g["clientes"].add((l["filial"], l["cliente"]))
     return grupos
 
 
-def pesos_em_excel(linhas: Iterable[Mapping[str, Any]], *, por: str, sem_reposicao: bool = False, antes: Iterable[Mapping[str, Any]] | None = None, so_mudou: bool = False) -> bytes:
-    """Mesma conta da tela, com os filtros já aplicados nas linhas. ``antes`` acrescenta a comparação."""
+def pesos_em_excel(
+    linhas: Iterable[Mapping[str, Any]], *, por: str, unidade: str = "kg", sem_reposicao: bool = False, antes: Iterable[Mapping[str, Any]] | None = None, so_mudou: bool = False,
+    medias: Mapping[tuple[str, str], Mapping[str, Any]] | None = None,
+) -> bytes:
+    """Mesma conta da tela, com os filtros já aplicados nas linhas. ``antes`` acrescenta a comparação, na unidade da tela."""
     comparar, antes = antes is not None, list(antes or ())
     opcoes = {"por": por, "sem_reposicao": sem_reposicao, "com_entrega": not comparar}
     agora, velhos = _agrupar(linhas, **opcoes), _agrupar(antes, **opcoes)
     comparaveis = {l["operacao"] for l in antes}
-    vazio = {"peso": 0.0, "pedidos": 0, "clientes": set()}
+    vazio = {"kg": 0.0, "hl": 0.0, "pedidos": 0, "clientes": set()}
     saida = []
     for chave in {**agora, **velhos}:
         g = agora.get(chave) or {**vazio, "nome": velhos[chave]["nome"]}
-        velho = velhos.get(chave, vazio)["peso"] if chave[0] in comparaveis else None
-        if so_mudou and comparar and (velho is None or abs(g["peso"] - velho) < 0.5):
+        velho = velhos.get(chave, vazio)[unidade] if chave[0] in comparaveis else None
+        if so_mudou and comparar and (velho is None or abs(g[unidade] - velho) < MUDOU[unidade]):
             continue
-        evolucao = [None if velho is None else round(velho, 2), None if velho is None else round(g["peso"] - velho, 2)] if comparar else []
+        medidas = [round(g["kg"], 2), round(g["hl"], 2)]
+        if comparar:
+            medidas += [None, None] if velho is None else [round(velho, 2), round(g[unidade] - velho, 2)]
         if por == "cidade":
-            saida.append([*chave, round(g["peso"], 2), *evolucao, len(g["clientes"]), g["pedidos"], round(g["peso"] / len(g["clientes"]), 2) if g["clientes"] else 0])
+            linha = [*chave, *medidas, len(g["clientes"]), g["pedidos"], round(g["kg"] / len(g["clientes"]), 2) if g["clientes"] else 0]
+            if medias:
+                media = medias.get((chave[0], chave[1]), {}).get("peso" if unidade == "kg" else "hl")
+                linha += [round(media, 2), g[unidade] / media - 1] if media else [None, None]
         else:
             entrega = [] if comparar else [date.fromisoformat(chave[3]) if chave[3] else None]
-            saida.append([chave[0], chave[1], g["nome"], chave[2], *entrega, round(g["peso"], 2), *evolucao, g["pedidos"]])
-    kg = "#,##0.00"
-    colunas_evolucao = [("Antes (kg)", 14, kg), ("Diferença (kg)", 15, "+#,##0.00;-#,##0.00;0.00")] if comparar else []
+            linha = [chave[0], chave[1], g["nome"], chave[2], *entrega, *medidas, g["pedidos"]]
+        saida.append((g[unidade], linha))
+    duas = "#,##0.00"
+    colunas_medidas = [("Peso (kg)", 14, duas), ("Hectolitros", 12, duas)]
+    if comparar:
+        colunas_medidas += [(f"Antes ({unidade})", 14, duas), (f"Diferença ({unidade})", 15, "+#,##0.00;-#,##0.00;0.00")]
     if por == "cidade":
-        colunas = [("Operação", 14), ("Cidade", 30), ("Peso (kg)", 14, kg), *colunas_evolucao, ("Clientes", 10), ("Pedidos", 10), ("Média por cliente (kg)", 22, kg)]
+        colunas = [("Operação", 14), ("Cidade", 30), *colunas_medidas, ("Clientes", 10), ("Pedidos", 10), ("Média por cliente (kg)", 22, duas)]
+        if medias:
+            colunas += [(f"Média da cidade ({unidade})", 22, duas), ("Contra a média", 15, "+0%;-0%;0%")]
     else:
-        colunas = [("Operação", 14), ("NB", 10), ("Cliente", 38), ("Cidade", 28), *([] if comparar else [("Entrega", 12, DIA)]), ("Peso (kg)", 14, kg), *colunas_evolucao, ("Pedidos", 10)]
-    posicao = next(i for i, c in enumerate(colunas) if c[0] == "Peso (kg)")
-    return lista_em_excel(f"Pesos por {por}", colunas, sorted(saida, key=lambda l: -l[posicao]))
+        colunas = [("Operação", 14), ("NB", 10), ("Cliente", 38), ("Cidade", 28), *([] if comparar else [("Entrega", 12, DIA)]), *colunas_medidas, ("Pedidos", 10)]
+    return lista_em_excel(f"Pesos por {por}", colunas, [linha for _, linha in sorted(saida, key=lambda par: -par[0])])

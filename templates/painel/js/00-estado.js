@@ -255,6 +255,7 @@
     const PANEL_FEATURE_GROUPS = [
       { id: "vendedor", label: "Vendedor", icon: "bi-person-badge" },
       { id: "operacao", label: "Operação", icon: "bi-truck" },
+      { id: "monitoramento", label: "Monitoramento", icon: "bi-broadcast" },
       { id: "financeiro", label: "Financeiro", icon: "bi-cash-stack" },
       { id: "dados", label: "Dados", icon: "bi-database" },
       { id: "admin", label: "Gestão", icon: "bi-gear" }
@@ -274,9 +275,9 @@
       { id: "estoque_atualizar", depende: "estoque", grupo: "operacao", label: "Estoque: atualizar", icon: "bi-cloud-arrow-up", description: "Importa a grade do Cora das operações do usuário." },
       { id: "armazem", grupo: "operacao", label: "Armazem", icon: "bi-box-seam", description: "Consultas basicas de cliente e estoque." },
       { id: "entrega", grupo: "operacao", label: "Entrega", icon: "bi-truck", description: "Liga Entrega, rotas e indicadores." },
-      { id: "monitoramento", grupo: "operacao", label: "Monitoramento", icon: "bi-broadcast", description: "Rotas abertas, relação de produtos, devoluções seguidas e clientes das operações do usuário." },
-      { id: "monitoramento_excecoes", depende: "monitoramento", grupo: "operacao", label: "Monitoramento: datas no BEES", icon: "bi-calendar-plus", description: "Muda a data de entrega do cliente no BEES One: exceção num dia ou o dia fixo da semana. Vale nas operações do usuário." },
-      { id: "monitoramento_excecoes_gerencial", depende: "monitoramento", grupo: "operacao", label: "Monitoramento: gerencial das datas", icon: "bi-clipboard-data", description: "Ranking, indicadores e auditoria das datas mudadas no BEES, nas operações do usuário." },
+      { id: "monitoramento", grupo: "monitoramento", label: "Monitoramento", icon: "bi-broadcast", description: "Rotas abertas, relação de produtos, devoluções seguidas e clientes das operações do usuário." },
+      { id: "monitoramento_excecoes", depende: "monitoramento", grupo: "monitoramento", label: "Monitoramento: datas no BEES", icon: "bi-calendar-plus", description: "Muda a data de entrega do cliente no BEES One: exceção num dia ou o dia fixo da semana. Vale nas operações do usuário." },
+      { id: "monitoramento_excecoes_gerencial", depende: "monitoramento", grupo: "monitoramento", label: "Monitoramento: gerencial das datas", icon: "bi-clipboard-data", description: "Ranking, indicadores e auditoria das datas mudadas no BEES, nas operações do usuário." },
       { id: "liga_regras", depende: "entrega", grupo: "operacao", label: "Entrega: regras e remuneração", icon: "bi-cash-stack", description: "Vê a remuneração e altera regras, prêmios e valores da Liga, nas operações do usuário." },
       { id: "entrega_valores", depende: "entrega", grupo: "operacao", label: "Entrega: valores e metas", icon: "bi-currency-dollar", description: "Valores e metas de diaristas e valores da alimentação." },
       { id: "colaboradores", depende: "entrega", grupo: "operacao", label: "Entrega: colaboradores", icon: "bi-people", description: "Cadastro de motoristas e ajudantes (com CPF) das operações do usuário." },

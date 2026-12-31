@@ -70,6 +70,8 @@
       const agrupar = gruposComAbas > 1;
       barra.hidden = !agrupar;
       itens.forEach(item => item.classList.toggle("fora-do-grupo", agrupar && item.dataset.grupo !== grupo));
+      // O Monitoramento tem uma aba só, e as telas dele já aparecem logo abaixo: a linha de abas sobraria.
+      document.getElementById("adminTabs").hidden = agrupar && grupo === "monitoramento";
       renderNavCelular();
       if (ativa && grupoAtivo) {
         try { localStorage.setItem(`painel_aba_${grupoAtivo}`, ativa.id); } catch (_err) { /* sem armazenamento: ignora */ }

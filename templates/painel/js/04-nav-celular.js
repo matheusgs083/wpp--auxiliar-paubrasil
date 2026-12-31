@@ -23,6 +23,7 @@
         categoria.innerHTML = botao.innerHTML; categoria.setAttribute("aria-pressed", String(grupo === grupoAtual));
         categorias.appendChild(categoria);
         if (grupo !== grupoAtual) return;
+        if (grupo === "monitoramento") { lista.append(...navCelularMonitoramento()); return; }
         itens.forEach(item => {
           const aba = item.querySelector(".nav-link, .nav-link-externo"); if (!aba) return;
           const link = document.createElement("a"); link.className = "nav-celular-link";
@@ -38,6 +39,19 @@
       });
     }
 
+    // As telas do Monitoramento ficam dentro de uma aba só: a barra leva direto a cada uma.
+    function navCelularMonitoramento() {
+      return monAbasVisiveis().map(aba => {
+        const original = document.querySelector(`#monitoramentoPane [data-mon-aba="${aba}"]`);
+        const link = document.createElement("a");
+        link.className = "nav-celular-link"; link.href = "/monitoramento";
+        link.dataset.aba = "monitoramentoTab"; link.dataset.monTela = aba;
+        link.innerHTML = `<i class="${original.querySelector("i").className.replace(" me-1", "")}" aria-hidden="true"></i><span>${escapeHtml(original.dataset.curto || original.textContent.trim())}</span>`;
+        if (aba === monUi.aba) link.setAttribute("aria-current", "page");
+        return link;
+      });
+    }
+
     function setupNavCelular() {
       const lista = document.getElementById("navCelularLista");
       const categorias = document.getElementById("navCategoriasLista");
@@ -45,7 +59,15 @@
       lista.addEventListener("click", event => {
         const link = event.target.closest("a[data-aba]");
         if (!link || !isPlainLeftClick(event)) return;
-        event.preventDefault(); navigatePanelPage(link.dataset.aba);
+        event.preventDefault();
+        const tela = link.dataset.monTela;
+        if (!tela) { navigatePanelPage(link.dataset.aba); return; }
+        if (!document.getElementById(link.dataset.aba).classList.contains("active")) navigatePanelPage(link.dataset.aba);
+        const rolagem = lista.closest(".nav-celular-menu").scrollLeft;
+        monAbrirAba(tela);
+        window.scrollTo(0, 0);
+        lista.closest(".nav-celular-menu").scrollLeft = rolagem;
+        lista.querySelector(`[data-mon-tela="${tela}"]`)?.focus({ preventScroll: true });
       });
       categorias.addEventListener("click", event => {
         const botao = event.target.closest("button[data-grupo]"); if (!botao) return;

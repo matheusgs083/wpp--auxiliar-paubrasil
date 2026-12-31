@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import sys
 import unittest
+from datetime import date, timedelta
 from io import BytesIO
 from pathlib import Path
 from typing import Any
@@ -17,13 +18,14 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from bot_api.routes.admin_monitoramento import create_admin_monitoramento_router
+from bot_api.services.monitoramento_medias import calcular_medias, nomes_da_critica
 from bot_api.services.monitoramento_pesos import achar_colunas, ler_item, nome_cidade, numero_br, pesos_em_excel, somar_por_cliente
 
-CAMPOS = {"peso": "1.234,50", "quantidade": "2", "unidade": "cx", "cidade": " Santa  Luzia ", "entrega": "31/12/2026", "operacao": "VENDA", "tipo_pedido": "VENDA", "situacao_pedido": "AGUARDANDO", "situacao_item": "ATENDIDO"}
+CAMPOS = {"peso": "1.234,50", "hl": "0,0474", "quantidade": "2", "unidade": "cx", "cidade": " Santa  Luzia ", "entrega": "31/12/2026", "operacao": "VENDA", "tipo_pedido": "VENDA", "situacao_pedido": "AGUARDANDO", "situacao_item": "ATENDIDO"}
 
 
 def _item(pedido: str, peso: float, **extra: Any) -> dict[str, Any]:
-    return {"filial": "3", "cliente": "10", "nome": "BAR", "cidade": "PATOS", "entrega": "2026-12-31", "pedido": pedido, "peso": peso, "reposicao": False, **extra}
+    return {"filial": "3", "cliente": "10", "nome": "BAR", "cidade": "PATOS", "entrega": "2026-12-31", "pedido": pedido, "peso": peso, "hl": peso / 100, "reposicao": False, **extra}
 
 
 class FakePesos:
@@ -60,6 +62,7 @@ class LeituraTest(unittest.TestCase):
 
     def test_so_entra_o_que_vai_no_caminhao(self) -> None:
         item = ler_item(CAMPOS)
+        self.assertEqual(item["hl"], 0.0474)
         self.assertEqual((item["peso"], item["cidade"], item["entrega"], item["reposicao"]), (1234.5, "SANTA LUZIA", "2026-12-31", False))
         self.assertTrue(ler_item({**CAMPOS, "tipo_pedido": "REPOSIÇÃO"})["reposicao"])
         for fora in ({"operacao": "VENDA PROD CONSIGNADO"}, {"situacao_pedido": "ANULADO"}, {"situacao_item": "FALTA"}, {"situacao_item": "Anulado parcial"}):
@@ -88,18 +91,21 @@ class RotasTest(unittest.TestCase):
         def linhas(consulta: str) -> list[tuple[Any, ...]]:
             return list(load_workbook(BytesIO(_app(["3", "4"]).get(f"{self.BASE}.xlsx?{consulta}").content)).active.iter_rows(min_row=2, values_only=True))
 
-        self.assertEqual([l[:4] for l in linhas("por=cidade")], [("Sumé", "SUMÉ", 9, 1), ("Patos", "PATOS", 7, 1)])
+        self.assertEqual([l[:4] for l in linhas("por=cidade")], [("Sumé", "SUMÉ", 9, 0.09), ("Patos", "PATOS", 7, 0.07)])
         self.assertEqual([l[2] for l in linhas("por=cidade&filial=3&sem_reposicao=true")], [5])
         self.assertEqual([l[1] for l in linhas("por=cliente&cidade=4|SUMÉ")], ["20"])
+        self.assertEqual([l[1] for l in linhas("por=cliente&cidade=4|SUMÉ&cidade=3|PATOS")], ["20", "10"])
 
     def test_excel_compara_com_a_anterior(self) -> None:
         def linhas(consulta: str, operacoes: list[str]) -> list[tuple[Any, ...]]:
             return list(load_workbook(BytesIO(_app(operacoes).get(f"{self.BASE}.xlsx?{consulta}").content)).active.iter_rows(min_row=2, values_only=True))
 
         # Peso, antes e diferença; quem saiu fica com peso zero e a operação sem anterior fica em branco.
-        cliente = {l[1]: l[4:7] for l in linhas("por=cliente&antes=7&entrega=2026-12-31", ["3", "4"])}
+        cliente = {l[1]: (l[4], *l[6:8]) for l in linhas("por=cliente&antes=7&entrega=2026-12-31", ["3", "4"])}
         self.assertEqual(cliente, {"10": (7, 4, 3), "99": (0, 3, -3), "20": (9, None, None)})
         self.assertEqual([l[1] for l in linhas("por=cliente&antes=7&so_mudou=true", ["3", "4"])], ["10", "99"])
+        # Em hectolitros a comparação acompanha: a linha antiga pesava 4 kg, mas tinha o mesmo volume.
+        self.assertEqual({l[1]: l[6:8] for l in linhas("por=cliente&antes=7&unidade=hl", ["3"])}, {"10": (0.07, 0), "99": (0.07, -0.07)})
 
     def test_anteriores_so_das_operacoes_da_pessoa(self) -> None:
         self.assertEqual(len(_app(["3"]).get(f"{self.BASE}/anteriores?lotes=7,8").json()["linhas"]), 2)
@@ -109,6 +115,32 @@ class RotasTest(unittest.TestCase):
     def test_nome_com_igual_nao_vira_formula(self) -> None:
         linha = {**FakePesos().linhas[0], "nome": "=1+1"}
         self.assertEqual(load_workbook(BytesIO(pesos_em_excel([linha], por="cliente"))).active["C2"].data_type, "s")
+
+
+class MediasTest(unittest.TestCase):
+    QUINTA = date(2026, 12, 31)
+
+    def _dias(self, *semanas: int, peso: float = 100.0, desvio: int = 0) -> list[tuple[str, str, date, float, float]]:
+        return [("3", "PATOS", self.QUINTA - timedelta(weeks=s, days=desvio), peso, peso / 100) for s in semanas]
+
+    def test_compara_quinta_com_quinta(self) -> None:
+        # Dois clientes no mesmo dia somam; a segunda-feira, a própria entrega e o que passou de 8 semanas ficam fora.
+        dias = [*self._dias(1, 2, 3), *self._dias(1, peso=60), *self._dias(1, 2, 3, peso=900, desvio=3), *self._dias(0, 9, peso=5000)]
+        (media,) = calcular_medias(dias, {"3": self.QUINTA})
+        self.assertEqual((media["peso"], media["hl"], media["dias"], media["mesmo_dia"]), (120, 1.2, 3, True))
+
+    def test_poucas_quintas_usa_todos_os_dias(self) -> None:
+        (media,) = calcular_medias([*self._dias(1, 2), *self._dias(1, 2, peso=200, desvio=1)], {"3": self.QUINTA})
+        self.assertEqual((media["peso"], media["dias"], media["mesmo_dia"]), (150, 4, False))
+        self.assertEqual(calcular_medias(self._dias(1, 2), {"3": self.QUINTA}), [])
+
+    def test_cidade_com_o_nome_da_critica(self) -> None:
+        linhas = [{"filial": "3", "cliente": "1", "cidade": "SAO JOSE DO BONFIM"}]
+        self.assertEqual(nomes_da_critica(linhas, {("3", "1"): {"cidade": "S. José Bonfim"}}), {("3", "S. JOSE BONFIM"): "SAO JOSE DO BONFIM"})
+
+    def test_excel_traz_a_media(self) -> None:
+        folha = load_workbook(BytesIO(pesos_em_excel(FakePesos().linhas, por="cidade", medias={("Patos", "PATOS"): {"peso": 14, "hl": 1}}))).active
+        self.assertEqual([[c.value for c in l][-2:] for l in folha.iter_rows()], [["Média da cidade (kg)", "Contra a média"], [None, None], [14, -0.5]])
 
 
 if __name__ == "__main__":

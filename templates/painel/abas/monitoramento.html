@@ -9,8 +9,8 @@
           </div>
           <div class="pedido-subtabs mon-subabas" role="tablist" aria-label="Telas do monitoramento">
             <button class="pedido-subtab is-active" type="button" role="tab" id="monRotasTab" data-mon-aba="rotas" aria-selected="true" aria-controls="monRotas"><i class="bi bi-truck me-1" aria-hidden="true"></i>Rotas</button>
-            <button class="pedido-subtab" type="button" role="tab" id="monRelacaoTab" tabindex="-1" data-mon-aba="relacao" aria-selected="false" aria-controls="monRelacao"><i class="bi bi-list-check me-1" aria-hidden="true"></i>Relação de produtos</button>
-            <button class="pedido-subtab" type="button" role="tab" id="monDevolucoesTab" tabindex="-1" data-mon-aba="devolucoes" aria-selected="false" aria-controls="monDevolucoes"><i class="bi bi-arrow-return-left me-1" aria-hidden="true"></i>Devoluções seguidas</button>
+            <button class="pedido-subtab" type="button" role="tab" id="monRelacaoTab" tabindex="-1" data-mon-aba="relacao" data-curto="Relação" aria-selected="false" aria-controls="monRelacao"><i class="bi bi-list-check me-1" aria-hidden="true"></i>Relação de produtos</button>
+            <button class="pedido-subtab" type="button" role="tab" id="monDevolucoesTab" tabindex="-1" data-mon-aba="devolucoes" data-curto="Devoluções" aria-selected="false" aria-controls="monDevolucoes"><i class="bi bi-arrow-return-left me-1" aria-hidden="true"></i>Devoluções seguidas</button>
             <button class="pedido-subtab" type="button" role="tab" id="monClientesTab" tabindex="-1" data-mon-aba="clientes" aria-selected="false" aria-controls="monClientes"><i class="bi bi-person-vcard me-1" aria-hidden="true"></i>Clientes</button>
             <button class="pedido-subtab" type="button" role="tab" id="monAvisosTab" tabindex="-1" data-mon-aba="avisos" aria-selected="false" aria-controls="monAvisos"><i class="bi bi-megaphone me-1" aria-hidden="true"></i>Avisos</button>
             <button class="pedido-subtab" type="button" role="tab" id="monPesosTab" tabindex="-1" data-mon-aba="pesos" aria-selected="false" aria-controls="monPesos"><i class="bi bi-box-seam me-1" aria-hidden="true"></i>Pesos</button>
@@ -90,17 +90,21 @@
 
           <div id="monPesos" role="tabpanel" aria-labelledby="monPesosTab" hidden>
             <div class="mon-filtros mon-peso-filtros" id="monPesosFiltros">
-              <div class="mon-seg" role="group" aria-label="Ver pesos">
-                <button type="button" data-mon-peso-por="cidade" aria-pressed="true">Por cidade</button>
-                <button type="button" data-mon-peso-por="cliente" aria-pressed="false">Por cliente</button>
+              <div class="mon-seg mon-so-celular" role="group" aria-label="Ver pesos">
+                <button type="button" data-mon-peso-por="cidade" aria-pressed="true">Cidades</button>
+                <button type="button" data-mon-peso-por="cliente" aria-pressed="false">Clientes</button>
               </div>
-              <div class="mon-cresce"><label class="form-label small fw-semibold mb-1" for="monPesosBusca" id="monPesosBuscaRotulo">Buscar cidade</label><input class="form-control" id="monPesosBusca" type="search" maxlength="80" autocomplete="off"></div>
+              <div class="mon-seg" role="group" aria-label="Medida">
+                <button type="button" data-mon-peso-un="peso" aria-pressed="true">kg<span class="visually-hidden">, quilos</span></button>
+                <button type="button" data-mon-peso-un="hl" aria-pressed="false">hl<span class="visually-hidden">, hectolitros</span></button>
+              </div>
+              <div class="mon-cresce"><label class="form-label small fw-semibold mb-1" for="monPesosBusca" id="monPesosBuscaRotulo">Buscar cidade ou cliente</label><input class="form-control" id="monPesosBusca" type="search" maxlength="80" autocomplete="off"></div>
               <button class="btn btn-outline-secondary mon-so-celular" type="button" id="monPesosAbrirFiltros" aria-haspopup="dialog"><i class="bi bi-sliders me-1" aria-hidden="true"></i>Filtros<span class="mon-peso-ativos" id="monPesosAtivos" hidden></span></button>
               <div class="mon-peso-mais" id="monPesosCampos">
                 <div data-mon-grupo-caixa hidden><label class="form-label small fw-semibold mb-1" for="monPesosGrupo">Grupo</label><select class="form-select" id="monPesosGrupo" data-mon-grupo></select></div>
                 <div><label class="form-label small fw-semibold mb-1" for="monPesosFilial">Operação</label><select class="form-select" id="monPesosFilial" data-mon-filial="todas"></select></div>
                 <div id="monPesosEntregaCaixa" hidden><label class="form-label small fw-semibold mb-1" for="monPesosEntrega">Entrega</label><select class="form-select" id="monPesosEntrega"></select></div>
-                <div id="monPesosCidadeCaixa" hidden><label class="form-label small fw-semibold mb-1" for="monPesosCidade">Cidade</label><select class="form-select" id="monPesosCidade"></select></div>
+                <div class="mon-so-celular"><label class="form-label small fw-semibold mb-1" for="monPesosOrdem">Ordenar por</label><select class="form-select" id="monPesosOrdem"><option value="medida">Maiores primeiro</option><option value="nome">Nome</option><option value="dif">O que mais mudou</option><option value="media">Mais acima da média</option></select></div>
                 <div id="monPesosCompararCaixa" hidden><label class="form-label small fw-semibold mb-1" for="monPesosComparar">Comparar com</label><select class="form-select" id="monPesosComparar"></select></div>
                 <label class="form-check mon-peso-rep"><input class="form-check-input" type="checkbox" id="monPesosReposicao"> Tirar reposições</label>
                 <label class="form-check mon-peso-rep" id="monPesosMudouCaixa" hidden><input class="form-check-input" type="checkbox" id="monPesosMudou"> Só o que mudou</label>
