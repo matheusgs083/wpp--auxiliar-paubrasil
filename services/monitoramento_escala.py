@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import logging
 import re
-import unicodedata
 from collections import Counter
 from collections.abc import Callable, Iterable, Mapping
 from datetime import date, datetime, timedelta
@@ -25,12 +24,15 @@ from psycopg.types.json import Jsonb
 
 from bot_api.services.entrega_frota_service import normalize_placa
 from bot_api.services.filial_labels import FILIAL_LABELS
+from bot_api.services.monitoramento_escala_rotas import calcular
+from bot_api.services.monitoramento_escala_texto import comparavel, ler_peso, limpar
 
 logger = logging.getLogger(__name__)
 
 CAMPOS = ("placa", "rota", "pernoite", "peso", "motorista", "ajudante1", "ajudante2", "moto")
 PESSOAS = ("motorista", "ajudante1", "ajudante2", "moto")
 FUNCOES = ("MOTORISTA", "AJUDANTE")
+PUXADA = "PUXADA"  # só leva o carro de madrugada para quem sai de outra cidade: não entra em rota
 AUSENCIAS = {"folga": "Folga marcada", "ferias": "Férias", "atestado": "Atestado", "outro": "Ausente"}
 DIAS = ("Segunda", "Terça", "Quarta", "Quinta", "Sexta", "Sábado", "Domingo")
 DIAS_ANTES = 4  # para a segunda-feira saber quem folgou no último dia de escala
@@ -48,6 +50,7 @@ class EscalaService:
         self.frota = frota
         self.pesos = pesos
         self._pronto = False
+        self._clientes: dict[str, tuple[Any, dict[str, Any]]] = {}
         self._lock = Lock()
 
     # ------------------------------------------------------------------ leitura
@@ -66,9 +69,16 @@ class EscalaService:
             for l in ls:
                 if placa := normalize_placa(l.get("placa")):
                     outros.setdefault(d.isoformat(), {})[placa] = FILIAL_LABELS.get(f, f)
+        carros, critica = self.carros(filial), self.critica(filial)
+        do_dia = dias.get(critica["dia"]) if critica else None
+        calculo = None
+        if do_dia and critica["dia"] >= segunda.isoformat():
+            calculo = self.calcular(filial, critica["dia"], do_dia["linhas"], carros=carros)
+            self._guardar_pesos(filial, critica["dia"], do_dia, calculo)
         return {
+            "calculo": calculo, "apelidos": self.apelidos(filial),
             "semana": [(segunda + timedelta(days=n)).isoformat() for n in range(7)], "dias": dias, "outros_carros": outros,
-            "pessoas": self.pessoas(filial), "carros": self.carros(filial), "ausencias": self.ausencias(filial, inicio, fim), "pedidos": self._pedidos(filial),
+            "pessoas": self.pessoas(filial), "carros": carros, "ausencias": self.ausencias(filial, inicio, fim), "pedidos": _por_cidade(critica),
         }
 
     def linhas_do_dia(self, filial: str, dia: date) -> list[dict[str, str]]:
@@ -76,10 +86,35 @@ class EscalaService:
         achado = self.base._consultar(sql.SQL("SELECT linhas FROM {} WHERE filial = %s AND dia = %s").format(self._t("dia")), (filial, dia))
         return achado[0][0] if achado else []
 
+    def historico(self, filial: str, antes_de: date, semanas: int) -> dict[str, list[dict[str, str]]]:
+        """Os dias já montados, do mais antigo ao mais novo, para a sugestão aprender."""
+        self._preparar()
+        achados = self.base._consultar(
+            sql.SQL("SELECT dia, linhas FROM {} WHERE filial = %s AND dia >= %s AND dia < %s ORDER BY dia").format(self._t("dia")), (filial, antes_de - timedelta(weeks=semanas), antes_de)
+        )
+        return {d.isoformat(): ls for d, ls in achados}
+
+    def importar(self, dias: Iterable[Mapping[str, Any]], *, por: str) -> list[dict[str, Any]]:
+        """Só entra dia que ainda não tem escala: o que foi montado no painel nunca é trocado pela planilha."""
+        self._preparar()
+        novos = []
+        with self.base._connect() as conn:
+            for d in dias:
+                if conn.execute(
+                    sql.SQL("INSERT INTO {} AS d (filial, dia, linhas, versao, por, em) VALUES (%s, %s, %s, 1, %s, NOW()) ON CONFLICT (filial, dia) DO UPDATE SET linhas = EXCLUDED.linhas, versao = d.versao + 1, por = EXCLUDED.por, em = EXCLUDED.em WHERE d.linhas = '[]'::jsonb").format(self._t("dia")),
+                    (d["filial"], d["dia"], Jsonb(limpar_linhas(d["linhas"])), por),
+                ).rowcount:
+                    novos.append({"filial": d["filial"], "dia": d["dia"].isoformat()})
+        return novos
+
+    def dias_com_escala(self, filiais: Iterable[str]) -> set[tuple[str, date]]:
+        self._preparar()
+        return set(self.base._consultar(sql.SQL("SELECT filial, dia FROM {} WHERE filial = ANY(%s) AND linhas <> '[]'::jsonb").format(self._t("dia")), (sorted(filiais),)))
+
     def pessoas(self, filial: str) -> list[dict[str, Any]]:
         """Motoristas e ajudantes ativos do cadastro, mais quem foi incluído só na escala."""
         ajustes = self.base._consultar(
-            sql.SQL("SELECT id, colaborador_id, apelido, funcao, ativo FROM {} WHERE filial = %s ORDER BY apelido").format(self._t("pessoas")), (filial,)
+            sql.SQL("SELECT id, colaborador_id, apelido, funcao, ativo, so_rotas, puxa FROM {} WHERE filial = %s ORDER BY apelido").format(self._t("pessoas")), (filial,)
         )
         cadastro = self.colaboradores.listar(filiais=[filial], somente_ativos=True) if self.colaboradores else []
         return montar_pessoas(cadastro, ajustes)
@@ -101,29 +136,81 @@ class EscalaService:
         )
         return [{"id": i, "pessoa": p, "tipo": t, "de": de.isoformat(), "ate": ate.isoformat()} for i, p, t, de, ate in linhas]
 
-    def _pedidos(self, filial: str) -> dict[str, Any] | None:
-        """Peso por cidade da crítica, para sugerir a rota. A escala funciona sem isto."""
+    # ------------------------------------------------------------------ peso da rota, pela crítica
+    def critica(self, filial: str) -> dict[str, Any] | None:
+        """Dia da entrega e clientes com peso, os mesmos da aba Pesos. A escala funciona sem isto."""
         if self.pesos is None:
             return None
         try:
             atual = self.pesos.atual()
+            critica = next((c for c in atual["criticas"] if c["filial"] == filial and c["data"]), None)
+            if not critica:
+                return None
+            chave = (critica.get("lote"), critica["data"])
+            if (guardado := self._clientes.get(filial)) and guardado[0] == chave:
+                return guardado[1]
+            clientes: dict[str, dict[str, Any]] = {}
+            for l in atual["linhas"]:
+                # Pedido para outro dia aparece na mesma crítica, mas não sai nesta escala.
+                if l["filial"] != filial or l.get("entrega") not in (None, "", critica["data"]) or l["peso"] <= 0:
+                    continue
+                nb = str(l["cliente"]).lstrip("0") or "0"
+                c = clientes.setdefault(nb, {"nb": nb, "nome": l["nome"], "cidade": l["cidade"], "bairro": "", "kg": 0.0})
+                c["kg"] += l["peso"]
+            for (_, nb), dados in self.base._cadastro([(filial, nb) for nb in clientes]).items():
+                if nb in clientes:
+                    clientes[nb]["bairro"] = dados.get("bairro", "")
         except Exception:
             logger.exception("Escala sem o peso dos pedidos.")
             return None
-        critica = next((c for c in atual["criticas"] if c["filial"] == filial and c["data"]), None)
-        if not critica:
+        saida = {"dia": critica["data"], "clientes": list(clientes.values())}
+        self._clientes[filial] = (chave, saida)
+        return saida
+
+    def calcular(self, filial: str, dia: date | str, linhas: list[Mapping[str, Any]], *, carros: list[dict[str, Any]] | None = None) -> dict[str, Any] | None:
+        """``None`` quando a crítica atual é de outro dia."""
+        critica = self.critica(filial)
+        if not critica or critica["dia"] != str(dia):
             return None
-        somas: Counter[str] = Counter()
-        for l in atual["linhas"]:
-            if l["filial"] == filial:
-                somas[l["cidade"]] += l["peso"]
-        return {"dia": critica["data"], "cidades": [{"cidade": c, "peso": round(p)} for c, p in somas.most_common()]}
+        da_critica = {c["nb"] for c in critica["clientes"]}
+        fora = {nb for l in linhas for nb in re.findall(r"(?<![\dA-Za-z])\d{3,7}(?![\dA-Za-z])", str(l.get("rota") or ""))} - da_critica
+        cadastro = {nb: d for (_, nb), d in self.base._cadastro([(filial, nb) for nb in fora]).items()} if fora else {}
+        calculo = calcular(linhas, critica["clientes"], apelidos=self.apelidos(filial), limites={c["placa"]: c["peso_limite"] for c in (carros if carros is not None else self.carros(filial))}, cadastro=cadastro)
+        return {"dia": str(dia), **calculo}
+
+    def apelidos(self, filial: str) -> dict[str, str]:
+        """Nomes que só a operação usa: "ROTA DA FOME" → "CUBATI/SOSSEGO"."""
+        self._preparar()
+        return dict(self.base._consultar(sql.SQL("SELECT nome, cidades FROM {} WHERE filial = %s ORDER BY nome").format(self._t("apelidos")), (filial,)))
+
+    def gravar_apelido(self, filial: str, nome: str, cidades: str) -> None:
+        """Sem cidades, o apelido é esquecido."""
+        self._preparar()
+        nome, cidades = comparavel(nome)[:60], limpar(cidades).upper()[:200]
+        if not nome:
+            raise ValueError("Informe o nome da rota.")
+        with self.base._connect() as conn:
+            if cidades:
+                conn.execute(sql.SQL("INSERT INTO {} (filial, nome, cidades) VALUES (%s, %s, %s) ON CONFLICT (filial, nome) DO UPDATE SET cidades = EXCLUDED.cidades").format(self._t("apelidos")), (filial, nome, cidades))
+            else:
+                conn.execute(sql.SQL("DELETE FROM {} WHERE filial = %s AND nome = %s").format(self._t("apelidos")), (filial, nome))
+
+    def _guardar_pesos(self, filial: str, dia: str, do_dia: dict[str, Any], calculo: dict[str, Any] | None) -> None:
+        """O peso calculado fica junto da linha: quando a crítica virar para o outro dia, este continua com o último."""
+        novas = com_peso_calculado(do_dia["linhas"], calculo)
+        if novas == do_dia["linhas"]:
+            return
+        do_dia["linhas"] = novas
+        with self.base._connect() as conn:
+            conn.execute(sql.SQL("UPDATE {} SET linhas = %s WHERE filial = %s AND dia = %s AND versao = %s").format(self._t("dia")), (Jsonb(novas), filial, dia, do_dia["versao"]))
 
     # ------------------------------------------------------------------ gravação
     def gravar(self, filial: str, dia: date, linhas: Iterable[Mapping[str, Any]], *, versao: int, por: str) -> dict[str, Any]:
         """Troca o dia inteiro. ``versao`` é a que a tela carregou (0 se o dia estava vazio)."""
         self._preparar()
         limpas = limpar_linhas(linhas)
+        calculo = self.calcular(filial, dia, limpas)
+        limpas = com_peso_calculado(limpas, calculo)
         with self.base._connect() as conn:
             gravado = conn.execute(
                 sql.SQL(
@@ -136,7 +223,7 @@ class EscalaService:
             ).fetchone()
         if gravado is None:
             raise EscalaMudou("Outra pessoa mudou esta escala enquanto você editava.")
-        return {"versao": gravado[0], "por": gravado[1], "em": _quando(gravado[2])}
+        return {"versao": gravado[0], "por": gravado[1], "em": _quando(gravado[2]), "calculo": calculo}
 
     def gravar_cadastro(self, filial: str, pessoas: list[Mapping[str, Any]], carros: list[Mapping[str, Any]]) -> None:
         """``pessoas``: as mudadas ou novas (sem ``id``). ``carros``: idem, pela placa."""
@@ -158,17 +245,17 @@ class EscalaService:
                 raise ValueError(f"Placa inválida: {c['placa'] or '(vazia)'}. Use ABC1234 ou ABC1D23.")
         with self.base._connect() as conn:
             for p in pessoas:
-                valores = (limpar(p["apelido"]), p["funcao"], p.get("ativo", True))
+                valores = (limpar(p["apelido"]), p["funcao"], p.get("ativo", True), limpar(p.get("so_rotas")).upper(), str(p.get("puxa") or "") if p["funcao"] == PUXADA else "")
                 ident = str(p.get("id") or "")
                 if ident.startswith("c"):
                     conn.execute(
-                        sql.SQL("INSERT INTO {} (filial, colaborador_id, apelido, funcao, ativo) VALUES (%s, %s, %s, %s, %s) ON CONFLICT (filial, colaborador_id) DO UPDATE SET apelido = EXCLUDED.apelido, funcao = EXCLUDED.funcao, ativo = EXCLUDED.ativo").format(self._t("pessoas")),
+                        sql.SQL("INSERT INTO {} (filial, colaborador_id, apelido, funcao, ativo, so_rotas, puxa) VALUES (%s, %s, %s, %s, %s, %s, %s) ON CONFLICT (filial, colaborador_id) DO UPDATE SET apelido = EXCLUDED.apelido, funcao = EXCLUDED.funcao, ativo = EXCLUDED.ativo, so_rotas = EXCLUDED.so_rotas, puxa = EXCLUDED.puxa").format(self._t("pessoas")),
                         (filial, int(ident[1:]), *valores),
                     )
                 elif ident:
-                    conn.execute(sql.SQL("UPDATE {} SET apelido = %s, funcao = %s, ativo = %s WHERE filial = %s AND id = %s").format(self._t("pessoas")), (*valores, filial, int(ident[1:])))
+                    conn.execute(sql.SQL("UPDATE {} SET apelido = %s, funcao = %s, ativo = %s, so_rotas = %s, puxa = %s WHERE filial = %s AND id = %s").format(self._t("pessoas")), (*valores, filial, int(ident[1:])))
                 else:
-                    conn.execute(sql.SQL("INSERT INTO {} (filial, apelido, funcao, ativo) VALUES (%s, %s, %s, %s)").format(self._t("pessoas")), (filial, *valores))
+                    conn.execute(sql.SQL("INSERT INTO {} (filial, apelido, funcao, ativo, so_rotas, puxa) VALUES (%s, %s, %s, %s, %s, %s)").format(self._t("pessoas")), (filial, *valores))
             for c in carros:
                 conn.execute(
                     sql.SQL("INSERT INTO {} (filial, placa, peso_limite, ativo) VALUES (%s, %s, %s, %s) ON CONFLICT (filial, placa) DO UPDATE SET peso_limite = EXCLUDED.peso_limite, ativo = EXCLUDED.ativo").format(self._t("carros")),
@@ -203,6 +290,7 @@ class EscalaService:
                 "CREATE TABLE IF NOT EXISTS {} (id BIGSERIAL PRIMARY KEY, filial VARCHAR(10) NOT NULL, colaborador_id BIGINT, apelido VARCHAR(60) NOT NULL, "
                 "funcao VARCHAR(16) NOT NULL, ativo BOOLEAN NOT NULL DEFAULT TRUE, UNIQUE (filial, colaborador_id))"
             ).format(self._t("pessoas")))
+            conn.execute(sql.SQL("ALTER TABLE {} ADD COLUMN IF NOT EXISTS so_rotas VARCHAR(200) NOT NULL DEFAULT '', ADD COLUMN IF NOT EXISTS puxa VARCHAR(24) NOT NULL DEFAULT ''").format(self._t("pessoas")))
             conn.execute(sql.SQL(
                 "CREATE TABLE IF NOT EXISTS {} (filial VARCHAR(10) NOT NULL, placa VARCHAR(8) NOT NULL, peso_limite NUMERIC(10, 2), ativo BOOLEAN NOT NULL DEFAULT TRUE, PRIMARY KEY (filial, placa))"
             ).format(self._t("carros")))
@@ -210,22 +298,15 @@ class EscalaService:
                 "CREATE TABLE IF NOT EXISTS {} (id BIGSERIAL PRIMARY KEY, filial VARCHAR(10) NOT NULL, pessoa VARCHAR(24) NOT NULL, tipo VARCHAR(16) NOT NULL, "
                 "de DATE NOT NULL, ate DATE NOT NULL, por VARCHAR(120) NOT NULL DEFAULT '', em TIMESTAMPTZ NOT NULL DEFAULT NOW())"
             ).format(self._t("ausencias")))
+            conn.execute(sql.SQL(
+                "CREATE TABLE IF NOT EXISTS {} (filial VARCHAR(10) NOT NULL, nome VARCHAR(60) NOT NULL, cidades VARCHAR(200) NOT NULL, PRIMARY KEY (filial, nome))"
+            ).format(self._t("apelidos")))
         self._pronto = True
 
 
 # ------------------------------------------------------------------ funções puras
 def _quando(em: datetime) -> str:
     return em.astimezone().isoformat(timespec="seconds")
-
-
-def limpar(texto: Any) -> str:
-    return " ".join(str(texto or "").split())
-
-
-def comparavel(texto: Any) -> str:
-    """Sem acento, pontuação nem caixa: "João L." e "JOAO L" são a mesma pessoa."""
-    sem_acento = unicodedata.normalize("NFKD", str(texto or "")).encode("ascii", "ignore").decode()
-    return " ".join(re.sub(r"[^A-Z0-9]+", " ", sem_acento.upper()).split())
 
 
 def nomes_da_celula(texto: Any) -> list[str]:
@@ -237,43 +318,61 @@ def dorme_fora(texto: Any) -> bool:
     return comparavel(texto) in {"OK", "SIM", "S", "X", "PERNOITE"}
 
 
-def ler_peso(texto: Any) -> float | None:
-    """Número ou conta simples, como na planilha: ``=27890-11500-7500``. ``None`` quando não é peso."""
-    conta = re.sub(r"\s|kg", "", str(texto or "").lstrip("="), flags=re.IGNORECASE)
-    if not re.fullmatch(r"[+-]?[\d.,]+([-+*][\d.,]+)*", conta):
+def base_do_peso(linha: Mapping[str, Any]) -> str:
+    return f"{linha.get('rota') or ''}|{linha.get('peso') or ''}"
+
+
+def peso_da_linha(linha: Mapping[str, Any]) -> float | None:
+    """O que vai no carro: o calculado pela crítica; sem ele, o escrito."""
+    if linha.get("kg") and linha.get("kg_de") == base_do_peso(linha):
+        return float(linha["kg"])
+    return ler_peso(linha.get("peso"))
+
+
+def com_peso_calculado(linhas: Iterable[Mapping[str, Any]], calculo: Mapping[str, Any] | None) -> list[dict[str, Any]]:
+    linhas = [dict(l) for l in linhas]
+    if calculo:
+        for l, c in zip(linhas, calculo["linhas"]):
+            l.pop("kg", None), l.pop("kg_de", None)
+            if c["kg"] is not None:
+                l |= {"kg": str(c["kg"]), "kg_de": base_do_peso(l)}
+    return linhas
+
+
+def _por_cidade(critica: Mapping[str, Any] | None) -> dict[str, Any] | None:
+    if not critica:
         return None
-    total = 0.0
-    for sinal, termo in re.findall(r"([+-]?)([\d.,*]+)", conta):
-        valor = 1.0
-        for fator in termo.split("*"):
-            numero = re.sub(r"\.(?=\d{3}(\D|$))", "", fator).replace(",", ".")
-            try:
-                valor *= float(numero)
-            except ValueError:
-                return None
-        total += -valor if sinal == "-" else valor
-    return total
+    somas: Counter[str] = Counter()
+    for c in critica["clientes"]:
+        somas[c["cidade"]] += c["kg"]
+    return {"dia": critica["dia"], "cidades": [{"cidade": c, "peso": round(p)} for c, p in somas.most_common()]}
 
 
 def limpar_linhas(linhas: Iterable[Mapping[str, Any]]) -> list[dict[str, str]]:
     """Mantém a ordem e as linhas em branco do meio; tira as do fim."""
+    linhas = list(linhas)
     # "destaque" é só a cor da rota: sozinho não segura uma linha vazia.
     limpas = [{campo: limpar(l.get(campo)) for campo in CAMPOS} | ({"destaque": "1"} if l.get("destaque") else {}) for l in linhas]
+    for limpa, l in zip(limpas, linhas):
+        # O peso calculado só vale para a rota e o limite com que foi feito.
+        if l.get("kg") and l.get("kg_de") == base_do_peso(limpa):
+            limpa |= {"kg": limpar(l["kg"]), "kg_de": l["kg_de"]}
     while limpas and not any(limpas[-1][campo] for campo in CAMPOS):
         limpas.pop()
     return limpas
 
 
-def montar_pessoas(cadastro: Iterable[Mapping[str, Any]], ajustes: Iterable[tuple[int, int | None, str, str, bool]]) -> list[dict[str, Any]]:
+def montar_pessoas(cadastro: Iterable[Mapping[str, Any]], ajustes: Iterable[tuple[Any, ...]]) -> list[dict[str, Any]]:
     cadastro = [c for c in cadastro if c["funcao"] in FUNCOES]
-    ajustes = list(ajustes)
-    por_colaborador = {colaborador: (apelido, funcao, ativo) for _, colaborador, apelido, funcao, ativo in ajustes if colaborador is not None}
+    """``ajustes``: id, colaborador (vazio se só existe na escala), apelido, função, ativo, as únicas rotas que faz e para quem puxa o carro."""
+    ajustes = [(*a, "", "")[:7] for a in ajustes]
+    por_colaborador = {colaborador: resto for _, colaborador, *resto in ajustes if colaborador is not None}
     curtos = nomes_curtos({c["id"]: c["nome"] for c in cadastro}, ocupados={comparavel(a[2]) for a in ajustes if a[4]})
     pessoas = []
     for c in cadastro:
-        apelido, funcao, ativo = por_colaborador.get(c["id"], (curtos[c["id"]], c["funcao"], True))
-        pessoas.append({"id": f"c{c['id']}", "apelido": apelido, "nome": c["nome"], "codigo": c.get("codigo_promax") or "", "funcao": funcao, "ativo": ativo})
-    pessoas += [{"id": f"x{i}", "apelido": apelido, "nome": "", "codigo": "", "funcao": funcao, "ativo": ativo} for i, colaborador, apelido, funcao, ativo in ajustes if colaborador is None]
+        apelido, funcao, ativo, so_rotas, puxa = por_colaborador.get(c["id"], (curtos[c["id"]], c["funcao"], True, "", ""))
+        pessoas.append({"id": f"c{c['id']}", "apelido": apelido, "nome": c["nome"], "codigo": c.get("codigo_promax") or "", "funcao": funcao, "ativo": ativo, "so_rotas": so_rotas, "puxa": puxa})
+    pessoas += [{"id": f"x{i}", "apelido": apelido, "nome": "", "codigo": "", "funcao": funcao, "ativo": ativo, "so_rotas": so_rotas, "puxa": puxa} for i, colaborador, apelido, funcao, ativo, so_rotas, puxa in ajustes if colaborador is None]
     # A pessoa também é reconhecida por outra forma do nome ("CARLOS ALBERTO" e "CARLOS A"), desde que só sirva para ela.
     ativas = [p for p in pessoas if p["ativo"]]
     apelidos = {comparavel(p["apelido"]) for p in ativas}
@@ -311,6 +410,11 @@ def nomes_curtos(nomes: Mapping[int, str], *, ocupados: set[str] = frozenset()) 
         usados.add(livre)
         curtos[i] = livre
     return curtos
+
+
+def sem_quem_puxe(pessoas: Iterable[Mapping[str, Any]], situacao: Mapping[str, str]) -> dict[str, tuple[str, str]]:
+    """Motorista de outra cidade → quem puxaria o carro dele e por que não pode hoje."""
+    return {p["puxa"]: (p["apelido"], situacao[p["id"]]) for p in pessoas if p["ativo"] and p["funcao"] == PUXADA and p.get("puxa") and situacao.get(p["id"], "livre") != "livre"}
 
 
 def situacao_do_dia(semana: Mapping[str, Any], dia: date) -> dict[str, Any]:
@@ -374,7 +478,7 @@ def escala_em_excel(semana: Mapping[str, Any], operacao: str) -> bytes:
         for n, l in enumerate(linhas, start=3):
             for c, campo in enumerate(CAMPOS, start=1):
                 valor = l[campo]
-                peso = ler_peso(valor) if campo == "peso" else None
+                peso = peso_da_linha(l) if campo == "peso" else None
                 fundo, cor = papel, "000000"
                 if valor and campo == "placa":
                     fundo = da_placa
@@ -413,7 +517,7 @@ def escala_em_excel(semana: Mapping[str, Any], operacao: str) -> bytes:
         resumo.column_dimensions[get_column_letter(c)].width = 20
     nomes = reconhecer(semana["pessoas"])
     situacoes = {d: situacao_do_dia(semana, d)["pessoas"] for d in com_escala}
-    for n, p in enumerate((p for p in semana["pessoas"] if p["ativo"]), start=2):
+    for n, p in enumerate((p for p in semana["pessoas"] if p["ativo"] and p["funcao"] != PUXADA), start=2):
         por(resumo, n, 1, p["apelido"], fundo=do_nome)
         por(resumo, n, 2, p["funcao"].capitalize())
         folgas = 0

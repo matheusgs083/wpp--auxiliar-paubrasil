@@ -11,7 +11,7 @@
     const MON_ESC_MINIMO = 12;
     const MON_ESC_AUSENCIAS = { folga: "Folga marcada", ferias: "Férias", atestado: "Atestado", outro: "Ausente" };
     const MON_ESC_DIAS = ["domingo", "segunda", "terça", "quarta", "quinta", "sexta", "sábado"];
-    const monEsc = { filial: "", dia: "", dados: null, pode: false, modo: "dia", sel: { l: 0, c: 0, l2: 0, c2: 0 }, editor: null, desfazer: [], refazer: [], sujos: new Set(), salvando: null, timer: null, conflito: "", falha: "", arraste: null, cad: null, rota: -1, calc: {}, formas: new Map() };
+    const monEsc = { filial: "", dia: "", dados: null, pode: false, modo: "dia", sel: { l: 0, c: 0, l2: 0, c2: 0 }, editor: null, desfazer: [], refazer: [], sujos: new Set(), salvando: null, timer: null, conflito: "", falha: "", arraste: null, cad: null, rota: -1, calc: {}, formas: new Map(), quem: new Map() };
 
     function monEscChave(texto) { return String(texto || "").normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toUpperCase().replace(/[^A-Z0-9]+/g, " ").trim(); }
     function monEscPlaca(texto) { return String(texto || "").toUpperCase().replace(/[^A-Z0-9]/g, ""); }
@@ -39,6 +39,38 @@
     }
     function monEscKg(valor) { return `${Math.round(valor).toLocaleString("pt-BR")} kg`; }
 
+    // ---------------------------------------------------------------- peso da rota: o servidor lê a rota e soma os clientes da crítica
+    function monEscBase(l) { return `${l?.rota || ""}|${l?.peso || ""}`; }
+    function monEscTemCritica(dia = monEsc.dia) { return monEsc.dados?.pedidos?.dia === dia; }
+    function monEscDaRota(i, dia = monEsc.dia) { const p = monEsc.peso; return p && p.dia === dia && p.chaves[i] === monEscBase(monEscLinhas(dia)[i]) ? p.linhas[i] : null; }
+    // O calculado agora; sem ele, o que ficou guardado na linha; por último, o escrito.
+    function monEscKgLinha(l, i, dia = monEsc.dia) { return monEscDaRota(i, dia)?.kg ?? (l?.kg && l.kg_de === monEscBase(l) ? Number(l.kg) : monEscPeso(l?.peso)); }
+    function monEscReceberPeso(calculo) {
+      if (!calculo) { monEsc.peso = null; return; }
+      const linhas = monEscLinhas(calculo.dia);
+      monEsc.peso = { ...calculo, chaves: calculo.linhas.map((_, i) => monEscBase(linhas[i])) };
+      calculo.linhas.forEach((c, i) => { if (!linhas[i]) return; if (c.kg === null) { delete linhas[i].kg; delete linhas[i].kg_de; } else Object.assign(linhas[i], { kg: String(c.kg), kg_de: monEscBase(linhas[i]) }); });
+    }
+    function monEscRecalcular() {
+      clearTimeout(monEsc.timerPeso);
+      if (!monEscTemCritica()) return;
+      monEsc.timerPeso = setTimeout(async () => {
+        const { dia, filial } = monEsc;
+        const vez = monVez("escala-peso");
+        const enviadas = monEscLinhas(dia);
+        try {
+          const r = await req(`${monUrl("escala")}/${filial}/${dia}/calcular`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ linhas: enviadas.map(monEscParaEnviar) }) });
+          if (vez !== monUi.seq["escala-peso"] || dia !== monEsc.dia || filial !== monEsc.filial || enviadas !== monEscLinhas(dia)) return;
+          monEscReceberPeso(r.calculo);
+          // Com uma célula aberta, a tela é redesenhada quando ela fechar.
+          if (monEsc.editor) renderMonEscDetalhe(); else renderMonEscala();
+          const daRota = monEl("monEscRotaDetalhe");
+          if (daRota) daRota.innerHTML = monEscResumoDaRota(monEsc.rota, { botoes: false });
+        } catch { /* fica o último peso; a próxima mudança calcula de novo */ }
+      }, 250);
+    }
+    function monEscParaEnviar(l) { return Object.fromEntries([...MON_ESC_COLUNAS.map(c => c.campo), "destaque", "kg", "kg_de"].map(campo => [campo, String(l[campo] || "")])); }
+
     // ---------------------------------------------------------------- carga e gravação
     async function monEscCarregar({ silent = false } = {}) {
       const filial = monEl("monEscFilial").value;
@@ -56,6 +88,7 @@
         if (vez !== monUi.seq.escala || (silent && (monEsc.editor || monEsc.sujos.size))) return;
         monEsc.dados = d;
         monEsc.pode = d.pode_montar;
+        monEscReceberPeso(d.calculo);
         monEsc.formas = new Map(d.pessoas.filter(p => p.ativo).flatMap(p => p.tambem.map(f => [f, monEscChave(p.apelido)])));
         if (!silent) { monEsc.desfazer = []; monEsc.refazer = []; monEsc.conflito = ""; monEsc.falha = ""; }
         monEl("monEscErro").innerHTML = "";
@@ -72,7 +105,7 @@
       monEsc.dia = dia;
       monEsc.sel = { l: 0, c: 0, l2: 0, c2: 0 };
       monEsc.desfazer = []; monEsc.refazer = [];
-      if (monEsc.dados?.semana.includes(dia)) renderMonEscala(); else monEscCarregar();
+      if (monEsc.dados?.semana.includes(dia)) { renderMonEscala(); monEscRecalcular(); } else monEscCarregar();
     }
 
     // Toda mudança passa por aqui: guarda como estava (para desfazer) e salva sozinha logo depois.
@@ -95,6 +128,7 @@
       clearTimeout(monEsc.timer);
       monEsc.timer = setTimeout(monEscSalvarAgora, 900);
       renderMonEscala();
+      monEscRecalcular();
     }
     function monEscVoltar(de, para, texto) {
       if (!monEsc.pode || !monEsc[de].length) return;
@@ -112,7 +146,7 @@
           const d = monEsc.dados.dias[dia];
           monEsc.sujos.delete(dia);
           try {
-            const r = await req(`${monUrl("escala")}/${monEsc.filial}/${dia}`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ linhas: d.linhas.map(l => Object.fromEntries([...MON_ESC_COLUNAS.map(c => c.campo), "destaque"].map(campo => [campo, String(l[campo] || "")]))), versao: d.versao }) });
+            const r = await req(`${monUrl("escala")}/${monEsc.filial}/${dia}`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ linhas: d.linhas.map(monEscParaEnviar), versao: d.versao }) });
             Object.assign(monEsc.dados.dias[dia], { versao: r.versao, por: r.por, em: r.em });
             monEsc.falha = "";
           } catch (error) {
@@ -185,6 +219,20 @@
           if (lugares.length > 1 && i) avisar(l, c, `${nome} está mais de uma vez (linhas ${linhasDe(lugares)}).`);
         });
       });
+      linhas.forEach((l, i) => MON_ESC_COLUNAS.forEach((c, j) => {
+        if (c.tipo === "pessoa" && l.rota) monEscNomes(l[c.campo]).forEach(n => {
+          const p = pessoas.get(n);
+          if (p?.funcao === "PUXADA") avisar(i, j, `${p.apelido} só puxa o carro, não entra em rota.`);
+          const quemPuxa = p && ativos.find(x => x.funcao === "PUXADA" && x.puxa === p.id);
+          if (quemPuxa && ausentes.has(quemPuxa.id)) avisar(i, j, `${quemPuxa.apelido}, que puxa o carro para ${p.apelido}, está ausente (${MON_ESC_AUSENCIAS[ausentes.get(quemPuxa.id).tipo].toLowerCase()}): o carro não chega.`);
+          if (p?.funcao !== "PUXADA" && p && !monEscPodeIr(p, l.rota)) avisar(i, j, `${p.apelido} só faz ${p.so_rotas}.`);
+        });
+      }));
+      // Quem dorme fora hoje não faz a rota que costuma ser dele amanhã.
+      linhas.forEach((l, i) => {
+        if (!monEscDorme(l.pernoite)) return;
+        MON_ESC_COLUNAS.forEach((c, j) => { if (c.tipo === "pessoa") monEscNomes(l[c.campo]).forEach(n => { const p = pessoas.get(n); const certa = p && monEscCertaAmanha(p.id, dia); if (certa) avisar(i, j, `${p.apelido} costuma fazer ${certa.rota} no dia seguinte, ${monEscNomeDia(monEscSoma(dia, 1))} (${certa.vezes} de ${certa.de}): dormindo fora, não vai.`, "atencao"); }); });
+      });
       usosCarro.forEach((lugares, placa) => lugares.forEach(({ l }, i) => {
         if (carrosFora.has(placa)) avisar(l, 0, `${placa} dormiu fora na véspera (${carrosFora.get(placa)}).`);
         if (outros[placa]) avisar(l, 0, `${placa} está na escala de ${outros[placa]} neste dia.`);
@@ -194,7 +242,10 @@
       let vagas = 0;
       let semMotorista = 0;
       linhas.forEach((l, i) => {
-        const kg = monEscPeso(l.peso);
+        const daRota = monEscDaRota(i, dia);
+        daRota?.avisos.forEach(texto => avisar(i, 1, texto, "atencao"));
+        if (daRota?.segurar || /^SEGURAR\b/.test(l.rota || "")) return;
+        const kg = monEscKgLinha(l, i, dia);
         if (kg) peso += kg;
         const limite = carros.get(monEscPlaca(l.placa))?.peso_limite;
         if (kg && limite && kg > limite) avisar(i, 3, `${l.placa} leva até ${monEscKg(limite)}; estão ${monEscKg(kg)}.`, "atencao");
@@ -209,6 +260,14 @@
       const anteriores = Object.keys(d.dias).filter(iso => iso < dia && iso >= monEscSoma(dia, -4) && monEscComGente(iso)).sort();
       return { linhas, fora, carrosFora, usos, pessoas, carros, ausentes, estado, estadoCarro, outros, avisos, porCelula, peso, vagas, semMotorista, ativos, ultimo: anteriores[anteriores.length - 1] || "" };
     }
+    // Quem sai de outra cidade só faz as rotas de lá: basta uma delas aparecer na rota.
+    function monEscPodeIr(p, rota) {
+      const comuns = ["SANTA", "SANTO", "SAO", "NOVA", "FREI", "JOSE", "JOAO", "DO", "DA", "DE", "DOS", "DAS"];
+      const escrito = monEscChave(rota).split(" ");
+      if (!p.so_rotas || !escrito.some(t => /^[A-Z]{4,}$/.test(t))) return true;
+      return p.so_rotas.split("/").some(cidade => monEscChave(cidade).split(" ").some(t => !comuns.includes(t) && t.length > 3 && escrito.includes(t)));
+    }
+    function monEscCertaAmanha(pessoa, dia) { return monEsc.dados.certas?.[monEscSoma(dia, 1)]?.[pessoa]; }
     // Dia que só tem os carros ainda não diz quem folgou.
     function monEscComGente(iso) { return monEscLinhas(iso).some(l => MON_ESC_COLUNAS.some(c => c.tipo === "pessoa" && monEscNomes(l[c.campo]).length)); }
     function monEscFolgou(p, dia, calc) { return Boolean(dia) && (calc[dia] ||= monEscCalcular(dia)).estado(p) === "livre"; }
@@ -252,7 +311,7 @@
     function renderMonEscTopo(k) {
       const pernoites = k.linhas.filter(l => monEscDorme(l.pernoite)).length;
       const pedidos = monEsc.dados.pedidos?.dia === monEsc.dia ? monEsc.dados.pedidos.cidades.reduce((t, c) => t + c.peso, 0) : 0;
-      const numeros = [`<b>${k.linhas.filter(l => l.placa).length}</b> carros`, `<b>${monEscKg(k.peso)}</b>${pedidos ? ` na escala, ${monEscKg(pedidos)} na crítica` : ""}`, `<b>${pernoites}</b> ${pernoites === 1 ? "pernoite" : "pernoites"}`, k.semMotorista ? `<b>${k.semMotorista}</b> sem motorista` : "", k.vagas ? `<b>${k.vagas}</b> ${k.vagas === 1 ? "vaga em aberto" : "vagas em aberto"} (*)` : ""].filter(Boolean);
+      const numeros = [`<b>${k.linhas.filter(l => l.placa).length}</b> carros`, `<b>${monEscKg(k.peso)}</b>${pedidos ? ` na escala, ${monEscKg(pedidos)} na crítica` : ""}`, monEsc.peso?.dia === monEsc.dia && monEsc.peso.segurado_kg ? `<b>${monEscKg(monEsc.peso.segurado_kg)}</b> segurados` : "", `<b>${pernoites}</b> ${pernoites === 1 ? "pernoite" : "pernoites"}`, k.semMotorista ? `<b>${k.semMotorista}</b> sem motorista` : "", k.vagas ? `<b>${k.vagas}</b> ${k.vagas === 1 ? "vaga em aberto" : "vagas em aberto"} (*)` : ""].filter(Boolean);
       const erros = k.avisos.filter(a => a.tom === "erro").length;
       monEl("monEscTopo").innerHTML = `<div class="mon-esc-resumo"><p>${numeros.map(n => `<span>${n}</span>`).join("")}</p><p class="mon-esc-situacao" id="monEscSituacao" role="status"></p></div>
         <div id="monEscConflito"></div>
@@ -272,7 +331,8 @@
       if (alvo.textContent !== texto) alvo.textContent = texto;
     }
 
-    function monEscTexto(coluna, valor) {
+    function monEscTexto(coluna, valor, kgDaLinha = null) {
+      if (coluna.tipo === "peso" && kgDaLinha !== null) return Math.round(kgDaLinha).toLocaleString("pt-BR");
       if (coluna.tipo === "peso") { const kg = monEscPeso(valor); return kg === null ? valor : Math.round(kg).toLocaleString("pt-BR"); }
       return coluna.tipo === "pernoite" ? String(valor).toUpperCase() : valor;
     }
@@ -284,20 +344,67 @@
       if (!total) return monVazio("Ainda não há escala para este dia.");
       const celula = (i, j) => {
         const c = MON_ESC_COLUNAS[j];
-        const valor = k.linhas[i]?.[c.campo] || "";
+        const l = k.linhas[i];
+        const kg = c.tipo === "peso" && l ? monEscKgLinha(l, i) : null;
+        const valor = l?.[c.campo] || (kg === null ? "" : String(kg));
+        // O escrito é o limite; o número grande é o que de fato vai no carro.
+        const limite = kg !== null && l.peso && monEscPeso(l.peso) && Math.abs(monEscPeso(l.peso) - kg) > 0.02 * monEscPeso(l.peso) ? monEscPeso(l.peso) : null;
         const avisos = k.porCelula.get(`${i}:${j}`);
         const desconhecido = valor && ((c.tipo === "pessoa" && valor.trim() !== "*" && monEscNomes(valor).some(n => !k.pessoas.has(n))) || (c.tipo === "carro" && !k.carros.has(monEscPlaca(valor))));
         const classes = [`is-${c.tipo}`, avisos ? `is-${avisos.some(a => a.tom === "erro") ? "erro" : "atencao"}` : "", desconhecido ? "is-avulso" : "", c.tipo === "pernoite" && valor ? (monEscDorme(valor) ? "is-dorme" : "is-volta") : "", c.tipo === "rota" && k.linhas[i]?.destaque ? "is-destaque" : "", valor ? "tem" : "", valor.trim() === "*" ? "is-vaga" : ""].filter(Boolean).join(" ");
         const nota = avisos ? avisos.map(a => a.texto).join(" ") : desconhecido ? "Não está na equipe ou nos carros desta operação." : "";
-        return `<td role="gridcell" class="${classes}" data-l="${i}" data-c="${j}" tabindex="${i === sel.l && j === sel.c ? 0 : -1}" ${nota ? `title="${escapeHtml(nota)}"` : ""}>${escapeHtml(monEscTexto(c, valor)).replaceAll("/", "/<wbr>")}${nota ? `<span class="visually-hidden"> (${escapeHtml(nota)})</span>` : ""}</td>`;
+        return `<td role="gridcell" class="${classes}" data-l="${i}" data-c="${j}" tabindex="${i === sel.l && j === sel.c ? 0 : -1}" ${nota ? `title="${escapeHtml(nota)}"` : ""}>${escapeHtml(monEscTexto(c, valor, kg)).replaceAll("/", "/<wbr>")}${limite ? `<small>até ${Math.round(limite).toLocaleString("pt-BR")}</small>` : ""}${nota ? `<span class="visually-hidden"> (${escapeHtml(nota)})</span>` : ""}</td>`;
       };
-      const linha = (_, i) => `<tr role="row"><th scope="row" data-esc-linha="${i}">${i + 1}</th>${MON_ESC_COLUNAS.map((c, j) => celula(i, j)).join("")}</tr>`;
+      const linha = (_, i) => `<tr role="row"${/^SEGURAR\b/.test(k.linhas[i]?.rota || "") ? ' class="is-segurar"' : ""}><th scope="row" data-esc-linha="${i}">${i + 1}</th>${MON_ESC_COLUNAS.map((c, j) => celula(i, j)).join("")}</tr>`;
       const botao = (acao, icone, texto, ligado = true) => `<button class="btn btn-outline-secondary btn-sm" type="button" data-esc-acao="${acao}" ${ligado ? "" : "disabled"}><i class="bi ${icone} me-1" aria-hidden="true"></i>${texto}</button>`;
-      const barra = monEsc.pode ? `<div class="mon-esc-barra" role="group" aria-label="Ferramentas da grade">${botao("desfazer", "bi-arrow-counterclockwise", "Desfazer", monEsc.desfazer.length)}${botao("refazer", "bi-arrow-clockwise", "Refazer", monEsc.refazer.length)}${botao("inserir", "bi-plus-lg", "Inserir linha")}${botao("excluir", "bi-trash", "Excluir linha")}${botao("destacar", "bi-type", "Rota em vermelho")}${botao("semana", "bi-files", "Copiar da semana passada")}${botao("ontem", "bi-files", "Copiar do dia anterior")}</div>` : "";
-      return `${barra}<div class="mon-esc-rol"><table class="mon-esc-grade" role="grid" aria-label="Escala de ${escapeHtml(monEscNomeDia(monEsc.dia))}" ${monEsc.pode ? "" : 'aria-readonly="true"'}>
+      const soIcone = (acao, icone, texto, ligado) => `<button class="btn btn-outline-secondary btn-sm" type="button" data-esc-acao="${acao}" ${ligado ? "" : "disabled"} title="${texto}" aria-label="${texto}"><i class="bi ${icone}" aria-hidden="true"></i></button>`;
+      const barra = monEsc.pode ? `<div class="mon-esc-barra" role="group" aria-label="Ferramentas da grade"><button class="btn btn-primary btn-sm" type="button" data-esc-sugerir><i class="bi bi-magic me-1" aria-hidden="true"></i>Sugerir escala</button>${soIcone("desfazer", "bi-arrow-counterclockwise", "Desfazer", monEsc.desfazer.length)}${soIcone("refazer", "bi-arrow-clockwise", "Refazer", monEsc.refazer.length)}${botao("inserir", "bi-plus-lg", "Inserir linha")}${botao("excluir", "bi-trash", "Excluir linha")}${botao("destacar", "bi-type", "Rota em vermelho")}${botao("semana", "bi-files", "Copiar semana passada")}${botao("ontem", "bi-files", "Copiar dia anterior")}</div>` : "";
+      return `${barra}<div class="mon-esc-detalhe" id="monEscDetalhe">${monEscResumoDaRota(sel.l)}</div><div class="mon-esc-rol"><table class="mon-esc-grade" role="grid" aria-label="Escala de ${escapeHtml(monEscNomeDia(monEsc.dia))}" ${monEsc.pode ? "" : 'aria-readonly="true"'}>
         <colgroup><col class="c-n">${MON_ESC_COLUNAS.map(c => `<col class="c-${c.campo}">`).join("")}</colgroup>
         <thead><tr role="row"><th class="mon-esc-dia-titulo" colspan="${MON_ESC_COLUNAS.length + 1}">${escapeHtml(monEscNomeDia(monEsc.dia))} ${monEscCurta(monEsc.dia)}</th></tr><tr role="row"><th scope="col"><span class="visually-hidden">Linha</span></th>${MON_ESC_COLUNAS.map(c => `<th scope="col">${c.titulo || c.nome}</th>`).join("")}</tr></thead><tbody>${Array.from({ length: total }, linha).join("")}</tbody></table></div>
-        ${monEsc.pode ? '<p class="mon-esc-dica">Funciona como no Excel: setas, Tab, Ctrl+C e Ctrl+V (pode colar direto da planilha). No peso vale conta, como =27890-11500. Use * para vaga que o diarista vai cobrir.</p>' : ""}`;
+        ${monEsc.pode ? '<p class="mon-esc-dica">Funciona como no Excel: setas, Tab, Ctrl+C e Ctrl+V (pode colar direto da planilha). Use * para vaga que o diarista vai cobrir.</p>'
+        : ""}${monEsc.pode ? '<p class="mon-esc-dica"><b>Rota:</b> SOLEDADE é a cidade toda. SOLEDADE MAIORES são os maiores clientes até o limite do peso. CATINGUEIRA + 16900 junta um cliente. PRINCESA - 13092 14439 são só esses. SEGURAR 13092 tira da conta. <b>Peso:</b> em branco, sai da crítica; escrito, é o limite do carro.</p>' : ""}`;
+    }
+
+    // O que a rota escolhida leva: aparece em cima da grade e dentro da rota, no celular.
+    function monEscResumoDaRota(i, { botoes = true } = {}) {
+      const l = monEscLinhas()[i];
+      if (!l?.rota) return monEscTemCritica() ? '<span class="mon-esc-apagado">Escolha uma linha para ver os clientes e o peso da rota.</span>' : `<span class="mon-esc-apagado">${monEsc.dados.pedidos ? `A crítica atual é de ${monEscNomeDia(monEsc.dados.pedidos.dia)} ${monEscCurta(monEsc.dados.pedidos.dia)}. Neste dia vale o peso escrito.` : "Sem crítica desta operação: vale o peso escrito."}</span>`;
+      const c = monEscDaRota(i);
+      if (!c) return `<b>${escapeHtml(l.rota)}</b>${monEscTemCritica() ? '<span class="mon-esc-apagado">Calculando...</span>' : ""}`;
+      const kg = monEscKgLinha(l, i);
+      const deFora = c.clientes.filter(x => x.de_fora).map(x => `<span><b>${escapeHtml(x.nb)}</b> ${escapeHtml(x.nome)} é de ${escapeHtml(x.cidade)}, ${monEscKg(x.kg)}</span>`);
+      const cidades = c.cidades.length > 1 ? `<span>${c.cidades.map(x => `${escapeHtml(x.cidade)} ${monEscKg(x.kg)}`).join(", ")}</span>` : "";
+      return `<b>${escapeHtml(l.rota)}</b><span>${c.clientes.length ? `${monPlural(c.clientes.length, "cliente", "clientes")}, ` : ""}${kg === null ? "sem peso" : monEscKg(kg)}${c.segurar ? " fora das rotas" : c.limite ? ` de ${monEscKg(c.limite)}` : ""}</span>${cidades}${deFora.join("")}${c.avisos.map(a => `<span class="mon-esc-detalhe-aviso"><i class="bi bi-exclamation-triangle-fill me-1" aria-hidden="true"></i>${escapeHtml(a)}</span>`).join("")}
+        ${botoes && c.clientes.length ? `<button class="btn btn-link btn-sm" type="button" data-esc-clientes="${i}">Ver clientes</button>` : ""}${botoes && c.ensinar && monEsc.pode ? `<button class="btn btn-link btn-sm" type="button" data-esc-ensinar="${escapeHtml(c.ensinar)}">Ensinar ${escapeHtml(c.ensinar)}</button>` : ""}`;
+    }
+    function renderMonEscDetalhe() {
+      const alvo = monEl("monEscDetalhe");
+      if (!alvo || alvo.contains(document.activeElement)) return;
+      const html = monEscResumoDaRota(monEsc.sel.l);
+      if (alvo.dataset.html !== html) { alvo.innerHTML = html; alvo.dataset.html = html; }
+    }
+    function monEscAbrirClientes(titulo, clientes) {
+      monEl("monEscClientesTitulo").textContent = titulo;
+      monEl("monEscClientesCorpo").innerHTML = `<div class="mon-esc-rol" tabindex="0" role="region" aria-label="Clientes"><table class="mon-esc-cad-tabela mon-esc-clientes"><thead><tr><th scope="col">NB</th><th scope="col">Cliente</th><th scope="col">Cidade</th><th scope="col" class="mon-n">Peso</th></tr></thead><tbody>${clientes.map(c => `<tr><td>${escapeHtml(c.nb)}</td><td>${escapeHtml(c.nome)}</td><td>${escapeHtml(c.cidade)}${c.de_fora ? ` ${clientesTag("Outra cidade", "info")}` : ""}</td><td class="mon-n">${monEscKg(c.kg)}</td></tr>`).join("")}</tbody></table></div>`;
+      monEl("monEscClientes").showModal();
+    }
+    function monEscAbrirEnsinar(nome) {
+      monEl("monEscClientesTitulo").textContent = "Nomes de rota";
+      const ja = Object.entries(monEsc.dados.apelidos);
+      monEl("monEscClientesCorpo").innerHTML = `<form id="monEscEnsinar" class="mon-esc-ensinar"><div><label class="form-label fw-semibold mb-1" for="monEscApelido">Nome que vocês usam</label><input class="form-control" id="monEscApelido" value="${escapeHtml(nome)}" maxlength="60" required></div><div><label class="form-label fw-semibold mb-1" for="monEscApelidoCidades">Cidades desta rota</label><input class="form-control" id="monEscApelidoCidades" placeholder="CUBATI/SOSSEGO" maxlength="200" required></div><button class="btn btn-primary" type="submit">Guardar</button><p class="mon-esc-aus-erro" id="monEscEnsinarErro" role="alert"></p></form>
+        ${ja.length ? `<ul class="mon-esc-aus-lista">${ja.map(([n, c]) => `<li><span><b>${escapeHtml(n)}</b> ${escapeHtml(c)}</span><button class="btn btn-outline-secondary btn-sm" type="button" data-esc-esquecer="${escapeHtml(n)}" aria-label="Esquecer ${escapeHtml(n)}">Esquecer</button></li>`).join("")}</ul>` : ""}`;
+      const dialogo = monEl("monEscClientes");
+      if (!dialogo.open) dialogo.showModal();
+      monEl("monEscApelidoCidades").focus();
+    }
+    async function monEscGuardarApelido(nome, cidades) {
+      try {
+        await monEscSalvarAgora();
+        await req(`${monUrl("escala")}/${monEsc.filial}/apelidos`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ nome, cidades }) });
+        await monEscCarregar();
+        if (cidades) { monEl("monEscClientes").close(); monRecado(`${nome} guardado. O peso já foi recalculado.`); } else monEscAbrirEnsinar("");
+      } catch (error) { monEl("monEscEnsinarErro").textContent = error.message || "Não consegui guardar."; }
     }
 
     // No celular cada rota é um card; tocar abre a rota para mudar.
@@ -307,13 +414,13 @@
         const avisos = k.avisos.filter(a => a.l === i);
         const equipe = [l.motorista && `<b>${escapeHtml(l.motorista)}</b>`, ...[l.ajudante1, l.ajudante2].filter(Boolean).map(escapeHtml), l.moto && `moto: ${escapeHtml(l.moto)}`].filter(Boolean).join(", ");
         const miolo = `<span class="mon-esc-card-topo"><b${l.destaque ? ' class="is-destaque"' : ""}>${escapeHtml(l.rota || "Sem rota").replaceAll("/", "/<wbr>")}</b>${monEscDorme(l.pernoite) ? clientesTag("Pernoite", "info", "bi-moon-stars") : ""}</span>
-          <span>${[l.placa && escapeHtml(l.placa), l.peso && (monEscPeso(l.peso) === null ? escapeHtml(l.peso) : monEscKg(monEscPeso(l.peso)))].filter(Boolean).join(", ")}</span><span>${equipe || "Sem equipe"}</span>
+          <span>${[l.placa && escapeHtml(l.placa), monEscKgLinha(l, i) === null ? escapeHtml(l.peso || "") : monEscKg(monEscKgLinha(l, i)), monEscDaRota(i)?.clientes.length && monPlural(monEscDaRota(i).clientes.length, "cliente", "clientes")].filter(Boolean).join(", ")}</span><span>${equipe || "Sem equipe"}</span>
           ${avisos.map(a => `<span class="mon-esc-card-aviso" data-tom="${a.tom}"><i class="bi bi-exclamation-triangle-fill" aria-hidden="true"></i>${escapeHtml(a.texto)}</span>`).join("")}`;
         return `<li>${monEsc.pode ? `<button type="button" data-esc-abrir="${i}" aria-haspopup="dialog">${miolo}</button>` : `<div>${miolo}</div>`}</li>`;
       };
       const cards = k.linhas.map(card).join("");
       return `${cards ? `<ul class="mon-esc-cards">${cards}</ul>` : monVazio("Ainda não há escala para este dia.")}
-        ${monEsc.pode ? `<div class="mon-esc-card-acoes"><button class="btn btn-primary" type="button" data-esc-abrir="${k.linhas.length}"><i class="bi bi-plus-lg me-1" aria-hidden="true"></i>Nova rota</button>${k.linhas.length ? `<button class="btn btn-outline-secondary" type="button" data-esc-acao="desfazer" ${monEsc.desfazer.length ? "" : "disabled"}>Desfazer</button>` : '<button class="btn btn-outline-secondary" type="button" data-esc-acao="semana">Copiar da semana passada</button>'}</div>` : ""}`;
+        ${monEsc.pode ? `<div class="mon-esc-card-acoes"><button class="btn btn-outline-secondary mon-esc-larga" type="button" data-esc-sugerir><i class="bi bi-magic me-1" aria-hidden="true"></i>Sugerir escala</button><button class="btn btn-primary" type="button" data-esc-abrir="${k.linhas.length}"><i class="bi bi-plus-lg me-1" aria-hidden="true"></i>Nova rota</button>${k.linhas.length ? `<button class="btn btn-outline-secondary" type="button" data-esc-acao="desfazer" ${monEsc.desfazer.length ? "" : "disabled"}>Desfazer</button>` : '<button class="btn btn-outline-secondary" type="button" data-esc-acao="semana">Copiar da semana passada</button>'}</div>` : ""}`;
     }
 
     function renderMonEscLivres(k, calc) {
@@ -326,18 +433,27 @@
       // Quem folgou no último dia vem primeiro: é a vez dele de rodar.
       const gente = (titulo, lista, tipo) => {
         const partes = [["Vieram de folga", lista.filter(folgou)], ["Rodaram", lista.filter(p => !folgou(p))]].filter(([, l]) => l.length);
-        return bloco(titulo, lista.length, partes.map(([nome, l]) => `${k.ultimo ? `<p>${nome} ${nome === "Rodaram" ? "na" : "de"} ${monEscNomeDia(k.ultimo)}</p>` : ""}<div>${l.map(p => chip(tipo, p.apelido, "", p.nome)).join("")}</div>`).join(""), "Todos escalados.");
+        return bloco(titulo, lista.length, partes.map(([nome, l]) => `${k.ultimo ? `<p>${nome} ${nome !== "Rodaram" ? "de" : /^(sáb|dom)/.test(monEscNomeDia(k.ultimo)) ? "no" : "na"} ${monEscNomeDia(k.ultimo)}</p>` : ""}<div>${l.map(p => chip(tipo, p.apelido, "", p.nome)).join("")}</div>`).join(""), "Todos escalados.");
       };
       const motoristas = dePessoas("MOTORISTA");
       const ajudantes = dePessoas("AJUDANTE");
+      // Quem puxa, com o carro e a rota do motorista dele quando já estão na escala.
+      const puxada = dePessoas("PUXADA").map(p => {
+        const para = k.ativos.find(x => x.id === p.puxa);
+        const uso = para && k.usos.get(monEscChave(para.apelido))?.[0];
+        const l = uso && k.linhas[uso.l];
+        return `<li><b>${escapeHtml(p.apelido)}</b>${para ? ` leva ${l?.placa ? escapeHtml(l.placa) : "o carro"} para ${escapeHtml(para.apelido)}${l?.rota ? `, ${escapeHtml(l.rota)}` : ""}` : ""}</li>`;
+      });
       const carros = Array.from(k.carros.values()).filter(c => k.estadoCarro(c) === "livre");
       const fora = [...k.ativos.filter(p => k.estado(p) === "fora").map(p => [p.apelido, k.fora.get(monEscChave(p.apelido))]), ...Array.from(k.carros.values()).filter(c => k.estadoCarro(c) === "fora").map(c => [c.placa, k.carrosFora.get(c.placa)])];
       const ausentes = k.ativos.filter(p => k.estado(p) === "ausente").map(p => { const a = k.ausentes.get(p.id); return [p.apelido, `${MON_ESC_AUSENCIAS[a.tipo]} até ${monEscCurta(a.ate)}`]; });
       const nomes = lista => lista.map(([nome, nota]) => `<span title="${escapeHtml(nota || "")}">${escapeHtml(nome)}<span class="visually-hidden"> (${escapeHtml(nota || "")})</span></span>`).join(", ");
-      const livres = `${!k.ativos.length ? '<p class="mon-esc-vazio">A equipe desta operação ainda não está no cadastro. Inclua em Equipe e carros.</p>' : ""}
+      const falta = monEsc.peso?.dia === monEsc.dia ? monEsc.peso.sem_rota : [];
+      const semRota = falta.length ? `<section class="mon-esc-falta"><h4>Sem rota <span>${monEscKg(falta.reduce((t, c) => t + c.kg, 0))}</span></h4><div>${falta.map(c => chip("rota", c.cidade, ` <small>${monEscKg(c.kg)}</small>`)).join("")}</div><button class="btn btn-link btn-sm p-0" type="button" data-esc-clientes="falta">Ver clientes</button></section>` : "";
+      const livres = `${semRota}${!k.ativos.length ? '<p class="mon-esc-vazio">A equipe desta operação ainda não está no cadastro. Inclua em Equipe e carros.</p>' : ""}
         ${fora.length ? `<section class="mon-esc-fora"><h4><i class="bi bi-moon-stars" aria-hidden="true"></i>Dormiram fora <span>${fora.length}</span></h4><p>${nomes(fora)}</p></section>` : ""}
         ${ausentes.length ? `<section class="mon-esc-fora"><h4>Ausentes <span>${ausentes.length}</span></h4><p>${nomes(ausentes)}</p></section>` : ""}
-        ${gente("Motoristas", motoristas, "motorista")}${gente("Ajudantes", ajudantes, "ajudante")}
+        ${gente("Motoristas", motoristas, "motorista")}${gente("Ajudantes", ajudantes, "ajudante")}${puxada.length ? `<section class="mon-esc-fora"><h4>Puxada <span>${puxada.length}</span></h4><ul class="mon-esc-puxada">${puxada.join("")}</ul></section>` : ""}
         ${bloco("Carros", carros.length, `<div>${carros.map(c => chip("carro", c.placa, c.peso_limite ? ` <small>${Math.round(c.peso_limite).toLocaleString("pt-BR")} kg</small>` : "")).join("")}</div>`, k.carros.size ? "Todos escalados." : "Nenhum carro cadastrado. Inclua em Equipe e carros.")}`;
       const conta = `${motoristas.length} mot., ${ajudantes.length} ajud., ${monPlural(carros.length, "carro", "carros")}`;
       return MON_ESC_CELULAR.matches
@@ -381,6 +497,7 @@
         td.setAttribute("aria-selected", String(dentro));
         td.tabIndex = l === monEsc.sel.l && c === monEsc.sel.c ? 0 : -1;
       });
+      renderMonEscDetalhe();
     }
     function monEscFocar() {
       monEscPintar();
@@ -401,13 +518,7 @@
       let texto = String(valor || "").trim().slice(0, campo === "rota" ? 300 : campo === "pernoite" ? 20 : campo === "placa" ? 40 : 80);
       if (campo !== "peso") texto = texto.toUpperCase();
       if ((monEscLinhas()[l]?.[campo] || "") === texto) return;
-      monEscMudar(linhas => { while (linhas.length <= l) linhas.push({}); linhas[l][campo] = texto; monEscCompletar(linhas[l], campo); });
-    }
-    // Escolheu a cidade e o peso está em branco: entra o peso da crítica.
-    function monEscCompletar(linha, campo) {
-      if (campo !== "rota" || linha.peso || monEsc.dados.pedidos?.dia !== monEsc.dia) return;
-      const cidade = monEsc.dados.pedidos.cidades.find(c => monEscChave(c.cidade) === monEscChave(linha.rota));
-      if (cidade) linha.peso = String(cidade.peso);
+      monEscMudar(linhas => { while (linhas.length <= l) linhas.push({}); linhas[l][campo] = texto; });
     }
 
     function monEscEditar(inicial = null) {
@@ -431,6 +542,7 @@
       entrada.focus();
       if (inicial === null) entrada.select();
       monEscSugerir(entrada, coluna, l, inicial === null);
+      if (coluna.tipo === "pessoa") monEscBuscarQuem(l, () => { if (monEsc.editor?.entrada === entrada && monEsc.opcao < 0) monEscSugerir(entrada, coluna, l, entrada.value === (monEscLinhas()[l]?.[coluna.campo] || "")); });
     }
     function monEscFecharEditor(valer) {
       const ed = monEsc.editor;
@@ -451,24 +563,51 @@
       const ordem = { livre: 0, escalado: 2, fora: 3, outra: 3, ausente: 3 };
       let itens = [];
       if (coluna.tipo === "pessoa") {
-        itens = k.ativos.filter(p => serve(p.apelido, p.nome, p.codigo)).map(p => {
+        const quem = monEsc.quem.get(monEscChaveQuem(linha));
+        const rota = monEscLinhas()[linha]?.rota || "";
+        itens = k.ativos.filter(p => (p.funcao !== "PUXADA" || termo) && serve(p.apelido, p.nome, p.codigo)).map(p => {
+          const dele = quem?.get(p.id);
           const estado = k.estado(p);
           const aqui = estado === "escalado" && k.usos.get(monEscChave(p.apelido)).every(u => u.l === linha);
           const nota = estado === "ausente" ? MON_ESC_AUSENCIAS[k.ausentes.get(p.id).tipo].toLowerCase() : aqui ? "nesta rota" : motivos[estado] || (monEscFolgou(p, k.ultimo, monEsc.calc) ? "folgou" : "");
-          return { valor: p.apelido, nota, livre: estado === "livre", peso: ordem[estado] + (p.funcao === coluna.funcao ? 0 : 1) };
+          // O lugar só desempata dentro do grupo: livre continua antes de quem já está escalado.
+          const certa = estado === "livre" && monEscDorme(monEscLinhas()[linha]?.pernoite) && monEscCertaAmanha(p.id, monEsc.dia);
+          const naoPode = p.funcao === "PUXADA" ? "só puxa o carro" : monEscPodeIr(p, rota) ? "" : `só ${p.so_rotas}`;
+          const foi = certa ? `amanhã: ${certa.rota}` : dele?.vezes ? `foi ${dele.vezes}x` : "";
+          return { valor: p.apelido, nota: naoPode ? naoPode : certa ? foi : [foi, nota].filter(Boolean).join(", "), livre: estado === "livre" && !naoPode, peso: (naoPode ? 2 : 0) + ordem[estado] + (p.funcao === coluna.funcao ? 0 : 1) + (certa ? 0.95 : dele ? dele.lugar / 1000 : 0.9) };
         });
-        if (!termo) itens = itens.filter(i => i.peso === 0);
+        if (!termo) itens = itens.filter(i => i.peso < 1);
         if (!termo) itens.push({ valor: "*", nota: "vaga para diarista", livre: true, peso: 1 });
       } else if (coluna.tipo === "carro") {
         itens = Array.from(k.carros.values()).filter(c => serve(c.placa)).map(c => { const estado = k.estadoCarro(c); return { valor: c.placa, nota: motivos[estado] || (c.peso_limite ? `até ${monEscKg(c.peso_limite)}` : ""), livre: estado === "livre", peso: ordem[estado] }; });
       } else if (coluna.tipo === "rota") {
-        const pedidos = monEsc.dados.pedidos?.dia === monEsc.dia ? monEsc.dados.pedidos.cidades : [];
+        // Em "SOLEDADE/OL" completa só o último pedaço.
+        const [, comeco = "", resto = ""] = String(busca).match(/^(.*[+/,]\s*)?(.*)$/) || [];
+        if (comeco.trim() && monEscTemCritica()) {
+          const fim = monEscChave(resto);
+          return monEsc.dados.pedidos.cidades.filter(c => fim && monEscChave(c.cidade).startsWith(fim)).map(c => ({ valor: `${comeco}${c.cidade}`, nota: monEscKg(c.peso), livre: true, peso: 0 })).slice(0, 12);
+        }
+        const pedidos = monEscTemCritica() ? monEsc.dados.pedidos.cidades : [];
         itens = pedidos.filter(c => serve(c.cidade)).map(c => ({ valor: c.cidade, nota: `${monEscKg(c.peso)} na crítica`, livre: true, peso: 0 }));
         const jaTem = new Set(itens.map(i => monEscChave(i.valor)));
         const usadas = new Set(Object.values(monEsc.dados.dias).flatMap(d => d.linhas.map(l => l.rota)).filter(Boolean));
         if (termo) usadas.forEach(r => { if (serve(r) && !jaTem.has(monEscChave(r)) && monEscChave(r) !== termo) itens.push({ valor: r, nota: "", livre: true, peso: 1 }); });
       } else if (coluna.tipo === "pernoite") itens = [{ valor: "OK", nota: "dorme fora", livre: true, peso: 0 }, { valor: "NOK", nota: "volta no dia", livre: true, peso: 0 }].filter(i => serve(i.valor));
       return itens.sort((a, b) => a.peso - b.peso).slice(0, 40);
+    }
+
+    // Quem costuma fazer a rota desta linha vem primeiro na lista de nomes.
+    function monEscChaveQuem(linha) { const l = monEscLinhas()[linha] || {}; return `${monEsc.filial}|${monEsc.dia}|${l.rota || ""}|${l.motorista || ""}`; }
+    async function monEscBuscarQuem(linha, depois) {
+      const l = monEscLinhas()[linha] || {};
+      const chave = monEscChaveQuem(linha);
+      if (!l.rota || monEsc.quem.has(chave)) return;
+      monEsc.quem.set(chave, new Map());
+      try {
+        const r = await req(`${monUrl("escala")}/${monEsc.filial}/${monEsc.dia}/quem?${new URLSearchParams({ rota: l.rota, motorista: l.motorista || "" })}`);
+        monEsc.quem.set(chave, new Map(r.pessoas.map((p, i) => [p.id, { ...p, lugar: i }])));
+        if (monEscChaveQuem(linha) === chave) depois();
+      } catch { monEsc.quem.delete(chave); }
     }
 
     function monEscSugerir(entrada, coluna, linha, tudo = false) {
@@ -481,6 +620,12 @@
       if (!itens.length) return;
       caixa.innerHTML = itens.map((o, i) => `<div role="option" id="monEscOpcao${i}" aria-selected="false" class="${o.livre ? "" : "is-ocupado"}" data-esc-opcao="${escapeHtml(o.valor)}"><b>${escapeHtml(o.valor)}</b><span>${escapeHtml(o.nota)}</span></div>`).join("");
       caixa.scrollTop = 0;
+      monEscPosicionarSugestoes();
+    }
+    function monEscPosicionarSugestoes() {
+      const caixa = monEl("monEscSugestoes");
+      const entrada = monEsc.editor?.entrada;
+      if (!entrada || caixa.hidden) return;
       const r = entrada.getBoundingClientRect();
       const altura = Math.min(caixa.scrollHeight, 280);
       const abaixo = innerHeight - r.bottom > altura + 8 || r.top < altura;
@@ -585,6 +730,7 @@
     // ---------------------------------------------------------------- pôr quem está livre
     function monEscProximaVaga(tipo) {
       const linhas = monEscLinhas();
+      if (tipo === "rota") { const { l, c } = monEsc.sel; return { l: !MON_ESC_CELULAR.matches && monEsc.tocou && MON_ESC_COLUNAS[c].tipo === "rota" && !linhas[l]?.rota ? l : linhas.length, campo: "rota" }; }
       const livre = (l, campo) => !l[campo] || (campo !== "placa" && l[campo].trim() === "*");
       const campos = { motorista: ["motorista"], ajudante: ["ajudante1", "ajudante2"], carro: ["placa"] }[tipo];
       const aceita = c => campos.includes(MON_ESC_COLUNAS[c].campo) || (tipo === "ajudante" && MON_ESC_COLUNAS[c].campo === "moto") || (tipo === "motorista" && MON_ESC_COLUNAS[c].tipo === "pessoa");
@@ -598,7 +744,8 @@
       const { l, campo } = destino;
       const rota = monEscLinhas()[l]?.rota;
       const fala = `${valor} foi para ${rota ? rota : `a linha ${l + 1}`}.`;
-      monEscMudar(linhas => { while (linhas.length <= l) linhas.push({}); linhas[l][campo] = valor; }, { fala });
+      // Cidade solta numa rota que já existe entra junto com ela.
+      monEscMudar(linhas => { while (linhas.length <= l) linhas.push({}); linhas[l][campo] = campo === "rota" && linhas[l].rota ? `${linhas[l].rota}/${valor}` : valor; }, { fala });
       const c = MON_ESC_COLUNAS.findIndex(x => x.campo === campo);
       monEsc.sel = { l, c, l2: l, c2: c };
       monEsc.tocou = false;
@@ -627,7 +774,7 @@
       }
       if (!linhas.length) { monRecado(`${monEscMaiuscula(monEscNomeDia(origem))} ${monEscCurta(origem)} não tem escala.`); return; }
       if (monEscLinhas().length && !(await askConfirmation(`Trocar o que já está escrito pela escala de ${monEscNomeDia(origem)} ${monEscCurta(origem)}? Dá para desfazer depois.`))) return;
-      monEscMudar(atuais => { atuais.splice(0, atuais.length, ...linhas.map(l => ({ ...l }))); });
+      monEscMudar(atuais => { atuais.splice(0, atuais.length, ...linhas.map(({ kg, kg_de, ...l }) => ({ ...l }))); });
       monRecado(`Copiada a escala de ${monEscNomeDia(origem)} ${monEscCurta(origem)}. Confira os avisos.`);
     }
 
@@ -639,7 +786,7 @@
       monEl("monEscRotaTitulo").textContent = l.rota || l.placa || "Nova rota";
       monEl("monEscRotaCorpo").innerHTML = `<div class="mon-esc-form">${MON_ESC_COLUNAS.map(c => c.tipo === "pernoite"
         ? `<label class="mon-esc-chave"><input class="form-check-input" type="checkbox" id="monEscCampo-pernoite" data-esc-campo="pernoite" ${monEscDorme(l.pernoite) ? "checked" : ""}>Dorme fora (pernoite)</label>`
-        : `<div><label class="form-label fw-semibold mb-1" for="monEscCampo-${c.campo}">${c.nome}</label><input class="form-control" id="monEscCampo-${c.campo}" data-esc-campo="${c.campo}" value="${escapeHtml(l[c.campo] || "")}" autocomplete="off" maxlength="${c.campo === "rota" ? 300 : c.campo === "placa" ? 40 : 80}"><div class="mon-esc-opcoes" data-esc-opcoes="${c.campo}"></div></div>`).join("")}<label class="mon-esc-chave"><input class="form-check-input" type="checkbox" id="monEscDestaque" ${l.destaque ? "checked" : ""}>Rota em vermelho</label></div>`;
+        : `<div><label class="form-label fw-semibold mb-1" for="monEscCampo-${c.campo}">${c.tipo === "peso" ? "Limite de peso (em branco, sai da crítica)" : c.nome}</label><input class="form-control" id="monEscCampo-${c.campo}" data-esc-campo="${c.campo}" value="${escapeHtml(l[c.campo] || "")}" autocomplete="off" maxlength="${c.campo === "rota" ? 300 : c.campo === "placa" ? 40 : 80}"><div class="mon-esc-opcoes" data-esc-opcoes="${c.campo}"></div>${c.tipo === "peso" ? `<div class="mon-esc-detalhe" id="monEscRotaDetalhe" role="status">${monEscResumoDaRota(i, { botoes: false })}</div>` : ""}</div>`).join("")}<label class="mon-esc-chave"><input class="form-check-input" type="checkbox" id="monEscDestaque" ${l.destaque ? "checked" : ""}>Rota em vermelho</label></div>`;
       monEl("monEscRota").showModal();
       if (monEscVazia(l)) monEl("monEscCampo-rota").focus();
     }
@@ -656,8 +803,6 @@
       const entrada = monEl(`monEscCampo-${campo}`);
       const c = MON_ESC_COLUNAS.findIndex(x => x.campo === campo);
       monEscEscrever(monEsc.rota, c, campo === "pernoite" ? (entrada.checked ? "OK" : "NOK") : entrada.value);
-      const peso = monEl("monEscCampo-peso");
-      if (campo === "rota" && !peso.value) peso.value = monEscLinhas()[monEsc.rota]?.peso || "";
     }
 
     // ---------------------------------------------------------------- imagem para enviar
@@ -676,7 +821,8 @@
         String(texto).split(/(?<=[\s/+])/).forEach(p => { const i = partes.length - 1; if (partes[i] && x.measureText(partes[i] + p.trimEnd()).width > ROTA) partes.push(p); else partes[i] += p; });
         return partes.map(p => p.trim());
       };
-      const textos = linhas.map(l => colunas.map(c => c.tipo === "rota" ? quebrar(l.rota || "") : [monEscTexto(c, l[c.campo] || "")]));
+      const pesos = monEscLinhas(dia).map((l, i) => [l, monEscKgLinha(l, i, dia)]).filter(([l]) => !monEscVazia(l)).map(([, kg]) => kg);
+      const textos = linhas.map((l, i) => colunas.map(c => c.tipo === "rota" ? quebrar(l.rota || "") : [c.tipo === "peso" && pesos[i] === null ? (l.peso || "") : monEscTexto(c, l[c.campo] || "", c.tipo === "peso" ? pesos[i] : null)]));
       const larguras = colunas.map((c, j) => Math.ceil(Math.max(x.measureText((c.titulo || c.nome).toUpperCase()).width, ...textos.flatMap(t => t[j].map(p => x.measureText(p).width))) + 26));
       const alturas = textos.map(t => Math.max(...t.map(p => p.length)) * LINHA + 14);
       const TITULO = 48, CABECA = 34;
@@ -761,14 +907,15 @@
       const { parte, pessoas, carros } = monEsc.cad;
       const trava = monEsc.pode ? "" : "disabled";
       document.querySelectorAll("[data-esc-cad]").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.escCad === parte)));
-      monEl("monEscCadastroPe").hidden = !monEsc.pode || parte === "ausencias";
+      monEl("monEscCadastroPe").hidden = !monEsc.pode || ["ausencias", "antigas"].includes(parte);
       const corpo = monEl("monEscCadastroCorpo");
-      if (parte === "equipe") corpo.innerHTML = `<p class="form-text mt-0">A equipe vem do cadastro de colaboradores. Mude aqui só o nome curto usado na escala. Desmarcado não aparece na escala.</p>
-        <div class="mon-esc-rol"><table class="mon-esc-cad-tabela"><thead><tr><th scope="col">Na escala</th><th scope="col">Nome curto</th><th scope="col">Função</th><th scope="col">Nome completo</th></tr></thead><tbody>${pessoas.map((p, i) => `<tr><td><input class="form-check-input" type="checkbox" data-esc-pessoa="${i}:ativo" ${p.ativo ? "checked" : ""} ${trava} aria-label="${escapeHtml(p.apelido || "Nova pessoa")} na escala"></td><td><input class="form-control" data-esc-pessoa="${i}:apelido" value="${escapeHtml(p.apelido)}" maxlength="60" ${trava} aria-label="Nome curto"></td><td><select class="form-select" data-esc-pessoa="${i}:funcao" ${trava} aria-label="Função de ${escapeHtml(p.apelido || "nova pessoa")}"><option value="MOTORISTA" ${p.funcao === "MOTORISTA" ? "selected" : ""}>Motorista</option><option value="AJUDANTE" ${p.funcao === "AJUDANTE" ? "selected" : ""}>Ajudante</option></select></td><td>${escapeHtml(p.nome || "Incluído só na escala")}</td></tr>`).join("")}</tbody></table></div>
+      if (parte === "equipe") corpo.innerHTML = `<p class="form-text mt-0">A equipe vem do cadastro de colaboradores. Mude aqui o nome curto usado na escala. <b>Só puxa o carro</b> é quem leva o carro de madrugada e não entra em rota; diga ao lado para quem ele leva. Em <b>Só estas rotas</b>, para quem sai de outra cidade, clique no campo para usar as que a pessoa já faz.</p>
+        <div class="mon-esc-rol"><table class="mon-esc-cad-tabela"><thead><tr><th scope="col">Na escala</th><th scope="col">Nome curto</th><th scope="col">Função</th><th scope="col">Só estas rotas, ou puxa para</th><th scope="col">Nome completo</th></tr></thead><tbody>${pessoas.map((p, i) => `<tr><td><input class="form-check-input" type="checkbox" data-esc-pessoa="${i}:ativo" ${p.ativo ? "checked" : ""} ${trava} aria-label="${escapeHtml(p.apelido || "Nova pessoa")} na escala"></td><td><input class="form-control" data-esc-pessoa="${i}:apelido" value="${escapeHtml(p.apelido)}" maxlength="60" ${trava} aria-label="Nome curto"></td><td><select class="form-select" data-esc-pessoa="${i}:funcao" ${trava} aria-label="Função de ${escapeHtml(p.apelido || "nova pessoa")}"><option value="MOTORISTA" ${p.funcao === "MOTORISTA" ? "selected" : ""}>Motorista</option><option value="AJUDANTE" ${p.funcao === "AJUDANTE" ? "selected" : ""}>Ajudante</option><option value="PUXADA" ${p.funcao === "PUXADA" ? "selected" : ""}>Só puxa o carro</option></select></td><td>${p.funcao === "PUXADA" ? `<select class="form-select" data-esc-pessoa="${i}:puxa" ${trava} aria-label="${escapeHtml(p.apelido)} puxa para"><option value="">Puxa para...</option>${pessoas.filter(x => x.id && x.ativo && x.funcao === "MOTORISTA").map(x => `<option value="${x.id}" ${x.id === p.puxa ? "selected" : ""}>Puxa para ${escapeHtml(x.apelido)}</option>`).join("")}</select>` : `<input class="form-control" data-esc-pessoa="${i}:so_rotas" value="${escapeHtml(p.so_rotas || "")}" maxlength="200" placeholder="Todas" ${trava} aria-label="Só estas rotas, ${escapeHtml(p.apelido || "nova pessoa")}" ${monEsc.dados.fez?.[p.id] ? `list="monEscFez${i}"` : ""}>${monEsc.dados.fez?.[p.id] ? `<datalist id="monEscFez${i}"><option value="${escapeHtml(monEsc.dados.fez[p.id])}"></option></datalist>` : ""}`}</td><td>${escapeHtml(p.nome || "Incluído só na escala")}</td></tr>`).join("")}</tbody></table></div>
         ${monEsc.pode ? '<button class="btn btn-outline-primary mt-2" type="button" data-esc-nova="pessoa"><i class="bi bi-plus-lg me-1" aria-hidden="true"></i>Incluir pessoa (diarista, por exemplo)</button>' : ""}`;
       if (parte === "carros") corpo.innerHTML = `<p class="form-text mt-0">Os carros vêm de Entrega, Caminhões. O limite de peso faz a escala avisar quando a carga passa. Dá para colar do Excel: placa e limite, a partir da primeira placa nova.</p>
         <div class="mon-esc-rol"><table class="mon-esc-cad-tabela"><thead><tr><th scope="col">Na escala</th><th scope="col">Placa</th><th scope="col">Limite (kg)</th></tr></thead><tbody>${carros.map((c, i) => `<tr><td><input class="form-check-input" type="checkbox" data-esc-carro="${i}:ativo" ${c.ativo ? "checked" : ""} ${trava} aria-label="${escapeHtml(c.placa || "Novo carro")} na escala"></td><td>${c.novo ? `<input class="form-control" data-esc-carro="${i}:placa" value="${escapeHtml(c.placa)}" maxlength="10" aria-label="Placa">` : `<b>${escapeHtml(c.placa)}</b>`}</td><td><input class="form-control" inputmode="numeric" data-esc-carro="${i}:limite" value="${escapeHtml(c.limite)}" maxlength="10" ${trava} aria-label="Limite de peso de ${escapeHtml(c.placa || "novo carro")}"></td></tr>`).join("")}</tbody></table></div>
         ${monEsc.pode ? '<button class="btn btn-outline-primary mt-2" type="button" data-esc-nova="carro"><i class="bi bi-plus-lg me-1" aria-hidden="true"></i>Incluir carro</button>' : ""}`;
+      if (parte === "antigas") renderMonEscAntigas(corpo);
       if (parte === "ausencias") {
         const nomes = new Map(monEsc.dados.pessoas.map(p => [p.id, p.apelido]));
         corpo.innerHTML = `${monEsc.pode ? `<form class="mon-esc-ausencia" id="monEscAusencia">
@@ -780,10 +927,97 @@
           ${monEsc.dados.ausencias.length ? `<ul class="mon-esc-aus-lista">${monEsc.dados.ausencias.map(a => `<li><span><b>${escapeHtml(nomes.get(a.pessoa) || "Saiu da equipe")}</b> ${MON_ESC_AUSENCIAS[a.tipo].toLowerCase()}, ${a.de === a.ate ? monEscCurta(a.de) : `${monEscCurta(a.de)} a ${monEscCurta(a.ate)}`}</span>${monEsc.pode ? `<button class="btn btn-outline-secondary btn-sm" type="button" data-esc-aus-tirar="${a.id}" aria-label="Tirar ausência de ${escapeHtml(nomes.get(a.pessoa) || "pessoa")}">Tirar</button>` : ""}</li>`).join("")}</ul>` : monVazio("Ninguém ausente nesta semana.")}`;
       }
     }
+    // ---------------------------------------------------------------- escalas antigas: primeiro conta, depois grava
+    function renderMonEscAntigas(corpo) {
+      corpo.innerHTML = `<p class="form-text mt-0">As escalas antigas ensinam a sugestão: quem costuma ir em cada rota, com qual carro e quanto peso. Dia que já tem escala no painel não é trocado.</p>
+        <label class="form-label fw-semibold mb-1" for="monEscArquivo">Planilhas da escala (.xlsx), pode escolher várias</label><input class="form-control" type="file" id="monEscArquivo" accept=".xlsx" multiple>
+        <div id="monEscAntigas" role="status" class="mt-3"></div>`;
+    }
+    async function monEscImportar(gravar) {
+      const alvo = monEl("monEscAntigas");
+      const arquivos = Array.from(monEl("monEscArquivo").files);
+      if (!arquivos.length) { alvo.innerHTML = ""; return; }
+      alvo.innerHTML = monCarregando(gravar ? "Guardando..." : arquivos.length > 1 ? `Lendo ${arquivos.length} planilhas...` : "Lendo a planilha...");
+      try {
+        const corpo = new FormData();
+        arquivos.forEach(a => corpo.append("arquivos", a));
+        const r = await req(`${monUrl("escala/importar")}?gravar=${gravar}`, { method: "POST", body: corpo });
+        if (gravar) { await monEscCarregar(); alvo.innerHTML = `<p class="mb-0"><b>${monPlural(r.novos, "dia guardado", "dias guardados")}.</b> A sugestão já aprende com eles.</p>`; return; }
+        const data = iso => `${monEscCurta(iso)}/${iso.slice(0, 4)}`;
+        alvo.innerHTML = r.operacoes.length
+          ? `<ul class="mon-esc-aus-lista">${r.operacoes.map(o => `<li><span><b>${escapeHtml(o.operacao)}</b> ${monPlural(o.dias, "dia", "dias")}, de ${data(o.de)} a ${data(o.ate)}</span><span>${o.novos ? monPlural(o.novos, "novo", "novos") : "já estão no painel"}</span></li>`).join("")}</ul>${r.novos ? `<button class="btn btn-primary mt-3" type="button" data-esc-importar>Guardar ${monPlural(r.novos, "dia", "dias")}</button>` : ""}`
+          : '<p class="mb-0">Não achei escala das suas operações aqui. O nome da aba precisa ter a operação, como "4ª PATOS".</p>';
+      } catch (error) { alvo.innerHTML = `<p class="mon-esc-aus-erro">${escapeHtml(error.message || "Não consegui ler a planilha.")}</p>`; }
+    }
+
+    // ---------------------------------------------------------------- sugestão: só preenche o que está vazio
+    async function monEscSugestao(botao) {
+      monEscFecharEditor(true);
+      await monEscSalvarAgora();
+      if (monEsc.falha || monEsc.conflito) return;
+      const dia = monEsc.dia;
+      const filial = monEsc.filial;
+      const corpo = monEl("monEscSugCorpo");
+      monEsc.sugestao = [];
+      monEl("monEscSugTitulo").textContent = `Sugestão para ${monEscNomeDia(dia)} ${monEscCurta(dia)}`;
+      monEl("monEscSugPe").hidden = true;
+      corpo.innerHTML = monCarregando("Comparando com as escalas antigas...");
+      monEl("monEscSugestao").showModal();
+      botao.disabled = true;
+      try {
+        const r = await req(`${monUrl("escala")}/${filial}/${dia}/sugestao`);
+        if (monEsc.dia !== dia || monEsc.filial !== filial) return;
+        monEsc.sugestao = r.linhas.map((s, i) => ({ ...s, i, nova: s.novos.includes("rota"), usar: true })).filter(s => s.novos.length);
+        corpo.innerHTML = renderMonEscSugestao(r);
+        monEl("monEscSugPe").hidden = !monEsc.sugestao.length;
+        monEscContarSugestao();
+      } catch (error) {
+        corpo.innerHTML = `<p>${escapeHtml(error.message || "Não consegui montar a sugestão.")}</p>${/preciso de pelo menos/.test(error.message || "") ? '<button class="btn btn-primary" type="button" data-esc-sug-trazer>Trazer escalas antigas</button>' : ""}`;
+      } finally { if (botao.isConnected) botao.disabled = false; }
+    }
+    function renderMonEscSugestao(r) {
+      if (!monEsc.sugestao.length) return "<p>Não há nada vazio para completar neste dia.</p>";
+      const novas = monEsc.sugestao.some(s => s.nova);
+      const deOnde = !novas ? "Completei só o que estava vazio nas rotas que você escreveu."
+        : r.critica ? `${r.base ? `As rotas seguem o desenho de ${monEscNomeDia(r.base)} ${monEscCurta(r.base)}, ajustado` : "As rotas foram montadas"} ao peso da crítica deste dia, cliente por cliente.`
+        : `Ainda não há crítica deste dia: usei as rotas de ${monEscNomeDia(r.base)} ${monEscCurta(r.base)} com o peso de costume. Confira os pesos.`;
+      const intro = `<p>${deOnde} A equipe e os carros vêm de ${monPlural(r.dias, "dia", "dias")} de escala, de ${monEscCurta(r.de)} a ${monEscCurta(r.ate)}. O que é sugestão está sublinhado.</p>${r.falta_kg ? `<p class="mon-esc-sug-falta"><i class="bi bi-exclamation-triangle-fill me-2" aria-hidden="true"></i><b>Faltam ${monEscKg(r.falta_kg)} de carro.</b> São ${monEscKg(r.carga_kg)} para carros livres que levam ${monEscKg(r.aguentam_kg)}: vai precisar de frete, recarga ou segurar pedido.</p>` : ""}${r.sem_puxada.map(x => `<p class="mon-esc-sug-falta"><i class="bi bi-exclamation-triangle-fill me-2" aria-hidden="true"></i><b>${escapeHtml(x.motorista)} ficou de fora.</b> ${escapeHtml(x.quem)}, que puxa o carro dele, não pode neste dia (${escapeHtml(x.motivo)}).</p>`).join("")}${r.sem_rota.length ? `<p><b>Ficou sem rota:</b> ${r.sem_rota.map(c => `${escapeHtml(c.cidade)} ${monEscKg(c.kg)}`).join(", ")}.</p>` : ""}`;
+      const motivos = s => s.motivos.map(m => escapeHtml(m)).join(" ");
+      const usar = (s, n) => `<input class="form-check-input" type="checkbox" data-esc-usar="${n}" checked aria-label="Usar ${escapeHtml(s.linha.rota || s.linha.placa)}">`;
+      if (MON_ESC_CELULAR.matches) return `${intro}<ul class="mon-esc-cards mon-esc-sug-cards">${monEsc.sugestao.map((s, n) => { const l = s.linha; return `<li><label>${usar(s, n)}<span><b>${escapeHtml(l.rota).replaceAll("/", "/<wbr>")}</b><span>${[escapeHtml(l.placa || "sem carro"), s.kg && monEscKg(s.kg), monEscDorme(l.pernoite) && "pernoite"].filter(Boolean).join(", ")}</span><span><b>${escapeHtml(l.motorista)}</b>${[l.ajudante1, l.ajudante2, l.moto && `moto: ${l.moto}`].filter(Boolean).map(x => `, ${escapeHtml(x)}`).join("")}</span><small>${motivos(s)}</small></span></label></li>`; }).join("")}</ul>`;
+      const celula = (s, c) => {
+        if (c.tipo === "peso") return `<td class="is-peso">${s.kg === null ? "" : `<u>${monEscTexto(c, "", s.kg)}</u>`}${s.linha.peso ? `<small>até ${escapeHtml(monEscTexto(c, s.linha.peso))}</small>` : ""}</td>`;
+        const valor = s.linha[c.campo] || "";
+        const tipo = c.tipo === "pernoite" && valor ? (monEscDorme(valor) ? "is-dorme" : "is-volta") : valor.trim() === "*" ? "is-vaga" : "";
+        return `<td class="is-${c.tipo} ${tipo} ${valor ? "tem" : ""}">${s.novos.includes(c.campo) ? `<u>${escapeHtml(monEscTexto(c, valor)).replaceAll("/", "/<wbr>")}</u>` : escapeHtml(monEscTexto(c, valor)).replaceAll("/", "/<wbr>")}</td>`;
+      };
+      return `${intro}<div class="mon-esc-rol" tabindex="0" role="region" aria-label="Escala sugerida"><table class="mon-esc-grade mon-esc-sug-tabela"><colgroup><col class="c-n">${MON_ESC_COLUNAS.map(c => `<col class="c-${c.campo}">`).join("")}<col class="c-porque"></colgroup>
+        <thead><tr><th scope="col"><input class="form-check-input" type="checkbox" data-esc-usar="todas" checked aria-label="Usar todas"></th>${MON_ESC_COLUNAS.map(c => `<th scope="col">${c.titulo || c.nome}</th>`).join("")}<th scope="col">Por quê</th></tr></thead>
+        <tbody>${monEsc.sugestao.map((s, n) => `<tr><th scope="row">${usar(s, n)}</th>${MON_ESC_COLUNAS.map(c => celula(s, c)).join("")}<td class="is-porque">${motivos(s)}</td></tr>`).join("")}</tbody></table></div>`;
+    }
+    function monEscContarSugestao() {
+      const n = monEsc.sugestao.filter(s => s.usar).length;
+      const botao = monEl("monEscSugestao").querySelector("[data-esc-sug-usar]");
+      botao.disabled = !n;
+      botao.textContent = n === monEsc.sugestao.length ? "Usar esta sugestão" : `Usar ${monPlural(n, "rota", "rotas")}`;
+      const todas = monEl("monEscSugestao").querySelector('[data-esc-usar="todas"]');
+      if (todas) { todas.checked = n === monEsc.sugestao.length; todas.indeterminate = Boolean(n) && !todas.checked; }
+    }
+    function monEscUsarSugestao() {
+      const usadas = monEsc.sugestao.filter(s => s.usar);
+      monEscMudar(linhas => usadas.forEach(s => {
+        if (s.nova) { linhas.push({ ...s.linha }); return; }
+        const l = linhas[s.i];
+        if (l && l.rota === s.linha.rota) s.novos.forEach(campo => { if (!l[campo]) l[campo] = s.linha[campo]; });
+      }), { fala: "Sugestão aplicada." });
+      monEl("monEscSugestao").close();
+      monRecado("Sugestão na escala. Confira e mude o que quiser; Desfazer volta tudo.");
+    }
+
     async function monEscSalvarCadastro(botao) {
       const aviso = monEl("monEscCadastroAviso");
       const mudou = (novo, antes, campos) => !antes || campos.some(c => novo[c] !== antes[c]);
-      const pessoas = monEsc.cad.pessoas.filter(p => (p.id || p.apelido.trim()) && mudou(p, monEsc.dados.pessoas.find(x => x.id === p.id), ["apelido", "funcao", "ativo"])).map(p => ({ id: p.id || "", apelido: p.apelido.trim().toUpperCase(), funcao: p.funcao, ativo: p.ativo }));
+      const pessoas = monEsc.cad.pessoas.filter(p => (p.id || p.apelido.trim()) && mudou(p, monEsc.dados.pessoas.find(x => x.id === p.id), ["apelido", "funcao", "ativo", "so_rotas", "puxa"])).map(p => ({ id: p.id || "", apelido: p.apelido.trim().toUpperCase(), funcao: p.funcao, ativo: p.ativo, so_rotas: (p.so_rotas || "").trim().toUpperCase(), puxa: p.funcao === "PUXADA" ? p.puxa || "" : "" }));
       const carros = monEsc.cad.carros.filter(c => c.placa).map(c => ({ placa: monEscPlaca(c.placa), peso_limite: c.limite.trim() ? monEscPeso(c.limite) : null, ativo: c.ativo })).filter(c => mudou(c, monEsc.dados.carros.find(x => x.placa === c.placa), ["peso_limite", "ativo"]));
       if (pessoas.some(p => !p.apelido)) { aviso.textContent = "Há uma pessoa sem nome curto."; return; }
       if (carros.some(c => c.peso_limite !== null && !(c.peso_limite > 0))) { aviso.textContent = "Confira os limites de peso: use só números."; return; }
@@ -815,6 +1049,13 @@
         else if (achar("[data-esc-modo]")) { monEscFecharEditor(true); monEsc.modo = monEsc.modo === "semana" ? "dia" : "semana"; renderMonEscala(); }
         else if ((el = achar("[data-esc-semana]"))) monEscIr(Number(el.dataset.escSemana) ? monEscSoma(monEsc.dia, Number(el.dataset.escSemana)) : monEscIso(new Date()));
         else if (achar("[data-esc-cadastro]")) { if (monEsc.dados) monEscAbrirCadastro(); }
+        else if ((el = achar("[data-esc-sugerir]"))) monEscSugestao(el);
+        else if ((el = achar("[data-esc-clientes]"))) {
+          const qual = el.dataset.escClientes;
+          if (qual === "falta") monEscAbrirClientes("Clientes sem rota", monEsc.peso.sem_rota.flatMap(c => c.clientes.map(x => ({ ...x, cidade: c.cidade }))));
+          else monEscAbrirClientes(monEscLinhas()[Number(qual)].rota, monEscDaRota(Number(qual)).clientes);
+        }
+        else if ((el = achar("[data-esc-ensinar]"))) monEscAbrirEnsinar(el.dataset.escEnsinar);
         else if (achar("[data-esc-imagem]")) monEscAbrirImagem();
         else if ((el = achar("[data-esc-acao]"))) monEscAcao(el.dataset.escAcao);
         else if ((el = achar("[data-esc-por]"))) {
@@ -862,7 +1103,7 @@
       dados.addEventListener("cut", event => monEscCopiar(event, monEsc.pode));
       dados.addEventListener("paste", monEscColar);
       // Arrastar quem está livre até a célula.
-      const alvoDoArraste = event => monEsc.puxando && event.target.closest(".mon-esc-grade td:not(.is-peso):not(.is-rota):not(.is-pernoite)");
+      const alvoDoArraste = event => monEsc.puxando && event.target.closest(monEsc.puxando.tipo === "rota" ? ".mon-esc-grade td.is-rota" : ".mon-esc-grade td:not(.is-peso):not(.is-rota):not(.is-pernoite)");
       dados.addEventListener("dragstart", event => {
         const chip = event.target.closest("[data-esc-por]");
         if (!chip) return;
@@ -894,13 +1135,13 @@
         monEscFecharEditor(true);
         monEscTab(1);
       });
-      window.addEventListener("scroll", event => { if (monEsc.editor && event.target !== sugestoes) monEscEsconderSugestoes(); }, true);
+      window.addEventListener("scroll", event => { if (monEsc.editor && event.target !== sugestoes) monEscPosicionarSugestoes(); }, true);
       monEl("monEscFilial").addEventListener("change", () => monEscCarregar());
       MON_ESC_CELULAR.addEventListener("change", renderMonEscala);
       window.addEventListener("beforeunload", event => { if (monEsc.sujos.size) { monEscSalvarAgora(); event.preventDefault(); } });
 
       const rota = monEl("monEscRota");
-      rota.addEventListener("focusin", event => { const campo = event.target.dataset.escCampo; if (campo && campo !== monEsc.campoRota) { monEsc.campoRota = campo; monEscOpcoesDaRota(campo); } });
+      rota.addEventListener("focusin", event => { const campo = event.target.dataset.escCampo; if (campo && campo !== monEsc.campoRota) { monEsc.campoRota = campo; monEscOpcoesDaRota(campo); if (MON_ESC_COLUNAS.some(c => c.campo === campo && c.tipo === "pessoa")) monEscBuscarQuem(monEsc.rota, () => { if (monEsc.campoRota === campo) monEscOpcoesDaRota(campo); }); } });
       rota.addEventListener("input", event => { if (event.target.dataset.escCampo) monEscOpcoesDaRota(event.target.dataset.escCampo); });
       rota.addEventListener("change", event => {
         if (event.target.id === "monEscDestaque") monEscMudar(linhas => { while (linhas.length <= monEsc.rota) linhas.push({}); linhas[monEsc.rota].destaque = event.target.checked ? "1" : ""; });
@@ -913,14 +1154,38 @@
       const cad = monEl("monEscCadastro");
       const imagem = monEl("monEscImagem");
       imagem.addEventListener("click", event => { const el = event.target.closest("[data-esc-img]"); if (el) monEscMandarImagem(el.dataset.escImg); });
-      [rota, cad, imagem].forEach(d => d.addEventListener("click", event => { if (event.target === d || event.target.closest("[data-esc-fechar]")) d.close(); }));
+      const sugestao = monEl("monEscSugestao");
+      sugestao.addEventListener("change", event => {
+        const i = event.target.dataset.escUsar;
+        if (i === undefined) return;
+        if (i === "todas") monEsc.sugestao.forEach(s => { s.usar = event.target.checked; }); else monEsc.sugestao[Number(i)].usar = event.target.checked;
+        sugestao.querySelectorAll("[data-esc-usar]").forEach(x => { if (x.dataset.escUsar !== "todas") x.checked = monEsc.sugestao[Number(x.dataset.escUsar)].usar; });
+        monEscContarSugestao();
+      });
+      sugestao.addEventListener("click", event => {
+        if (event.target.closest("[data-esc-sug-usar]")) monEscUsarSugestao();
+        else if (event.target.closest("[data-esc-sug-trazer]")) { sugestao.close(); monEscAbrirCadastro("antigas"); }
+      });
+      const clientes = monEl("monEscClientes");
+      clientes.addEventListener("submit", event => { event.preventDefault(); monEscGuardarApelido(monEl("monEscApelido").value.trim().toUpperCase(), monEl("monEscApelidoCidades").value.trim()); });
+      clientes.addEventListener("click", event => { const el = event.target.closest("[data-esc-esquecer]"); if (el) monEscGuardarApelido(el.dataset.escEsquecer, ""); });
+      [rota, cad, imagem, sugestao, clientes].forEach(d => d.addEventListener("click", event => { if (event.target === d || event.target.closest("[data-esc-fechar]")) d.close(); }));
       const anotar = event => {
         const t = event.target;
         const [lista, marca] = t.dataset.escPessoa ? [monEsc.cad.pessoas, t.dataset.escPessoa] : t.dataset.escCarro ? [monEsc.cad.carros, t.dataset.escCarro] : [];
         if (!lista) return;
         const [i, campo] = marca.split(":");
         lista[i][campo] = t.type === "checkbox" ? t.checked : t.value;
+        // Mudou para "Só puxa o carro": o campo ao lado vira "Puxa para".
+        if (campo === "funcao" && event.type === "change") {
+          const rol = cad.querySelector(".mon-esc-rol");
+          const onde = rol.scrollTop;
+          renderMonEscCadastro();
+          cad.querySelector(".mon-esc-rol").scrollTop = onde;
+          cad.querySelector(`[data-esc-pessoa="${i}:funcao"]`)?.focus({ preventScroll: true });
+        }
       };
+      cad.addEventListener("change", event => { if (event.target.id === "monEscArquivo") monEscImportar(false); });
       cad.addEventListener("input", anotar);
       cad.addEventListener("change", anotar);
       cad.addEventListener("paste", event => {
@@ -943,10 +1208,11 @@
         if ((el = achar("[data-esc-cad]"))) { monEsc.cad.parte = el.dataset.escCad; renderMonEscCadastro(); }
         else if ((el = achar("[data-esc-nova]"))) {
           const pessoa = el.dataset.escNova === "pessoa";
-          if (pessoa) monEsc.cad.pessoas.push({ id: "", apelido: "", nome: "", funcao: "AJUDANTE", ativo: true }); else monEsc.cad.carros.push({ placa: "", limite: "", ativo: true, novo: true });
+          if (pessoa) monEsc.cad.pessoas.push({ id: "", apelido: "", nome: "", funcao: "AJUDANTE", ativo: true, so_rotas: "", puxa: "" }); else monEsc.cad.carros.push({ placa: "", limite: "", ativo: true, novo: true });
           renderMonEscCadastro();
           Array.from(cad.querySelectorAll(pessoa ? '[data-esc-pessoa$=":apelido"]' : '[data-esc-carro$=":placa"]')).pop()?.focus();
         }
+        else if (achar("[data-esc-importar]")) monEscImportar(true);
         else if ((el = achar("[data-esc-cad-salvar]"))) monEscSalvarCadastro(el);
         else if ((el = achar("[data-esc-aus-tirar]"))) monEscAusencia(() => req(`${monUrl("escala")}/${monEsc.filial}/ausencias/${el.dataset.escAusTirar}`, { method: "DELETE" }), monRecado);
       });

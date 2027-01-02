@@ -1229,7 +1229,7 @@
     .mon-esc-barra { display: flex; flex-wrap: wrap; gap: .35rem; margin-bottom: .5rem; }
     .mon-esc-rol { max-height: max(440px, calc(100dvh - 190px)); border: 1px solid var(--line-strong); overflow: auto; overscroll-behavior: contain; }
     .mon-esc-grade { width: 100%; min-width: 860px; border-collapse: separate; border-spacing: 0; table-layout: fixed; font-variant-numeric: tabular-nums; user-select: none; }
-    .mon-esc-grade .c-n { width: 40px; } .mon-esc-grade .c-placa { width: 92px; } .mon-esc-grade .c-pernoite { width: 92px; } .mon-esc-grade .c-peso { width: 78px; } .mon-esc-grade .c-rota { width: 22%; } .mon-esc-grade .c-moto { width: 9%; }
+    .mon-esc-grade .c-n { width: 40px; } .mon-esc-grade .c-placa { width: 92px; } .mon-esc-grade .c-pernoite { width: 92px; } .mon-esc-grade .c-peso { width: 78px; } .mon-esc-grade .c-rota { width: 20%; } .mon-esc-grade .c-moto { width: 11%; }
     .mon-esc-grade th { border-right: 1px solid #fff; border-bottom: 1px solid #fff; color: #000; background: #5b9bd5; font-size: .88rem; font-weight: 800; }
     .mon-esc-grade thead th { position: sticky; top: 36px; z-index: 3; height: 32px; padding: .25rem; text-align: center; text-transform: uppercase; }
     .mon-esc-grade thead .mon-esc-dia-titulo { top: 0; height: 36px; font-size: 1.25rem; }
@@ -1257,6 +1257,29 @@
     .mon-esc-imagem .btn { white-space: nowrap; }
     .mon-esc-imagem-preview { margin: .5rem 1.2rem 1rem; max-height: 68dvh; border: 1px solid var(--line-strong); overflow: auto; }
     .mon-esc-imagem-preview canvas { display: block; width: 100%; height: auto; }
+    .mon-aviso#monEscSugestao { width: min(1360px, calc(100vw - 2rem)); }
+    #monEscSugestao .mon-esc-rol { max-height: 60dvh; }
+    .mon-esc-grade td small { display: block; color: #404040; margin-top: 3px; font-size: .72rem; font-weight: 600; line-height: 1.1; white-space: nowrap; }
+    .mon-esc-grade .is-segurar td { color: #404040; background-color: #d9d9d9; font-weight: 600; }
+    .mon-esc-detalhe { display: flex; flex-wrap: wrap; align-items: baseline; align-content: flex-start; gap: .1rem 1.1rem; min-height: 3.4rem; margin-bottom: .4rem; color: var(--ink-700); font-size: .92rem; }
+    .mon-esc-detalhe > b { color: var(--ink-900); } .mon-esc-detalhe span b { color: var(--ink-900); }
+    .mon-esc-detalhe .btn-link { padding: 0; font-weight: 700; } .mon-esc-apagado { color: var(--ink-500); }
+    .mon-esc-detalhe-aviso { color: var(--ink-900); } .mon-esc-detalhe-aviso .bi { color: var(--warning); }
+    .mon-esc-falta { padding-bottom: .8rem; border-bottom: 1px solid var(--line-strong); }
+    .mon-aviso#monEscCadastro { width: min(980px, calc(100vw - 2rem)); }
+    #monEscCadastro [data-esc-pessoa$=":so_rotas"] { min-width: 230px; text-transform: uppercase; }
+    .mon-esc-puxada { margin: 0; padding: 0; color: var(--ink-700); font-size: var(--fs-md); list-style: none; } .mon-esc-puxada b { color: var(--ink-900); }
+    .mon-esc-clientes td:last-child, .mon-esc-clientes th:last-child { white-space: nowrap; } .mon-esc-cad-tabela.mon-esc-clientes td:first-child { text-align: left; }
+    .mon-esc-ensinar { display: grid; grid-template-columns: 1fr 1.4fr auto; align-items: end; gap: .6rem; } .mon-esc-ensinar input { text-transform: uppercase; }
+    .mon-esc-sug-falta { padding: .6rem .8rem; border-left: 4px solid var(--warning); border-radius: 8px; background: var(--tone-warn-bg); } .mon-esc-sug-falta .bi { color: var(--warning); }
+    .mon-esc-sug-tabela { min-width: 1080px; }
+    .mon-esc-sug-tabela .c-porque { width: 26%; } .mon-esc-sug-tabela .c-rota { width: 17%; }
+    .mon-esc-grade.mon-esc-sug-tabela thead th { top: 0; }
+    .mon-esc-sug-tabela tbody th, .mon-esc-sug-tabela td { cursor: default; }
+    .mon-esc-sug-tabela td u { text-decoration-thickness: 1px; text-underline-offset: 3px; }
+    .mon-esc-grade.mon-esc-sug-tabela td { font-size: .82rem; white-space: normal; }
+    .mon-esc-grade.mon-esc-sug-tabela td.is-porque { padding: .35rem .5rem; font-size: .8rem; font-weight: 500; text-align: left; }
+    .mon-esc-grade .form-check-input { width: 1.15rem; height: 1.15rem; min-height: 0; margin: 0; padding: 0; border-color: #404040; }
     .mon-esc-card-topo .is-destaque { color: var(--danger); }
     .mon-esc-dica { margin: .5rem 0 0; color: var(--ink-500); font-size: var(--fs-md); }
     .mon-esc-sugestoes { position: fixed; z-index: 1080; width: 290px; max-height: 280px; border: 1px solid var(--line-strong); border-radius: 8px; color: var(--ink-900); background: var(--surface-raised); box-shadow: var(--shadow-md); overflow-y: auto; }
@@ -1332,7 +1355,12 @@
       .mon-esc-card-aviso { color: var(--ink-900); font-size: .9rem; }
       .mon-esc-card-aviso .bi { margin-right: .4rem; color: var(--warning); }
       .mon-esc-card-aviso[data-tom="erro"] .bi { color: var(--danger); }
-      .mon-esc-card-acoes { display: flex; gap: .5rem; margin-top: 1rem; }
+      .mon-esc-card-acoes .mon-esc-larga { flex: 1 0 100%; }
+      .mon-aviso#monEscSugestao, .mon-aviso#monEscCadastro { width: 100%; }
+      .mon-esc-sug-cards label { display: grid; grid-template-columns: 28px minmax(0, 1fr); gap: .6rem; cursor: pointer; }
+      .mon-esc-sug-cards label > span { display: grid; gap: .15rem; color: var(--ink-700); } .mon-esc-sug-cards b { color: var(--ink-900); }
+      .mon-esc-sug-cards .form-check-input { width: 24px; height: 24px; margin: 0; border-color: var(--ink-500); } .mon-esc-sug-cards small { color: var(--ink-500); font-size: .85rem; }
+      .mon-esc-card-acoes { flex-wrap: wrap; display: flex; gap: .5rem; margin-top: 1rem; }
       details.mon-esc-livres { order: -1; border: 1px solid var(--line-strong); border-radius: 12px; background: var(--surface-soft); }
       details.mon-esc-livres summary { min-height: 48px; padding: .75rem .9rem; font-weight: 800; cursor: pointer; }
       details.mon-esc-livres summary span { color: var(--ink-500); font-size: .9rem; font-weight: 500; }
@@ -1356,6 +1384,7 @@
       .mon-esc-cad-tabela .form-select { padding-right: 1.9rem; }
       .mon-esc-cad-tabela .form-control, .mon-esc-cad-tabela .form-select { min-height: 44px; }
       .mon-esc-cad-tabela .form-check-input { width: 24px; height: 24px; }
+      .mon-esc-ensinar { grid-template-columns: 1fr; } .mon-esc-ensinar .btn, .mon-esc-ensinar .form-control { min-height: 44px; } #monEscRotaDetalhe { min-height: 0; margin: .5rem 0 0; } .mon-esc-falta .btn-link { min-height: 44px; }
       .mon-esc-ausencia { grid-template-columns: 1fr 1fr; }
       .mon-esc-ausencia .btn { grid-column: 1 / -1; }
       .mon-esc-ausencia .form-control, .mon-esc-ausencia .form-select, .mon-esc-aus-lista .btn { min-height: 44px; }

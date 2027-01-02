@@ -426,15 +426,15 @@ class MonitoramentoService:
             linhas = self._consultar(
                 sql.SQL(
                     "SELECT filial::text, cod_pdv::text, COALESCE(NULLIF(nome_fantasia, ''), razao_social, ''), COALESCE(setor_vde::text, ''), "
-                    "COALESCE(payload->>'Cidade', '') FROM {} WHERE filial::text = ANY(%s) AND cod_pdv::text = ANY(%s)"
+                    "COALESCE(payload->>'Cidade', ''), COALESCE(payload->>'Bairro', '') FROM {} WHERE filial::text = ANY(%s) AND cod_pdv::text = ANY(%s)"
                 ).format(self._t("dclientes_latest")),
                 (sorted({f for f, _ in chaves}), sorted({c for _, c in chaves})),
             )
         except MonitoramentoIndisponivel:
             return {}  # sem o cadastro a lista sai só com o NB
         return {
-            (normalize_numeric_code(f), normalize_numeric_code(c)): {"nome": str(nome or "").strip(), "setor": str(setor or "").replace("_", "-"), "cidade": str(cidade or "").strip()}
-            for f, c, nome, setor, cidade in linhas
+            (normalize_numeric_code(f), normalize_numeric_code(c)): {"nome": str(nome or "").strip(), "setor": str(setor or "").replace("_", "-"), "cidade": str(cidade or "").strip(), "bairro": str(bairro or "").strip()}
+            for f, c, nome, setor, cidade, bairro in linhas
         }
 
     # ----------------------------------------------------------------- boletos

@@ -248,12 +248,22 @@
           <div class="mon-esc-imagem-preview" id="monEscImagemPreview" tabindex="0" role="region" aria-label="Como a imagem vai sair"></div>
           <footer class="mon-gaveta-pe"><p id="monEscImagemAviso" role="status"></p><button class="btn btn-outline-secondary" type="button" data-esc-img="baixar"><i class="bi bi-download me-1" aria-hidden="true"></i>Baixar imagem</button><button class="btn btn-primary" type="button" data-esc-img="compartilhar" hidden><i class="bi bi-share me-1" aria-hidden="true"></i>Enviar</button><button class="btn btn-primary" type="button" data-esc-img="copiar"><i class="bi bi-clipboard me-1" aria-hidden="true"></i>Copiar imagem</button></footer>
         </dialog>
+        <dialog class="mon mon-aviso mon-gaveta mon-esc-cadastro mon-esc-imagem" id="monEscSugestao" aria-labelledby="monEscSugTitulo">
+          <header class="mon-aviso-cab"><h3 id="monEscSugTitulo"></h3><button class="btn-close" type="button" data-esc-fechar aria-label="Fechar"></button></header>
+          <div class="mon-aviso-corpo" id="monEscSugCorpo" aria-live="polite"></div>
+          <footer class="mon-gaveta-pe" id="monEscSugPe" hidden><p>Nada muda até você usar.</p><button class="btn btn-outline-secondary" type="button" data-esc-fechar>Cancelar</button><button class="btn btn-primary" type="button" data-esc-sug-usar>Usar esta sugestão</button></footer>
+        </dialog>
+        <dialog class="mon mon-aviso mon-gaveta mon-esc-cadastro" id="monEscClientes" aria-labelledby="monEscClientesTitulo">
+          <header class="mon-aviso-cab"><h3 id="monEscClientesTitulo"></h3><button class="btn-close" type="button" data-esc-fechar aria-label="Fechar"></button></header>
+          <div class="mon-aviso-corpo" id="monEscClientesCorpo"></div>
+        </dialog>
         <dialog class="mon mon-aviso mon-gaveta mon-esc-cadastro" id="monEscCadastro" aria-labelledby="monEscCadastroTitulo">
           <header class="mon-aviso-cab"><h3 id="monEscCadastroTitulo">Equipe e carros</h3><button class="btn-close" type="button" data-esc-fechar aria-label="Fechar"></button></header>
           <div class="mon-esc-cad-abas"><div class="mon-seg" role="group" aria-label="Cadastro">
             <button type="button" data-esc-cad="equipe" aria-pressed="true">Equipe</button>
             <button type="button" data-esc-cad="carros" aria-pressed="false">Carros</button>
             <button type="button" data-esc-cad="ausencias" aria-pressed="false">Férias e faltas</button>
+            <button type="button" data-esc-cad="antigas" aria-pressed="false">Escalas antigas</button>
           </div></div>
           <div class="mon-aviso-corpo" id="monEscCadastroCorpo"></div>
           <footer class="mon-gaveta-pe" id="monEscCadastroPe"><p class="mon-aviso-ok" id="monEscCadastroAviso" role="status"></p><button class="btn btn-primary" type="button" data-esc-cad-salvar>Salvar</button></footer>

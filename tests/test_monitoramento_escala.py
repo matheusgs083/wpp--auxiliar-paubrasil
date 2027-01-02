@@ -84,6 +84,9 @@ class FakeEscala:
     def semana(self, filial: str, dia: date) -> dict:
         return semana()
 
+    def historico(self, filial: str, antes_de: date, semanas: int) -> dict:
+        return {}
+
     def gravar(self, filial, dia, linhas, *, versao, por):
         if versao != 0:
             raise EscalaMudou("Outra pessoa mudou esta escala enquanto você editava.")
