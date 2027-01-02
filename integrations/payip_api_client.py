@@ -2,10 +2,11 @@
 
 Diferente de ``payip_client.py`` (login de usuário + MFA no portal), aqui o
 acesso é de sistema: ``client_credentials`` com token de 5 minutos, renovado
-sozinho. Só leitura de cobranças por enquanto:
+sozinho:
 
 - ``GET /v1/integrations/payments``      (lista, sem Pix/boleto)
 - ``GET /v1/integrations/payments/{id}`` (detalhe com ``qrCode`` e ``billet``)
+- ``PUT /v1/integrations/routes/drivers`` (motorista de cada mapa; exige a permissão própria)
 
 Limite da PayIp: 30 requisições por minuto por credencial, somando tudo. O
 cliente segura um teto local um pouco abaixo disso e, ao estourar, falha na
@@ -26,11 +27,21 @@ from typing import Any
 DEFAULT_BASE_URL = "https://api.prod.payip.com.br"  # contrato de autenticação, seção 2
 TOKEN_PATH = "/auth/v2/realms/integrations/protocol/openid-connect/token"
 PAYMENTS_PATH = "/v1/integrations/payments"
+DRIVERS_PATH = "/v1/integrations/routes/drivers"
+MAX_MAPAS_POR_ENVIO = 500
+# A PayIp troca o motorista de todas as cobranças do mapa antes de responder.
+ESPERA_ENVIO_SEGUNDOS = 30.0
+ERROS_MOTORISTAS = {
+    400: "A PayIp recusou o envio.",
+    403: "A PayIp não liberou a troca de motorista para esta operação. Peça a eles a permissão ROUTES_DRIVER_UPDATE_INTEGRATION.",
+    404: "A PayIp não reconheceu o endereço da troca de motorista. Confira PAYIP_API_BASE_URL no .env.",
+    409: "A PayIp ainda está processando este mesmo envio. Espere um minuto e envie de novo.",
+}
 REQUISICOES_POR_MINUTO = 25  # PayIp aceita 30; a folga fica para outras integrações.
 _UUID = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
 
 # (método, url, headers, params, data, timeout) -> (status, headers, corpo JSON ou None)
-Transporte = Callable[[str, str, Mapping[str, str], Mapping[str, Any] | None, Mapping[str, str] | None, float], tuple[int, Mapping[str, str], Any]]
+Transporte = Callable[[str, str, Mapping[str, str], Mapping[str, Any] | None, Mapping[str, Any] | None, float], tuple[int, Mapping[str, str], Any]]
 
 
 class PayipApiError(RuntimeError):
@@ -110,17 +121,32 @@ class PayipApiClient:
         corpo = self._get(f"{PAYMENTS_PATH}/{_uuid(payment_id)}", {"companyId": _uuid(company_id)})
         return corpo if isinstance(corpo, dict) else {}
 
+    # ---------------------------------------------------------------- motoristas
+    def atribuir_motoristas(self, company_id: str, pares: Mapping[str, str]) -> dict[str, Any]:
+        """``pares``: mapa -> código do motorista. Resposta 200 pode ter itens com erro em ``rowsError``."""
+        if not 1 <= len(pares) <= MAX_MAPAS_POR_ENVIO:
+            raise PayipApiError(f"Envie de 1 a {MAX_MAPAS_POR_ENVIO} mapas por vez.", status_code=400)
+        corpo = {"companyId": _uuid(company_id), "items": [{"driverCode": codigo, "mapCode": mapa} for mapa, codigo in pares.items()]}
+        resposta = self._pedir("PUT", DRIVERS_PATH, corpo=corpo, erros=ERROS_MOTORISTAS, timeout=max(ESPERA_ENVIO_SEGUNDOS, self.config.timeout_seconds))
+        return resposta if isinstance(resposta, dict) else {}
+
     # ---------------------------------------------------------------- internos
     def _get(self, path: str, params: Mapping[str, Any]) -> Any:
+        return self._pedir("GET", path, params=params)
+
+    def _pedir(self, metodo: str, path: str, *, params: Mapping[str, Any] | None = None, corpo: Mapping[str, Any] | None = None, erros: Mapping[int, str] | None = None, timeout: float | None = None) -> Any:
         if not self.config.enabled:
             raise PayipApiError("API PayIp não configurada.")
         for tentativa in range(2):
             token = self._token_valido(forcar=tentativa > 0)
             self._reservar_chamada()
-            status, headers, corpo = self._chamar("GET", path, headers={"Authorization": f"Bearer {token}"}, params=params)
+            cabecalho = {"Authorization": f"Bearer {token}"}
+            if corpo is not None:
+                cabecalho["Content-Type"] = "application/json"
+            status, headers, resposta = self._chamar(metodo, path, headers=cabecalho, params=params, data=corpo, timeout=timeout)
             if status == 401 and tentativa == 0:
                 continue  # token expirou no meio do caminho: pede outro uma vez
-            return self._resposta(status, headers, corpo)
+            return self._resposta(status, headers, resposta, erros)
         raise PayipApiError("PayIp recusou o token.", status_code=401)
 
     def _token_valido(self, *, forcar: bool = False) -> str:
@@ -188,16 +214,16 @@ class PayipApiClient:
                 raise PayipApiError("Limite de consultas à PayIp atingido; tente em instantes.", status_code=429, retry_after=espera)
             self._chamadas.append(agora)
 
-    def _chamar(self, metodo: str, path: str, *, headers: Mapping[str, str], params: Mapping[str, Any] | None = None, data: Mapping[str, str] | None = None) -> tuple[int, Mapping[str, str], Any]:
+    def _chamar(self, metodo: str, path: str, *, headers: Mapping[str, str], params: Mapping[str, Any] | None = None, data: Mapping[str, Any] | None = None, timeout: float | None = None) -> tuple[int, Mapping[str, str], Any]:
         try:
-            return self._transporte(metodo, f"{self.config.base_url}{path}", headers, params, data, self.config.timeout_seconds)
+            return self._transporte(metodo, f"{self.config.base_url}{path}", headers, params, data, timeout or self.config.timeout_seconds)
         except PayipApiError:
             raise
         except Exception as exc:  # rede, timeout, DNS, JSON inválido
             raise PayipApiError(f"sem resposta da PayIp ({type(exc).__name__})") from exc
 
     @staticmethod
-    def _resposta(status: int, headers: Mapping[str, str], corpo: Any) -> Any:
+    def _resposta(status: int, headers: Mapping[str, str], corpo: Any, erros: Mapping[int, str] | None = None) -> Any:
         if 200 <= status < 300:
             return corpo
         retry = None
@@ -210,6 +236,7 @@ class PayipApiClient:
             403: "Sem permissão na PayIp para esta empresa ou consulta.",
             404: "Cobrança não encontrada na PayIp.",
             429: "Limite de consultas à PayIp atingido; tente em instantes.",
+            **(erros or {}),
         }
         raise PayipApiError(mensagens.get(status, "PayIp indisponível agora."), status_code=status, retry_after=retry)
 
@@ -230,8 +257,10 @@ def _http() -> Any:
         return _HTTP
 
 
-def _transporte_httpx(metodo: str, url: str, headers: Mapping[str, str], params: Mapping[str, Any] | None, data: Mapping[str, str] | None, timeout: float) -> tuple[int, Mapping[str, str], Any]:
-    resposta = _http().request(metodo, url, headers=dict(headers), params=dict(params or {}) or None, data=dict(data or {}) or None, timeout=timeout)
+def _transporte_httpx(metodo: str, url: str, headers: Mapping[str, str], params: Mapping[str, Any] | None, data: Mapping[str, Any] | None, timeout: float) -> tuple[int, Mapping[str, str], Any]:
+    em_json = headers.get("Content-Type") == "application/json"
+    conteudo = {"json": data} if em_json else {"data": dict(data or {}) or None}
+    resposta = _http().request(metodo, url, headers=dict(headers), params=dict(params or {}) or None, timeout=timeout, **conteudo)
     try:
         corpo = resposta.json()
     except ValueError:

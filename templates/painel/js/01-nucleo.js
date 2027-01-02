@@ -1423,6 +1423,7 @@
           ? Boolean(payload.can_entrega)
           : Boolean(payload && payload.is_admin),
         canMonitoramento: Boolean(payload && payload.can_monitoramento),
+        canMonitoramentoMotoristas: Boolean(payload && payload.can_monitoramento_motoristas),
         canMonitoramentoExcecoes: Boolean(payload && payload.can_monitoramento_excecoes),
         canMonitoramentoExcecoesGerencial: Boolean(payload && payload.can_monitoramento_excecoes_gerencial),
         canAlimentacao: payload && Object.prototype.hasOwnProperty.call(payload, "can_alimentacao")

@@ -15,6 +15,7 @@
             <button class="pedido-subtab" type="button" role="tab" id="monAvisosTab" tabindex="-1" data-mon-aba="avisos" aria-selected="false" aria-controls="monAvisos"><i class="bi bi-megaphone me-1" aria-hidden="true"></i>Avisos</button>
             <button class="pedido-subtab" type="button" role="tab" id="monPesosTab" tabindex="-1" data-mon-aba="pesos" aria-selected="false" aria-controls="monPesos"><i class="bi bi-box-seam me-1" aria-hidden="true"></i>Pesos</button>
             <button class="pedido-subtab" type="button" role="tab" id="monEscalaTab" tabindex="-1" data-mon-aba="escala" aria-selected="false" aria-controls="monEscala"><i class="bi bi-table me-1" aria-hidden="true"></i>Escala</button>
+            <button class="pedido-subtab" type="button" role="tab" id="monPayipTab" tabindex="-1" data-mon-aba="payip" aria-selected="false" aria-controls="monPayip" hidden><i class="bi bi-person-check me-1" aria-hidden="true"></i>PayIp</button>
             <button class="pedido-subtab" type="button" role="tab" id="monExcecoesTab" tabindex="-1" data-mon-aba="excecoes" aria-selected="false" aria-controls="monExcecoes" hidden><i class="bi bi-calendar-plus me-1" aria-hidden="true"></i>Data</button>
           </div>
 
@@ -143,6 +144,15 @@
             <div id="monEscErro"></div>
             <div id="monEscDados"></div>
             <div class="visually-hidden" id="monEscFala" role="status" aria-live="polite"></div>
+          </div>
+
+          <div id="monPayip" role="tabpanel" aria-labelledby="monPayipTab" hidden>
+            <div class="mon-filtros">
+              <div data-mon-grupo-caixa hidden><label class="form-label small fw-semibold mb-1" for="monMotGrupo">Grupo</label><select class="form-select" id="monMotGrupo" data-mon-grupo></select></div>
+              <div><label class="form-label small fw-semibold mb-1" for="monMotFilial">Operação</label><select class="form-select" id="monMotFilial" data-mon-filial="todas"></select></div>
+            </div>
+            <div id="monMotCorpo"></div>
+            <div class="mon-mot-pe" id="monMotPe" hidden><p id="monMotAviso" role="status"></p><button class="btn btn-primary" type="button" id="monMotEnviar"></button></div>
           </div>
 
           <div id="monExcecoes" role="tabpanel" aria-labelledby="monExcecoesTab" hidden>

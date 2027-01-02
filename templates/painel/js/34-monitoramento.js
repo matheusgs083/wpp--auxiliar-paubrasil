@@ -1,6 +1,6 @@
     // Aba Monitoramento: rotas abertas (Promax + BEES), relação de produtos, devoluções seguidas e clientes.
     // O servidor aplica as operações do usuário em cada chamada; aqui só se mostra o que ele devolveu.
-    const MON_ABAS = ["rotas", "relacao", "devolucoes", "clientes", "avisos", "pesos", "escala", "excecoes"];
+    const MON_ABAS = ["rotas", "relacao", "devolucoes", "clientes", "avisos", "pesos", "escala", "payip", "excecoes"];
     const MON_ATUALIZA_MS = 60000;
     const MON_COBRANCAS_MS = 120000; // Pix e boletos do mapa aberto são consultados na Numus: menos vezes
     const monUi = { aba: "rotas", rotas: null, erro: "", aberta: "", detalhes: {}, relacao: null, por: "produto", item: "", dias: 30, seq: {}, timer: null, recado: null, filtros: {}, grupo: "", achados: [], produtos: {}, notasAbertas: new Set(), devAbertas: new Set(), devNotas: {}, buscado: "", buscaTimer: null };
@@ -58,7 +58,8 @@
       if (monUi.aba === "avisos") monCarregarAvisos();
       if (monUi.aba === "pesos") monCarregarPesos();
       if (monUi.aba === "escala") monEscCarregar({ silent: true });
-      if (monEl("monExcecoesTab").hidden === monPodeExcecoes()) { monEl("monExcecoesTab").hidden = !monPodeExcecoes(); renderNavCelular(); }
+      if (monUi.aba === "payip") monMotCarregar();
+      monMostrarAbas();
       if (monUi.aba === "excecoes") monCarregarExcecoes();
       return !monUi.erro;
     }
@@ -136,6 +137,7 @@
       if (monUi.aba === "avisos") monCarregarAvisos();
       if (monUi.aba === "pesos") renderMonPesos();
       if (monUi.aba === "escala") monEscCarregar();
+      if (monUi.aba === "payip") monMotDesenhar();
       if (monUi.aba === "excecoes") { if (monExc.parte === "gerencial") monCarregarGerencial(); else monExcBuscar(); }
       // A operação da busca mudou junto: o resultado na tela seria de fora do grupo.
       if (monEl("monClientesFilial").value !== cliente && monEl("monClientesBusca").value.trim().length >= 2) monBuscarClientes();
@@ -215,7 +217,15 @@
     }
 
     function monPodeExcecoes() { return Boolean(state.panel && (state.panel.canMonitoramentoExcecoes || state.panel.canMonitoramentoExcecoesGerencial)); }
-    function monAbasVisiveis() { return MON_ABAS.filter(aba => aba !== "excecoes" || monPodeExcecoes()); }
+    function monPodeMotoristas() { return Boolean(state.panel?.canMonitoramentoMotoristas); }
+    function monAbasVisiveis() { return MON_ABAS.filter(aba => (aba !== "excecoes" || monPodeExcecoes()) && (aba !== "payip" || monPodeMotoristas())); }
+    function monMostrarAbas() {
+      let mudou = false;
+      for (const [id, pode] of [["monPayipTab", monPodeMotoristas()], ["monExcecoesTab", monPodeExcecoes()]]) {
+        if (monEl(id).hidden === pode) { monEl(id).hidden = !pode; mudou = true; }
+      }
+      if (mudou) { monBordasAbas(); renderNavCelular(); }
+    }
 
     function monAbrirAba(aba) {
       if (!monAbasVisiveis().includes(aba)) return;
@@ -236,6 +246,7 @@
       if (aba === "avisos") monCarregarAvisos();
       if (aba === "pesos") monCarregarPesos();
       if (aba === "escala") monEscCarregar();
+      if (aba === "payip") monMotCarregar();
       // Sempre começa pela exceção: o fixo muda toda semana e não pode ir por engano.
       if (aba === "excecoes") { monExcModo("excecao"); monCarregarExcecoes(); }
     }
@@ -889,6 +900,7 @@
       else if (alvo === "excecoes") monCarregarExcecoes();
       else if (alvo === "pesos") monCarregarPesos();
       else if (alvo === "escala") monEscCarregar();
+      else if (alvo === "motoristas") monMotCarregar();
       else if (alvo.startsWith("peso:")) monPesoProdutos(alvo.slice(5));
       else if (alvo === "gerencial") monCarregarGerencial();
       else if (alvo.startsWith("historico:")) monGerHistorico(alvo.slice(10));
@@ -944,6 +956,7 @@
       setupMonGerencial();
       setupMonPesos();
       setupMonEscala();
+      setupMonMotoristas();
       monEl("monAgendaForm").addEventListener("submit", monSalvarAgenda);
       monEl("monRotasLista").addEventListener("toggle", event => {
         const grupo = event.target;

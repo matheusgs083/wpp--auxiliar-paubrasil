@@ -448,7 +448,9 @@ def _register_admin_monitoramento_routes(app: FastAPI, *, deps: dict[str, Any]) 
     from bot_api.routes.admin_monitoramento_escala import create_admin_monitoramento_escala_router
     from bot_api.services.monitoramento_avisos import AvisosService
     from bot_api.services.monitoramento_escala import EscalaService
+    from bot_api.routes.admin_monitoramento_motoristas import create_admin_monitoramento_motoristas_router
     from bot_api.services.monitoramento_medias import MediasService
+    from bot_api.services.monitoramento_motoristas import MotoristasPayipService
     from bot_api.services.monitoramento_pesos import PesosService
     from bot_api.services.monitoramento_service import MonitoramentoService
 
@@ -486,9 +488,19 @@ def _register_admin_monitoramento_routes(app: FastAPI, *, deps: dict[str, Any]) 
             worker_token=deps["settings"].promax_worker_token,
         )
     )
+    escala = EscalaService(service, colaboradores=deps.get("colaboradores_service"), frota=deps.get("entrega_frota_service"), pesos=pesos)
+    app.include_router(
+        create_admin_monitoramento_motoristas_router(
+            # Mesmo cliente das cobranças: token e limite por minuto são da credencial.
+            service=MotoristasPayipService(service, payip=getattr(_payip_cobrancas(deps), "client", None), escala=escala),
+            require_admin_panel_auth=deps["require_admin_panel_auth"],
+            require_admin_panel_feature=deps["require_admin_panel_feature"],
+            record_admin_panel_action=deps.get("record_admin_panel_action"),
+        )
+    )
     app.include_router(
         create_admin_monitoramento_escala_router(
-            service=EscalaService(service, colaboradores=deps.get("colaboradores_service"), frota=deps.get("entrega_frota_service"), pesos=pesos),
+            service=escala,
             require_admin_panel_auth=deps["require_admin_panel_auth"],
             require_admin_panel_feature=deps["require_admin_panel_feature"],
             record_admin_panel_action=deps.get("record_admin_panel_action"),

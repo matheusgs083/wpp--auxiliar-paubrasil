@@ -25,6 +25,7 @@ PERMISSOES_ESPECIFICAS: dict[str, str] = {
     "entrega_valores": "entrega",
     "liga_regras": "entrega",
     "monitoramento_escala": "monitoramento",
+    "monitoramento_motoristas": "monitoramento",
     "monitoramento_excecoes": "monitoramento",
     "monitoramento_excecoes_gerencial": "monitoramento",
 }
