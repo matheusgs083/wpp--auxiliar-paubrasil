@@ -2236,6 +2236,11 @@ def matching_dev_expurgos(dev: dict[str, Any], expurgos: list[dict[str, Any]]) -
             continue
         if e.get("filial") and str(e.get("filial")).upper() != str(dev.get("filial")).upper():
             continue
+        if str(e.get("escopo") or "").strip().lower() == "dia":
+            # Sem data e filial explícitas, não apaga nada.
+            if e.get("data") and e.get("filial"):
+                matches.append(e)
+            continue
         cliente = norm_code(e.get("cliente"))
         cod_cliente = norm_code(dev.get("cliente_cod"))
         # Expurgos antigos de equipe sem cliente eram amplos por data/filial.

@@ -65,6 +65,26 @@ class LigaEntregaExpurgoServiceTest(unittest.TestCase):
             )
             self.assertEqual(item["cliente"], "501")
 
+    def test_dia_inteiro_pega_todos_os_clientes_so_daquela_filial_e_data(self) -> None:
+        pedido = {"tipo": "devolucao", "escopo": "dia", "competencia": "2026-09", "filial": "PATOS", "data": "2026-09-23"}
+        with TemporaryDirectory() as tmp:
+            service = LigaEntregaExpurgoService(Path(tmp) / "expurgos.json")
+            item = service.upsert_expurgo({**pedido, "cliente": "501"})
+            self.assertEqual(item["cliente"], "")
+            for cliente in ("501", "777"):
+                self.assertEqual(match_dev_exp({"data": "2026-09-23", "filial": "PATOS", "cliente_cod": cliente}, [item]), item)
+            self.assertIsNone(match_dev_exp({"data": "2026-09-24", "filial": "PATOS", "cliente_cod": "501"}, [item]))
+            self.assertIsNone(match_dev_exp({"data": "2026-09-23", "filial": "SUME", "cliente_cod": "501"}, [item]))
+            for errado in ({"filial": ""}, {"data": ""}, {"data": "2026-10-01"}, {"tipo": "km"}):
+                with self.assertRaises(ValueError):
+                    service.upsert_expurgo({**pedido, **errado})
+            service.delete_expurgo(item["id"])
+            self.assertEqual(service.list_expurgos(competencia="2026-09")["total"], 0)
+
+    def test_dia_sem_filial_ou_data_gravado_na_mao_nao_apaga_nada(self) -> None:
+        dev = {"data": "2026-09-23", "filial": "PATOS", "cliente_cod": "502"}
+        self.assertIsNone(match_dev_exp(dev, [{"tipo": "devolucao", "escopo": "dia", "data": "", "filial": "PATOS"}, {"tipo": "devolucao", "escopo": "dia", "data": "2026-09-23", "filial": ""}]))
+
     def test_legacy_team_devolucao_without_cliente_is_not_applied_broadly(self) -> None:
         dev = {"data": "2026-09-23", "filial": "PATOS", "cliente_cod": "502"}
         legacy = {"tipo": "devolucao", "escopo": "equipe", "data": "2026-09-23", "filial": "PATOS", "cliente": ""}

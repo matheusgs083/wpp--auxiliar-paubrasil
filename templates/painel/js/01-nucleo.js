@@ -704,6 +704,7 @@
       });
       if (E.entregaLigaExpurgoTipo) E.entregaLigaExpurgoTipo.addEventListener("change", updateLigaEntregaExpurgoForm);
       if (E.entregaLigaExpurgoEscopo) E.entregaLigaExpurgoEscopo.addEventListener("change", updateLigaEntregaExpurgoForm);
+      [E.entregaLigaExpurgoFilial, E.entregaLigaExpurgoData].forEach(campo => { if (campo) campo.addEventListener("change", updateLigaEntregaExpurgoForm); });
       if (E.entregaLigaExpurgoForm) E.entregaLigaExpurgoForm.addEventListener("submit", event => {
         saveLigaEntregaExpurgo(event).catch(err => addLog(`Falha ao aplicar expurgo: ${err.message}`, "err"));
       });

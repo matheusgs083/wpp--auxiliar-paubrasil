@@ -1669,18 +1669,42 @@
         if (filialSelect.selectedOptions[0]?.disabled) filialSelect.value = [...filialSelect.options].find(option => !option.disabled)?.value || "";
       }
       const tipo = String(E.entregaLigaExpurgoTipo && E.entregaLigaExpurgoTipo.value || "devolucao");
+      const opcaoDia = E.entregaLigaExpurgoEscopo && E.entregaLigaExpurgoEscopo.querySelector('option[value="dia"]');
+      if (opcaoDia) {
+        opcaoDia.hidden = opcaoDia.disabled = tipo !== "devolucao";
+        if (opcaoDia.disabled && E.entregaLigaExpurgoEscopo.value === "dia") E.entregaLigaExpurgoEscopo.value = "individual";
+      }
       const escopo = String(E.entregaLigaExpurgoEscopo && E.entregaLigaExpurgoEscopo.value || "individual");
+      const diaInteiro = escopo === "dia";
       const isDevolucao = tipo === "devolucao";
       const equipeInteira = escopo === "equipe";
       if (E.entregaLigaExpurgoAlvoLabel) E.entregaLigaExpurgoAlvoLabel.textContent = isDevolucao ? "Cliente" : "Mapa";
       if (E.entregaLigaExpurgoAlvo) {
-        E.entregaLigaExpurgoAlvo.placeholder = isDevolucao ? "Código do cliente" : "Número do mapa";
-        E.entregaLigaExpurgoAlvo.required = isDevolucao || !equipeInteira;
-        E.entregaLigaExpurgoAlvo.disabled = false;
+        if (diaInteiro) E.entregaLigaExpurgoAlvo.value = "";
+        E.entregaLigaExpurgoAlvo.placeholder = diaInteiro ? "Todos do dia" : isDevolucao ? "Código do cliente" : "Número do mapa";
+        E.entregaLigaExpurgoAlvo.required = !diaInteiro && (isDevolucao || !equipeInteira);
+        E.entregaLigaExpurgoAlvo.disabled = diaInteiro;
       }
-      if (E.entregaLigaExpurgoHint) E.entregaLigaExpurgoHint.textContent = isDevolucao
+      if (E.entregaLigaExpurgoHint) E.entregaLigaExpurgoHint.textContent = diaInteiro
+        ? textoExpurgoDoDia()
+        : isDevolucao
         ? (equipeInteira ? "Remove somente a devolução do cliente informado, para motorista e ajudantes vinculados a ela." : "Remove apenas devolução por cliente e data.")
         : (equipeInteira ? "Opcional: informe o mapa para remover o indicador de toda a equipe daquela rota; se vazio, remove todas as rotas da filial nesta data." : "Remove este indicador para motorista e ajudantes da rota; os demais continuam contando.");
+    }
+
+    // Antes de aplicar, diz quantas devoluções saem: é um expurgo que pega todo mundo da operação.
+    function textoExpurgoDoDia() {
+      const data = String(E.entregaLigaExpurgoData && E.entregaLigaExpurgoData.value || "");
+      const filial = E.entregaLigaExpurgoFilial;
+      const operacao = filial && filial.selectedOptions[0] ? filial.selectedOptions[0].textContent.trim() : "";
+      if (!data) return "Escolha a data para ver quantas devoluções vão sair.";
+      const dashboard = state.ligaEntregaDashboard || {};
+      if (dashboard.competencia && !data.startsWith(dashboard.competencia)) return "Essa data não é do mês aberto na Liga. Troque o mês ou a data.";
+      const devolucoes = Array.isArray(dashboard.devolucoes_auxiliares) ? dashboard.devolucoes_auxiliares : (Array.isArray(dashboard.devolucoes) ? dashboard.devolucoes : []);
+      const doDia = devolucoes.filter(item => item.data === data && String(item.filial || "").toUpperCase() === String(filial.value).toUpperCase());
+      const faltam = doDia.filter(item => !item.excluida).length;
+      if (!doDia.length) return `Nenhuma devolução de ${operacao} em ${formatDate(data)} até agora. As que chegarem desse dia também saem da conta.`;
+      return `${faltam === 1 ? "Sai 1 devolução" : `Saem ${faltam} devoluções`} de ${operacao} em ${formatDate(data)}, de todos os motoristas e ajudantes. Se chegar outra desse mesmo dia depois, ela também sai.`;
     }
 
     function renderLigaDevolucoesExpurgoCard(dashboard = {}, filterRows = rows => rows) {
@@ -1715,7 +1739,7 @@
       }
       E.entregaLigaExpurgosList.innerHTML = `<div class="small fw-bold mb-1">Expurgos ativos (${items.length})</div>${items.map(item => {
         const target = item.tipo === "devolucao"
-          ? `cliente ${item.cliente || "-"}`
+          ? (item.escopo === "dia" ? "todas as devoluções do dia" : `cliente ${item.cliente || "-"}`)
           : item.mapa ? (item.escopo === "equipe" ? `equipe do mapa ${item.mapa}` : `mapa ${item.mapa}`) : "equipe inteira";
         const applied = Number(item.aplicados || 0);
         return `<div class="d-flex justify-content-between gap-2 border-top pt-2 mt-2"><span><b>${escapeHtml(item.tipo || "-")}</b> · ${escapeHtml(item.filial || "-")} · ${escapeHtml(formatDate(item.data) || item.data || "-")} · ${escapeHtml(target)}<br><span class="text-secondary">${escapeHtml(item.motivo || "sem motivo")}</span><br><span class="badge ${applied ? "text-bg-success" : "text-bg-warning"}">${applied ? `${applied} registro(s) expurgado(s)` : "Ainda não encontrou registro"}</span></span><button class="btn btn-outline-danger btn-sm py-0 liga-expurgo-remove" type="button" data-expurgo-id="${escapeHtml(item.id || "")}" title="Remover expurgo"><i class="bi bi-x-lg"></i></button></div>`;
@@ -1745,9 +1769,9 @@
       const data = String(E.entregaLigaExpurgoData && E.entregaLigaExpurgoData.value || "");
       const competencia = String((state.ligaEntregaDashboard || {}).competencia || data.slice(0, 7));
       const alvo = String(E.entregaLigaExpurgoAlvo && E.entregaLigaExpurgoAlvo.value || "").trim();
-      if (!competencia || !data || (tipo === "devolucao" && !alvo) || (escopo === "individual" && !alvo)) throw new Error("Informe data e cliente para devolução, ou mapa para expurgo individual.");
+      if (!competencia || !data || (tipo === "devolucao" && escopo !== "dia" && !alvo) || (escopo === "individual" && !alvo)) throw new Error("Informe data e cliente para devolução, ou mapa para expurgo individual.");
       const payload = { tipo, escopo, competencia, filial: String(E.entregaLigaExpurgoFilial && E.entregaLigaExpurgoFilial.value || ""), data, motivo: String(E.entregaLigaExpurgoMotivo && E.entregaLigaExpurgoMotivo.value || "") };
-      if (tipo === "devolucao") payload.cliente = alvo;
+      if (tipo === "devolucao") { if (escopo !== "dia") payload.cliente = alvo; }
       else if (alvo) payload.mapa = alvo;
       await req(CONFIG.endpoints.ligaEntrega.expurgos, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload), timeoutMs: 20000 });
       E.entregaLigaExpurgoAlvo.value = "";

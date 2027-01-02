@@ -68,6 +68,7 @@
                 <ul class="small mb-3 ps-3">
                   <li><b>Individual:</b> remove a devolução pelo cliente ou o indicador pela rota/mapa.</li>
                   <li><b>Equipe inteira:</b> remove o indicador de toda a filial na data informada.</li>
+                  <li><b>Dia inteiro:</b> remove todas as devoluções da filial na data informada.</li>
                 </ul>
                 <div class="source-box mb-3">
                   <div class="small text-secondary">Persistência</div>
@@ -77,7 +78,7 @@
                   <div class="small fw-bold mb-2">Novo expurgo</div>
                   <div class="row g-2">
                     <div class="col-4"><label class="form-label small mb-1" for="entregaLigaExpurgoTipo">Indicador</label><select class="form-select form-select-sm" id="entregaLigaExpurgoTipo"><option value="devolucao">Devolução</option><option value="tml">Saída / TML</option><option value="km">KM cadastrado</option><option value="dispersao">Dispersão</option></select></div>
-                    <div class="col-4"><label class="form-label small mb-1" for="entregaLigaExpurgoEscopo">Aplicação</label><select class="form-select form-select-sm" id="entregaLigaExpurgoEscopo"><option value="individual">Individual</option><option value="equipe">Equipe inteira</option></select></div>
+                    <div class="col-4"><label class="form-label small mb-1" for="entregaLigaExpurgoEscopo">Aplicação</label><select class="form-select form-select-sm" id="entregaLigaExpurgoEscopo"><option value="individual">Individual</option><option value="equipe">Equipe inteira</option><option value="dia">Dia inteiro</option></select></div>
                     <div class="col-4"><label class="form-label small mb-1" for="entregaLigaExpurgoFilial">Filial</label><select class="form-select form-select-sm" id="entregaLigaExpurgoFilial"><option value="SOUSA">Sousa</option><option value="ITAPORANGA">Itaporanga</option><option value="PATOS" selected>Patos</option><option value="SUME">Sumé</option><option value="GUARABIRA">Guarabira</option><option value="BRUMADO">Brumado</option><option value="BARRA">Barra</option><option value="CACULE">Caculé</option></select></div>
                     <div class="col-6"><label class="form-label small mb-1" for="entregaLigaExpurgoData">Data</label><input class="form-control form-control-sm" id="entregaLigaExpurgoData" type="date" required></div>
                     <div class="col-6"><label class="form-label small mb-1" id="entregaLigaExpurgoAlvoLabel" for="entregaLigaExpurgoAlvo">Cliente</label><input class="form-control form-control-sm" id="entregaLigaExpurgoAlvo" placeholder="Código do cliente" required></div>

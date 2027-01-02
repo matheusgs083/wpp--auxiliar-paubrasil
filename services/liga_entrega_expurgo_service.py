@@ -11,7 +11,7 @@ from typing import Any
 from bot_api.services.arquivo_json import ArquivoJson
 
 _VALID_TYPES = {"devolucao", "km", "tml", "dispersao"}
-_VALID_SCOPES = {"individual", "equipe"}
+_VALID_SCOPES = {"individual", "equipe", "dia"}
 _DATE_PATTERN = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 _COMPETENCIA_PATTERN = re.compile(r"^\d{4}-(0[1-9]|1[0-2])$")
 
@@ -118,7 +118,17 @@ class LigaEntregaExpurgoService:
         escopo = self._clean_escopo("equipe" if raw_escopo in (None, "") and tipo == "tml" and not mapa else raw_escopo)
         if escopo == "individual" and tipo in {"km", "tml", "dispersao"} and not mapa:
             raise ValueError("Mapa obrigatorio para expurgo de rota.")
-        if tipo == "devolucao" and not cliente:
+        if escopo == "dia":
+            # Todas as devolucoes da operacao na data. So existe quando pedido
+            # assim: "equipe" sem cliente continua sem poder apagar o dia.
+            if tipo != "devolucao":
+                raise ValueError("Dia inteiro vale so para devolucao. Para rota, use Equipe inteira sem informar o mapa.")
+            if not filial:
+                raise ValueError("Informe a filial para expurgar o dia inteiro.")
+            if data and not data.startswith(competencia):
+                raise ValueError("A data precisa ser do mes que esta aberto na Liga.")
+            cliente = mapa = ""
+        if tipo == "devolucao" and escopo != "dia" and not cliente:
             raise ValueError("Cliente obrigatorio para expurgo de devolucao.")
         if tipo in {"km", "tml", "dispersao"} and not data:
             raise ValueError("Data obrigatoria para expurgo de rota.")
@@ -182,7 +192,7 @@ class LigaEntregaExpurgoService:
     def _clean_escopo(cls, value: Any) -> str:
         escopo = str(value or "individual").strip().lower()
         if escopo not in _VALID_SCOPES:
-            raise ValueError("Escopo de expurgo invalido. Use individual ou equipe.")
+            raise ValueError("Escopo de expurgo invalido. Use individual, equipe ou dia.")
         return escopo
 
     @classmethod
