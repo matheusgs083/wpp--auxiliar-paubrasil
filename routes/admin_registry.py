@@ -445,7 +445,9 @@ def _guardar_pesos_da_critica(deps: dict[str, Any]) -> Callable[[str], Any]:
 
 def _register_admin_monitoramento_routes(app: FastAPI, *, deps: dict[str, Any]) -> None:
     from bot_api.services.bees_controle import BeesControleService
+    from bot_api.routes.admin_monitoramento_escala import create_admin_monitoramento_escala_router
     from bot_api.services.monitoramento_avisos import AvisosService
+    from bot_api.services.monitoramento_escala import EscalaService
     from bot_api.services.monitoramento_medias import MediasService
     from bot_api.services.monitoramento_pesos import PesosService
     from bot_api.services.monitoramento_service import MonitoramentoService
@@ -461,11 +463,12 @@ def _register_admin_monitoramento_routes(app: FastAPI, *, deps: dict[str, Any]) 
         raw_sql=deps.get("liga_entrega_raw_sql_import_service"),
         compras=deps.get("compras_030237_service"),
     )
+    pesos = PesosService(service)
     app.include_router(
         create_admin_monitoramento_router(
             service=service,
             bees_controle=BeesControleService(monitoramento=service),
-            pesos=PesosService(service),
+            pesos=pesos,
             medias=MediasService(service, getattr(deps.get("dprodutos_import_service"), "lookup_medidas", None)),
             avisos=AvisosService(
                 monitoramento=service,
@@ -481,6 +484,14 @@ def _register_admin_monitoramento_routes(app: FastAPI, *, deps: dict[str, Any]) 
             payip_cobrancas_service=_payip_cobrancas(deps),
             payip_documentos_service=_payip_documentos(deps),
             worker_token=deps["settings"].promax_worker_token,
+        )
+    )
+    app.include_router(
+        create_admin_monitoramento_escala_router(
+            service=EscalaService(service, colaboradores=deps.get("colaboradores_service"), frota=deps.get("entrega_frota_service"), pesos=pesos),
+            require_admin_panel_auth=deps["require_admin_panel_auth"],
+            require_admin_panel_feature=deps["require_admin_panel_feature"],
+            record_admin_panel_action=deps.get("record_admin_panel_action"),
         )
     )
 

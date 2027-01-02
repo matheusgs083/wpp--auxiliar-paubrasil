@@ -14,6 +14,7 @@
             <button class="pedido-subtab" type="button" role="tab" id="monClientesTab" tabindex="-1" data-mon-aba="clientes" aria-selected="false" aria-controls="monClientes"><i class="bi bi-person-vcard me-1" aria-hidden="true"></i>Clientes</button>
             <button class="pedido-subtab" type="button" role="tab" id="monAvisosTab" tabindex="-1" data-mon-aba="avisos" aria-selected="false" aria-controls="monAvisos"><i class="bi bi-megaphone me-1" aria-hidden="true"></i>Avisos</button>
             <button class="pedido-subtab" type="button" role="tab" id="monPesosTab" tabindex="-1" data-mon-aba="pesos" aria-selected="false" aria-controls="monPesos"><i class="bi bi-box-seam me-1" aria-hidden="true"></i>Pesos</button>
+            <button class="pedido-subtab" type="button" role="tab" id="monEscalaTab" tabindex="-1" data-mon-aba="escala" aria-selected="false" aria-controls="monEscala"><i class="bi bi-table me-1" aria-hidden="true"></i>Escala</button>
             <button class="pedido-subtab" type="button" role="tab" id="monExcecoesTab" tabindex="-1" data-mon-aba="excecoes" aria-selected="false" aria-controls="monExcecoes" hidden><i class="bi bi-calendar-plus me-1" aria-hidden="true"></i>Data</button>
           </div>
 
@@ -123,6 +124,27 @@
             </dialog>
           </div>
 
+          <div id="monEscala" role="tabpanel" aria-labelledby="monEscalaTab" hidden>
+            <div class="mon-filtros mon-esc-filtros">
+              <div data-mon-grupo-caixa hidden><label class="form-label small fw-semibold mb-1" for="monEscGrupo">Grupo</label><select class="form-select" id="monEscGrupo" data-mon-grupo></select></div>
+              <div><label class="form-label small fw-semibold mb-1" for="monEscFilial">Operação</label><select class="form-select" id="monEscFilial" data-mon-filial="uma"></select></div>
+              <div class="mon-esc-semana" role="group" aria-label="Semana">
+                <button class="btn btn-outline-secondary" type="button" data-esc-semana="-7" aria-label="Semana anterior"><i class="bi bi-chevron-left" aria-hidden="true"></i></button>
+                <button class="btn btn-outline-secondary" type="button" data-esc-semana="0">Hoje</button>
+                <button class="btn btn-outline-secondary" type="button" data-esc-semana="7" aria-label="Próxima semana"><i class="bi bi-chevron-right" aria-hidden="true"></i></button>
+              </div>
+              <div class="mon-esc-botoes">
+                <button class="btn btn-outline-secondary" type="button" data-esc-cadastro><i class="bi bi-people me-1" aria-hidden="true"></i>Equipe e carros</button>
+                <a class="btn btn-outline-secondary" id="monEscExcel" href="#"><i class="bi bi-file-earmark-excel me-1" aria-hidden="true"></i>Baixar Excel</a>
+                <button class="btn btn-primary" type="button" data-esc-imagem><i class="bi bi-image me-1" aria-hidden="true"></i>Imagem para enviar</button>
+              </div>
+            </div>
+            <div class="mon-esc-dias" id="monEscDias" role="group" aria-label="Dia da escala"></div>
+            <div id="monEscErro"></div>
+            <div id="monEscDados"></div>
+            <div class="visually-hidden" id="monEscFala" role="status" aria-live="polite"></div>
+          </div>
+
           <div id="monExcecoes" role="tabpanel" aria-labelledby="monExcecoesTab" hidden>
             <div class="mon-seg mon-exc-partes" id="monExcPartes" role="group" aria-label="Enviar datas ou acompanhar" hidden>
               <button type="button" data-mon-exc-parte="enviar" aria-pressed="true">Enviar</button>
@@ -214,6 +236,27 @@
         <dialog class="mon mon-aviso mon-gaveta" id="monPesosFolha" aria-labelledby="monPesosFolhaTitulo">
           <header class="mon-aviso-cab"><div><h3 id="monPesosFolhaTitulo"></h3><small id="monPesosFolhaSub"></small></div><button class="btn-close" type="button" data-mon-peso-fechar aria-label="Fechar"></button></header>
           <div class="mon-aviso-corpo" id="monPesosFolhaCorpo" aria-live="polite" tabindex="0"></div>
+        </dialog>
+        <div class="mon-esc-sugestoes" id="monEscSugestoes" role="listbox" aria-label="Sugestões" hidden></div>
+        <dialog class="mon mon-aviso mon-gaveta" id="monEscRota" aria-labelledby="monEscRotaTitulo">
+          <header class="mon-aviso-cab"><h3 id="monEscRotaTitulo"></h3><button class="btn-close" type="button" data-esc-fechar aria-label="Fechar"></button></header>
+          <div class="mon-aviso-corpo" id="monEscRotaCorpo"></div>
+          <footer class="mon-gaveta-pe"><button class="btn btn-outline-danger" type="button" data-esc-rota-apagar>Apagar rota</button><button class="btn btn-primary" type="button" data-esc-fechar>Pronto</button></footer>
+        </dialog>
+        <dialog class="mon mon-aviso mon-gaveta mon-esc-cadastro mon-esc-imagem" id="monEscImagem" aria-labelledby="monEscImagemTitulo">
+          <header class="mon-aviso-cab"><h3 id="monEscImagemTitulo"></h3><button class="btn-close" type="button" data-esc-fechar aria-label="Fechar"></button></header>
+          <div class="mon-esc-imagem-preview" id="monEscImagemPreview" tabindex="0" role="region" aria-label="Como a imagem vai sair"></div>
+          <footer class="mon-gaveta-pe"><p id="monEscImagemAviso" role="status"></p><button class="btn btn-outline-secondary" type="button" data-esc-img="baixar"><i class="bi bi-download me-1" aria-hidden="true"></i>Baixar imagem</button><button class="btn btn-primary" type="button" data-esc-img="compartilhar" hidden><i class="bi bi-share me-1" aria-hidden="true"></i>Enviar</button><button class="btn btn-primary" type="button" data-esc-img="copiar"><i class="bi bi-clipboard me-1" aria-hidden="true"></i>Copiar imagem</button></footer>
+        </dialog>
+        <dialog class="mon mon-aviso mon-gaveta mon-esc-cadastro" id="monEscCadastro" aria-labelledby="monEscCadastroTitulo">
+          <header class="mon-aviso-cab"><h3 id="monEscCadastroTitulo">Equipe e carros</h3><button class="btn-close" type="button" data-esc-fechar aria-label="Fechar"></button></header>
+          <div class="mon-esc-cad-abas"><div class="mon-seg" role="group" aria-label="Cadastro">
+            <button type="button" data-esc-cad="equipe" aria-pressed="true">Equipe</button>
+            <button type="button" data-esc-cad="carros" aria-pressed="false">Carros</button>
+            <button type="button" data-esc-cad="ausencias" aria-pressed="false">Férias e faltas</button>
+          </div></div>
+          <div class="mon-aviso-corpo" id="monEscCadastroCorpo"></div>
+          <footer class="mon-gaveta-pe" id="monEscCadastroPe"><p class="mon-aviso-ok" id="monEscCadastroAviso" role="status"></p><button class="btn btn-primary" type="button" data-esc-cad-salvar>Salvar</button></footer>
         </dialog>
         <div class="mon-recado" id="monRecado" role="status" aria-live="polite"></div>
       </div>
